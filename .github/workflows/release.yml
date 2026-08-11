@@ -26,10 +26,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item "target\release\lumos.exe" "dist\lumos-windows-x86_64.exe"
-          Copy-Item "target\release\auto-update-helper.exe" "dist\auto-update-helper-windows-x86_64.exe"
+          Copy-Item "target\release\updater-helper.exe" "dist\updater-helper-windows-x86_64.exe"
           (Get-FileHash "dist\lumos-windows-x86_64.exe" -Algorithm SHA256).Hash | Set-Content "dist\lumos-windows-x86_64.exe.sha256"
-          (Get-FileHash "dist\auto-update-helper-windows-x86_64.exe" -Algorithm SHA256).Hash | Set-Content "dist\auto-update-helper-windows-x86_64.exe.sha256"
-          Compress-Archive -Path "dist\*" -DestinationPath "dist\lumos-windows-x86_64.zip" -Force
+          (Get-FileHash "dist\updater-helper-windows-x86_64.exe" -Algorithm SHA256).Hash | Set-Content "dist\updater-helper-windows-x86_64.exe.sha256"
+          Compress-Archive -Path "dist\*.exe","dist\*.sha256" -DestinationPath "dist\lumos-windows-x86_64.zip" -Force
       - name: Upload Windows artifacts
         shell: pwsh
         env:
