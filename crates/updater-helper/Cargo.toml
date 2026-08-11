@@ -1,7 +1,8 @@
 [package]
 name = "updater-helper"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+publish = false
 
 # The swap protocol (app exit hook, updater crate, and release assets) all
 # speak `auto-update-helper.exe`; emit that name so local cargo builds match
