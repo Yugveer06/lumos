@@ -4,11 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-api = { path = "../api", version = "0.1.0" }
-platform = { path = "../platform", version = "0.1.0" }
-search = { path = "../search", version = "0.1.0" }
-indexer = { path = "../indexer", version = "0.1.0" }
-config = { path = "../config", version = "0.1.0" }
+api.workspace = true
+platform.workspace = true
+search.workspace = true
+indexer.workspace = true
+config.workspace = true
 
 [lints]
 workspace = true

@@ -9,9 +9,9 @@ path = "src/main.rs"
 
 [dependencies]
 slint.workspace = true
-launcher = { path = "../crates/core", version = "0.1.0" }
-runtime = { path = "../crates/runtime", version = "0.1.0" }
-platform = { path = "../crates/platform", version = "0.1.0" }
+launcher.workspace = true
+runtime.workspace = true
+platform.workspace = true
 raw-window-handle.workspace = true
 windows-sys.workspace = true
 
