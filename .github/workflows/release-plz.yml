@@ -22,6 +22,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      # `cargo package --workspace` (git_only flow) verifies every member on
+      # Linux, including `app`: slint's renderer-skia -> skia-safe needs
+      # fontconfig/expat at build-script time. check.yml runs on Windows and
+      # never exercises this.
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libexpat1-dev
       - uses: release-plz/action@v0.5
         with:
           command: release-pr
@@ -39,6 +45,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libexpat1-dev
       - uses: release-plz/action@v0.5
         with:
           command: release
