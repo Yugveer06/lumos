@@ -351,6 +351,8 @@ fn setup_backdrop_and_handlers(
     let is_visible_focus = is_visible.clone();
     #[cfg(target_os = "windows")]
     let is_visible_tray = is_visible.clone();
+    #[cfg(not(target_os = "windows"))]
+    let _ = is_visible;
 
     slint::invoke_from_event_loop(move || {
         if let Some(w) = window_weak.upgrade()
