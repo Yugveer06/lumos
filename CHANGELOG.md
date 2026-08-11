@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/Yugveer06/lumos/releases/tag/lumos-v0.1.1) - 2026-08-11
+
+### Added
+
+- *(app)* integrate update polling and swap-on-exit
+- deliver Windows Lumos MVP with single-app release model
+
+### Fixed
+
+- *(repo)* resolve workspace path dependencies centrally
+
+### Other
+
+- *(docs)* align docs with lumos-v tags and release conventions
+
 ## [0.1.0](https://github.com/Yugveer06/lumos/releases/tag/lumos-v0.1.0) - 2026-08-11
 
 ### Added
