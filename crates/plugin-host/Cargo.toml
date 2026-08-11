@@ -2,7 +2,6 @@
 name = "lumos-plugin-host"
 version.workspace = true
 edition.workspace = true
-publish = false
 
 [lib]
 name = "plugin_host"

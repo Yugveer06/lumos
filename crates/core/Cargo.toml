@@ -2,7 +2,6 @@
 name = "lumos-launcher"
 version.workspace = true
 edition.workspace = true
-publish = false
 
 [lib]
 name = "launcher"
