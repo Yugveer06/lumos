@@ -504,6 +504,7 @@ pub fn download_to_file(_url: &str, _dest: &Path) -> Result<[u8; 32], UpdaterErr
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "windows")]
     use super::*;
 
     #[cfg(target_os = "windows")]
