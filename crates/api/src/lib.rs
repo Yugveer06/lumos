@@ -1,0 +1,57 @@
+pub mod error;
+pub use error::ApiError;
+
+use serde::{Deserialize, Serialize};
+
+/// A discovered application, returned from the runtime API.
+/// All paths are UTF-8 `String` (never `PathBuf`) so this type stays
+/// `wasm32-wasip1`-compatible per the WASM-readiness rules (plan §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppInfo {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub exec_path: String,
+    pub icon_path: Option<String>,
+}
+
+/// A command surfaced to the UI. The host renders it; the provider executes it.
+/// For app-launch commands, `action` carries the `exec_path` (used for icon
+/// extraction and dispatch).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub icon: Option<String>,
+    pub keywords: Vec<String>,
+    pub action: String,
+}
+
+/// The semantic application API. Both Lumos core and plugins call this —
+/// one surface, no bypassing (plan §4).
+///
+/// `Send` today (Phase 1 is single-threaded UI); `Sync` is added when the
+/// runtime is shared across threads.
+pub trait ApplicationsApi: Send {
+    fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError>;
+    fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError>;
+    fn launch_app(&self, app_id: &str) -> Result<(), ApiError>;
+}
+
+/// A source of commands. Lumos merges results from all providers and ranks
+/// them centrally (plan §5). No `Send` bound in Phase 1 (single-threaded
+/// UI); the bound returns when plugin providers run on background threads.
+pub trait CommandProvider {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    fn query(&self, text: &str, max_results: usize) -> Vec<Command>;
+    fn execute(&self, command_id: &str) -> Result<(), ApiError>;
+}
+
+/// Host-level system actions. No-op in Phase 1; defined here so the surface
+/// exists for future built-in commands (plan §4).
+pub trait LauncherSystemApi: Send {
+    fn hide_palette(&self);
+    fn show_toast(&self, message: &str);
+}

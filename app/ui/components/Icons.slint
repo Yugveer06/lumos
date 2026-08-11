@@ -1,0 +1,69 @@
+//! Lumos UI Icon System — lucide-slint vector icons with theme-aware colorization
+
+import { IconSet, IconDisplay } from "@lucide";
+import { LumosTheme } from "../tokens.slint";
+
+export component SearchIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 18px;
+    height: 18px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.Search;
+        size: 18px;
+        stroke: root.colorize;
+    }
+}
+
+export component AppWindowIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 16px;
+    height: 16px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.AppWindow;
+        size: 16px;
+        stroke: root.colorize;
+    }
+}
+
+export component EnterIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 12px;
+    height: 12px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.CornerDownLeft;
+        size: 12px;
+        stroke: root.colorize;
+    }
+}
+
+export component ArrowUpDownIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 12px;
+    height: 12px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.ArrowUpDown;
+        size: 12px;
+        stroke: root.colorize;
+    }
+}
+
+export component CloseIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 12px;
+    height: 12px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.X;
+        size: 12px;
+        stroke: root.colorize;
+    }
+}

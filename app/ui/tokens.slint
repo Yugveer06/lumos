@@ -1,0 +1,74 @@
+//! Lumos UI Design System — Raycast-inspired obsidian dark palette
+//! Alpha values tuned so DWM Acrylic/Mica backdrop bleeds through visibly.
+
+export global LumosTheme {
+    // ── Surfaces ─────────────────────────────────────────────
+    in property <color> window-bg:        transparent;
+    in property <color> footer-bg:        #ffffff0a;
+    in property <color> surface-0:        #0d0e10;     // opaque fallback
+    in property <color> surface-1:        #141518;     // elevated inner cards
+    in property <color> surface-hover:    #ffffff12;   // hover overlay
+    in property <color> surface-selected: #ffffff1c;   // Raycast selected row pill
+    in property <color> surface-active:   #ffffff24;   // pressed state
+    in property <color> input-bg:         transparent;
+
+    // Accent (Raycast signature violet)
+    in property <color> accent:           #7c6cf2;
+    in property <color> accent-muted:     #7c6cf240;
+    in property <color> accent-subtle:    #7c6cf220;
+
+    // ── Borders & Dividers ───────────────────────────────────
+    in property <color> border:           #ffffff22;   // crisp window border
+    in property <color> border-subtle:    #ffffff0f;   // subtle separators
+    in property <color> border-focused:   #7c6cf2;
+
+    // ── Typography ───────────────────────────────────────────
+    in property <color> text-primary:     #ffffff;     // crisp white
+    in property <color> text-secondary:   #8e8e9a;     // muted secondary
+    in property <color> text-muted:       #6e6e7c;     // section headers & placeholders
+    in property <color> text-accent:      #a79bff;
+
+    // Font sizes (Raycast scale)
+    in property <length> font-xs:         11px;
+    in property <length> font-sm:         12px;
+    in property <length> font-md:         13px;
+    in property <length> font-base:       14px;
+    in property <length> font-lg:         15px;
+    in property <length> font-xl:         20px;
+
+    // ── Keycaps ──────────────────────────────────────────────
+    in property <color> keycap-bg:        #ffffff14;
+    in property <color> keycap-border:    #ffffff24;
+    in property <color> keycap-text:      #b5b5c0;
+
+    // ── Icons ────────────────────────────────────────────────
+    in property <color> icon-default:     #8e8e9a;
+    in property <color> icon-accent:      #8f86ff;
+
+    // ── Border Radii (Raycast scale) ─────────────────────────
+    in property <length> radius-xs:       4px;   // tiny inline elements / keycaps
+    in property <length> radius-sm:       6px;   // badges, keycaps
+    in property <length> radius-md:       8px;   // list item selection & icon containers
+    in property <length> radius-lg:       8px;   // list item selection
+    in property <length> radius-xl:       12px;  // main window card
+    in property <length> radius-2xl:      14px;  // outer window chrome
+
+    // ── Spacing (4px grid) ───────────────────────────────────
+    in property <length> space-1:         4px;
+    in property <length> space-2:         8px;
+    in property <length> space-3:         12px;
+    in property <length> space-4:         16px;
+    in property <length> space-5:         20px;
+    in property <length> space-6:         24px;
+
+    // ── Layout ───────────────────────────────────────────────
+    in property <length> row-height:      36px;  // compact, high-density results
+    in property <length> input-height:    44px;  // compact search bar
+    in property <length> footer-height:   32px;  // action hints
+    in property <length> list-padding:    6px;   // horizontal list inset
+
+    // ── Animation (instant & snappy) ─────────────────────────
+    in property <duration> anim-fast:     0ms;
+    in property <duration> anim-normal:   0ms;
+    in property <duration> anim-slow:     0ms;
+}

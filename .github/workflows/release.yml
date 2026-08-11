@@ -1,0 +1,38 @@
+name: Release Lumos
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    if: startsWith(github.event.release.tag_name, 'lumos-v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Windows binaries
+        run: |
+          cargo build --release -p app
+          cargo build --release -p updater-helper
+        env:
+          RUSTFLAGS: "-C strip=symbols"
+      - name: Package Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item "target\release\lumos.exe" "dist\lumos-windows-x86_64.exe"
+          Copy-Item "target\release\auto-update-helper.exe" "dist\auto-update-helper-windows-x86_64.exe"
+          (Get-FileHash "dist\lumos-windows-x86_64.exe" -Algorithm SHA256).Hash | Set-Content "dist\lumos-windows-x86_64.exe.sha256"
+          (Get-FileHash "dist\auto-update-helper-windows-x86_64.exe" -Algorithm SHA256).Hash | Set-Content "dist\auto-update-helper-windows-x86_64.exe.sha256"
+          Compress-Archive -Path "dist\*" -DestinationPath "dist\lumos-windows-x86_64.zip" -Force
+      - name: Upload Windows artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" dist/lumos-windows-x86_64.zip dist/*.sha256 --clobber

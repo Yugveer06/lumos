@@ -1,0 +1,195 @@
+//! Lumos Runtime: the bridge between the raw OS layer (`platform`) and the
+//! semantic API surface that core and (future) plugins consume.
+//!
+//! Ownership per plan §3.2: the runtime owns `PlatformServices`, the search
+//! engine, and the persistent app cache. Nothing below or above reaches past
+//! it — core calls the API trait methods, the runtime translates between
+//! platform DTOs (`DiscoveredApp` with `PathBuf`) and wasm-safe DTOs
+//! (`api::AppInfo` with `String`), and persists the index via `indexer`.
+//!
+//! Phase 1 is single-threaded (UI thread), so `RefCell` interior mutability
+//! is acceptable; the api traits are `Send`-only for that reason.
+
+use api::{ApiError, LauncherSystemApi};
+pub use api::{AppInfo, ApplicationsApi};
+use indexer::AppCache;
+use platform::{DiscoveredApp, PlatformServices, create_platform_services};
+use search::{SearchEngine, SearchItem};
+use std::{cell::RefCell, path::PathBuf, sync::Arc};
+
+/// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
+/// the search engine and app table live behind `RefCell`.
+pub struct LumosRuntime {
+    platform: Arc<dyn PlatformServices>,
+    search: RefCell<SearchEngine>,
+    /// Best-effort persistent cache; `None` when the DB cannot be opened.
+    cache: Option<AppCache>,
+    /// Current app table, warmed from cache on startup.
+    apps: RefCell<Vec<AppInfo>>,
+}
+
+impl LumosRuntime {
+    /// Construct the runtime: create platform services, open the app cache,
+    /// and warm the search index from cached apps when available.
+    pub fn new() -> Self {
+        let platform = Arc::from(create_platform_services());
+        let cache = AppCache::open_default().ok();
+        let runtime = Self {
+            platform,
+            search: RefCell::new(SearchEngine::new()),
+            cache,
+            apps: RefCell::new(Vec::new()),
+        };
+        if let Some(cache) = &runtime.cache
+            && let Ok(apps) = cache.load_apps()
+        {
+            runtime.replace_index(&apps);
+        }
+        runtime
+    }
+
+    /// Full re-discovery: ask the platform for apps, translate to wasm-safe
+    /// DTOs, persist to cache, and swap the search index. On platform error
+    /// the previous table is left untouched.
+    pub fn refresh(&self) {
+        let Ok(discovered) = self.platform.discover_applications() else {
+            return;
+        };
+        let apps: Vec<AppInfo> = discovered.iter().map(Self::to_app_info).collect();
+        if let Some(cache) = &self.cache {
+            let _ = cache.save_apps(&apps);
+        }
+        self.replace_index(&apps);
+    }
+
+    /// Re-discover applications on a worker thread, then marshal the result
+    /// back to the UI thread via `invoke_from_event_loop`. The heavy OS work
+    /// (Start Menu crawl, COM `.lnk` resolution) must not block startup or the
+    /// hotkey path (plan §9 async discovery, §11 cold-start target).
+    ///
+    /// The runtime is UI-thread-bound (`RefCell` interior mutability), so the
+    /// worker only collects results and hands them back; the caller (UI
+    /// thread) applies them via [`Self::apply_discovered`].
+    ///
+    /// Returns the receiver for the discovered apps.
+    pub fn refresh_async(&self) -> std::sync::mpsc::Receiver<Vec<AppInfo>> {
+        let platform = self.platform.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let apps = match platform.discover_applications() {
+                Ok(discovered) => discovered
+                    .iter()
+                    .map(Self::to_app_info)
+                    .collect::<Vec<AppInfo>>(),
+                Err(_) => Vec::new(),
+            };
+            let _ = tx.send(apps);
+        });
+        rx
+    }
+
+    /// Apply discovered apps (from [`Self::refresh_async`]) to the index and
+    /// cache. Must run on the UI thread where the runtime lives.
+    pub fn apply_discovered(&self, apps: &[AppInfo]) {
+        if apps.is_empty() {
+            return;
+        }
+        if let Some(cache) = &self.cache {
+            let _ = cache.save_apps(apps);
+        }
+        self.replace_index(apps);
+    }
+
+    /// Host-level access to the single platform-services instance.
+    ///
+    /// Plan §4 exempts host-level concerns (hotkey registration, window
+    /// lifecycle, Slint integration) from the API-passing rule. The app uses
+    /// this accessor instead of constructing a second platform instance, so
+    /// all OS access flows through the one runtime-owned instance.
+    pub fn platform_services(&self) -> &Arc<dyn PlatformServices> {
+        &self.platform
+    }
+
+    /// Translates a platform DTO into the wasm-safe API DTO.
+    /// Subtitle convention: `sys:`-prefixed ids are "System Action".
+    fn to_app_info(app: &DiscoveredApp) -> AppInfo {
+        AppInfo {
+            id: app.id.clone(),
+            name: app.name.clone(),
+            subtitle: if app.id.starts_with("sys:") {
+                "System Action"
+            } else {
+                "Application"
+            }
+            .into(),
+            exec_path: app.exec_path.to_string_lossy().into_owned(),
+            icon_path: app
+                .icon_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+        }
+    }
+
+    /// Rebuild the in-memory app table and the search index.
+    fn replace_index(&self, apps: &[AppInfo]) {
+        let items: Vec<SearchItem> = apps
+            .iter()
+            .map(|a| {
+                SearchItem::new(
+                    a.id.clone(),
+                    a.name.clone(),
+                    a.subtitle.clone(),
+                    PathBuf::from(&a.exec_path),
+                )
+            })
+            .collect();
+        let mut search = self.search.borrow_mut();
+        search.set_items(items);
+        *self.apps.borrow_mut() = apps.to_vec();
+    }
+
+    /// O(n) id lookup; app counts are small enough that this is fine.
+    fn find_app(&self, app_id: &str) -> Option<AppInfo> {
+        self.apps.borrow().iter().find(|a| a.id == app_id).cloned()
+    }
+}
+
+impl ApplicationsApi for LumosRuntime {
+    fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError> {
+        Ok(self.apps.borrow().clone())
+    }
+
+    /// Query the search engine; results keep relevance order and are mapped
+    /// back to `AppInfo` by id.
+    fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
+        let results = self.search.borrow_mut().search(query, max_results);
+        Ok(results
+            .into_iter()
+            .filter_map(|r| self.find_app(&r.item.id))
+            .collect())
+    }
+
+    /// Launch by id; records the hit for usage-based ranking.
+    fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
+        let app = self
+            .find_app(app_id)
+            .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
+        self.search.borrow_mut().record_item_usage(app_id);
+        self.platform
+            .launch_path(&PathBuf::from(&app.exec_path))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl LauncherSystemApi for LumosRuntime {
+    /// Phase 1 no-op; window lifecycle lives in the app (bootstrap exception).
+    fn hide_palette(&self) {}
+    /// Phase 1 no-op; toast surface is reserved for later phases.
+    fn show_toast(&self, _message: &str) {}
+}
+
+impl Default for LumosRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -1,0 +1,28 @@
+//! Lumos Keycap Badge — keyboard shortcut indicator
+import { LumosTheme } from "../tokens.slint";
+
+export component Badge inherits Rectangle {
+    in property <string> text;
+
+    height: 18px;
+    min-width: 18px;
+    background: LumosTheme.keycap-bg;
+    border-radius: LumosTheme.radius-xs;
+    border-width: 0.5px;
+    border-color: LumosTheme.keycap-border;
+
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 10px;
+            font-weight: 500;
+            color: LumosTheme.keycap-text;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}

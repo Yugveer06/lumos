@@ -1,6 +1,68 @@
-[package]
-name = "lumos"
+[workspace]
+resolver = "3"
+members = ["app", "crates/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Selectively allow pedantic lints that are too noisy for this project
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+# FFI casts are pinned to the Win32 ABI (size_t params, LPARAM/WPARAM, HRESULT)
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+
+[workspace.dependencies]
+# default-features = false is REQUIRED: the default feature set pulls in
+# renderer-femtovg, which wins renderer selection and paints an opaque
+# backbuffer, hiding the DWM backdrop. Skia (Direct3D) is the renderer that
+# composites with the Mica/Acrylic backdrop on Windows.
+slint = { version = "=1.17.1", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "compat-1-2",
+    "raw-window-handle-06",
+    "renderer-skia",
+] }
+slint-build = "1.17.1"
+thiserror = "2.0"
+lucide-slint = "1.31"
+window-vibrancy = "0.5.3"
+nucleo-matcher = "0.3.1"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_Security",
+    "Win32_System_Registry",
+] }
+raw-window-handle = "0.6.2"
+redb = "2.4"
+serde = { version = "1.0", features = ["derive"] }
+rmp-serde = "1.3"
+
+# Lean binary profile: launcher prizes small size and fast startup.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

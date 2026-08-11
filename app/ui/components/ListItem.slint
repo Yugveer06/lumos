@@ -1,0 +1,94 @@
+//! Lumos UI Result Row — Raycast-style dense result item
+import { LumosTheme } from "../tokens.slint";
+import { AppWindowIcon } from "Icons.slint";
+import { Badge } from "Badge.slint";
+
+export component ListItem inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> selected: false;
+
+    callback clicked();
+
+    height: LumosTheme.row-height;
+    border-radius: LumosTheme.radius-md;
+    background: root.selected
+        ? LumosTheme.surface-selected
+        : (touch.has-hover ? LumosTheme.surface-hover : transparent);
+
+    HorizontalLayout {
+        padding-left: LumosTheme.space-3;
+        padding-right: LumosTheme.space-3;
+        spacing: LumosTheme.space-3;
+
+        // App icon container
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: LumosTheme.radius-sm;
+                background: root.selected ? LumosTheme.accent-subtle : #ffffff0e;
+                border-width: 0.5px;
+                border-color: root.selected ? LumosTheme.accent-muted : #ffffff14;
+
+                if root.has-icon: Image {
+                    source: root.icon;
+                    width: 20px;
+                    height: 20px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: contain;
+                }
+
+                if !root.has-icon: AppWindowIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    colorize: root.selected ? LumosTheme.icon-accent : LumosTheme.icon-default;
+                }
+            }
+        }
+
+        // Title and inline category
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: LumosTheme.space-2;
+                alignment: start;
+
+                Text {
+                    text: root.title;
+                    font-size: LumosTheme.font-md;
+                    font-weight: 500;
+                    color: root.selected ? LumosTheme.text-primary : LumosTheme.text-primary;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                if root.subtitle != "": Text {
+                    text: root.subtitle;
+                    font-size: LumosTheme.font-sm;
+                    color: LumosTheme.text-secondary;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Right-side selection action badge
+        if root.selected: VerticalLayout {
+            alignment: center;
+            Badge { text: "Enter"; }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}

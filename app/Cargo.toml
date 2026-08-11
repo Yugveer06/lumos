@@ -1,0 +1,23 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "lumos"
+path = "src/main.rs"
+
+[dependencies]
+slint.workspace = true
+launcher = { path = "../crates/core", version = "0.1.0" }
+runtime = { path = "../crates/runtime", version = "0.1.0" }
+platform = { path = "../crates/platform", version = "0.1.0" }
+raw-window-handle.workspace = true
+windows-sys.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+lucide-slint.workspace = true
+
+[lints]
+workspace = true

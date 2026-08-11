@@ -1,0 +1,316 @@
+import { ListView, Palette } from "std-widgets.slint";
+import { LumosTheme } from "tokens.slint";
+import { DragHandle } from "components/Header.slint";
+import { Input } from "components/Input.slint";
+import { ListItem } from "components/ListItem.slint";
+import { Card } from "components/Card.slint";
+import { Badge } from "components/Badge.slint";
+import { Separator } from "components/Separator.slint";
+
+export struct ResultItem {
+    id: string,
+    title: string,
+    subtitle: string,
+    // Path the host extracts the icon from; the key into the host icon cache.
+    icon-key: string,
+    icon: image,
+    has-icon: bool,
+}
+
+export component LauncherWindow inherits Window {
+    title: "Lumos";
+    no-frame: true;
+    always-on-top: true;
+
+    // Set by Rust once the DWM backdrop is applied. Only then is a fully
+    // transparent window background correct: with no backdrop a transparent
+    // Window renders black, so fall back to the system surface colour.
+    in property <bool> backdrop-active: false;
+    background: root.backdrop-active ? transparent : Palette.background;
+
+    width: 640px;
+    height: 400px;
+
+    in-out property <string> search-text: "";
+    in property <[ResultItem]> results: [];
+    in-out property <int> selected-index: 0;
+
+    callback query-changed(string);
+    callback item-activated(int);
+    callback escape-pressed();
+    callback drag-window();
+
+    private property <length> row-height: LumosTheme.row-height;
+
+    function keep-selected-visible() {
+        if (root.results.length == 0) {
+            list.viewport-y = 0px;
+            return;
+        }
+        if (list.viewport-height <= list.visible-height) {
+            list.viewport-y = 0px;
+            return;
+        }
+        let max-scroll = list.viewport-height - list.visible-height;
+        let sel-top = root.selected-index * root.row-height;
+        let sel-bottom = sel-top + root.row-height;
+        let current-scroll = -list.viewport-y;
+        if (sel-top < current-scroll) {
+            list.viewport-y = -sel-top;
+        } else if (sel-bottom > current-scroll + list.visible-height) {
+            list.viewport-y = -(sel-bottom - list.visible-height);
+        }
+        list.viewport-y = max(list.viewport-y, -max-scroll);
+    }
+
+    forward-focus: main-input;
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.escape-pressed();
+                return accept;
+            } else if (event.text == Key.UpArrow && root.results.length > 0) {
+                root.selected-index = max(root.selected-index - 1, 0);
+                root.keep-selected-visible();
+                return accept;
+            } else if (event.text == Key.DownArrow && root.results.length > 0) {
+                root.selected-index = min(root.selected-index + 1, root.results.length - 1);
+                root.keep-selected-visible();
+                return accept;
+            }
+            reject
+        }
+
+        Card {
+            width: 100%;
+            height: 100%;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                // Drag handle
+                DragHandle {
+                    drag-window => {
+                        root.drag-window();
+                    }
+                }
+
+                // Search input
+                main-input := Input {
+                    text: root.search-text;
+                    placeholder: "Search apps, commands, files...";
+
+                    up-pressed => {
+                        if (root.results.length > 0) {
+                            root.selected-index = max(root.selected-index - 1, 0);
+                            root.keep-selected-visible();
+                        }
+                    }
+
+                    down-pressed => {
+                        if (root.results.length > 0) {
+                            root.selected-index = min(root.selected-index + 1, root.results.length - 1);
+                            root.keep-selected-visible();
+                        }
+                    }
+
+                    escape-pressed => {
+                        root.escape-pressed();
+                    }
+
+                    edited(t) => {
+                        root.search-text = t;
+                        root.query-changed(t);
+                        root.keep-selected-visible();
+                    }
+
+                    accepted => {
+                        if (root.results.length > 0 && root.selected-index >= 0 && root.selected-index < root.results.length) {
+                            root.item-activated(root.selected-index);
+                        }
+                    }
+                }
+
+                Separator {}
+
+                // Section header (Suggestions / Commands)
+                if root.results.length > 0: Rectangle {
+                    height: 24px;
+                    background: transparent;
+
+                    HorizontalLayout {
+                        padding-left: LumosTheme.space-4;
+                        padding-right: LumosTheme.space-4;
+                        alignment: start;
+
+                        Text {
+                            text: root.search-text == "" ? "Suggestions" : "Commands";
+                            font-size: LumosTheme.font-xs;
+                            font-weight: 600;
+                            color: LumosTheme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Results list
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: transparent;
+
+                    if root.results.length == 0: VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "No matching items";
+                            font-size: LumosTheme.font-md;
+                            color: LumosTheme.text-muted;
+                            horizontal-alignment: center;
+                            opacity: 0.7;
+                        }
+                    }
+
+                    list := ListView {
+                        x: LumosTheme.list-padding;
+                        y: LumosTheme.space-1;
+                        width: parent.width - 2 * LumosTheme.list-padding;
+                        height: parent.height - 2 * LumosTheme.space-1;
+
+                        for item[index] in root.results: ListItem {
+                            title: item.title;
+                            subtitle: item.subtitle;
+                            icon: item.icon;
+                            has-icon: item.has-icon;
+                            selected: index == root.selected-index;
+
+                            clicked => {
+                                root.selected-index = index;
+                                root.item-activated(index);
+                            }
+                        }
+                    }
+                }
+
+                Separator {}
+
+                // Footer action hints (Raycast obsidian footer bar)
+                Rectangle {
+                    height: LumosTheme.footer-height;
+                    background: LumosTheme.footer-bg;
+
+                    HorizontalLayout {
+                        padding-left: LumosTheme.space-4;
+                        padding-right: LumosTheme.space-4;
+                        spacing: LumosTheme.space-3;
+                        alignment: space-between;
+
+                        // Left: Lumos Status / Brand hint (clickable button)
+                        brand-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.search-text = "";
+                                root.query-changed("");
+                            }
+
+                            HorizontalLayout {
+                                spacing: LumosTheme.space-2;
+                                alignment: center;
+                                opacity: brand-touch.has-hover ? 1.0 : 0.7;
+
+                                Text {
+                                    text: "⚡";
+                                    font-size: LumosTheme.font-xs;
+                                    color: LumosTheme.accent;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "Lumos";
+                                    font-size: LumosTheme.font-xs;
+                                    font-weight: 500;
+                                    color: LumosTheme.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Right: Raycast-style action hints (clickable buttons)
+                        HorizontalLayout {
+                            spacing: LumosTheme.space-3;
+                            alignment: center;
+
+                            open-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (root.results.length > 0 && root.selected-index >= 0 && root.selected-index < root.results.length) {
+                                        root.item-activated(root.selected-index);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: LumosTheme.space-2;
+                                    alignment: center;
+                                    opacity: open-touch.has-hover ? 1.0 : 0.8;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: "Open Command";
+                                            font-size: LumosTheme.font-xs;
+                                            font-weight: 500;
+                                            color: LumosTheme.text-primary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Badge { text: "Enter"; }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Text {
+                                    text: "|";
+                                    font-size: LumosTheme.font-xs;
+                                    color: LumosTheme.text-muted;
+                                    vertical-alignment: center;
+                                    opacity: 0.4;
+                                }
+                            }
+
+                            close-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.escape-pressed();
+                                }
+
+                                HorizontalLayout {
+                                    spacing: LumosTheme.space-2;
+                                    alignment: center;
+                                    opacity: close-touch.has-hover ? 1.0 : 0.7;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Badge { text: "Esc"; }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: "Close";
+                                            font-size: LumosTheme.font-xs;
+                                            color: LumosTheme.text-muted;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

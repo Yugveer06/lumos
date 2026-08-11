@@ -1,0 +1,496 @@
+//! Lumos application binary main entry point.
+
+slint::include_modules!();
+
+use launcher::LauncherCore;
+use platform::PlatformServices;
+use raw_window_handle::HasWindowHandle;
+use runtime::LumosRuntime;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+// The core lives on the UI thread only: Slint callbacks and the marshalled
+// hotkey/tray/focus closures all run their bodies via
+// `slint::invoke_from_event_loop`, which executes on this thread. Reads of
+// CORE_STATE therefore always happen on the UI thread, never on the
+// notifying threads directly (thread-locals are not shared across threads).
+thread_local! {
+    static CORE_STATE: RefCell<Option<Rc<RefCell<LauncherCore>>>> = const { RefCell::new(None) };
+    static RUNTIME_STATE: RefCell<Option<Rc<LumosRuntime>>> = const { RefCell::new(None) };
+    static ICON_CACHE: RefCell<HashMap<PathBuf, Option<Image>>> = RefCell::new(HashMap::new());
+    static ICON_TX: RefCell<Option<Sender<PathBuf>>> = const { RefCell::new(None) };
+}
+
+struct SingleInstanceGuard {
+    #[cfg(target_os = "windows")]
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl SingleInstanceGuard {
+    fn acquire() -> Result<Self, String> {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Foundation::{
+                CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            };
+            use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+
+            let name: Vec<u16> = std::ffi::OsStr::new("Local\\LumosSingleInstanceMutex")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            // SAFETY: Create or open named Windows Mutex for single-instance check.
+            // bInitialOwner = FALSE: ownership is taken via WaitForSingleObject
+            // below, which also distinguishes "another live instance" (WAIT_TIMEOUT)
+            // from "previous owner died" (WAIT_ABANDONED).
+            let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+            if handle.is_null() {
+                return Err("Failed to create single-instance mutex".into());
+            }
+            // SAFETY: 0 ms wait: either we own the mutex now, or a live
+            // instance does (or an abandoned mutex was handed to us).
+            let wait = unsafe { WaitForSingleObject(handle, 0) };
+            match wait {
+                WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self { handle }),
+                WAIT_TIMEOUT => {
+                    // SAFETY: Release the mutex handle we never came to own.
+                    unsafe {
+                        CloseHandle(handle);
+                    }
+                    Err("Another instance of Lumos is already running.".into())
+                }
+                _ => {
+                    // WAIT_FAILED (or any unknown status): treat as fatal and
+                    // release the handle; the debug_assert below documents the
+                    // unexpected state in debug builds.
+                    debug_assert!(false, "unexpected WaitForSingleObject status: {wait:#x}");
+                    // SAFETY: Release the mutex handle we failed to acquire.
+                    unsafe {
+                        CloseHandle(handle);
+                    }
+                    Err("Failed to acquire single-instance mutex".into())
+                }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Ok(Self {})
+        }
+    }
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        if !self.handle.is_null() {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            // SAFETY: Close single-instance mutex handle on exit.
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let _instance_guard = match SingleInstanceGuard::acquire() {
+        Ok(guard) => guard,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(0);
+        }
+    };
+
+    println!("Starting Lumos Command Palette...");
+
+    let runtime = Rc::new(LumosRuntime::new());
+    let core = Rc::new(RefCell::new(LauncherCore::new(runtime.clone())));
+    CORE_STATE.set(Some(core.clone()));
+    RUNTIME_STATE.set(Some(runtime.clone()));
+
+    let window = LauncherWindow::new()?;
+
+    // Re-discover applications asynchronously: the Start Menu crawl and COM
+    // `.lnk` resolution must not block startup (plan §9 async discovery,
+    // §11 cold-start target). The worker sends the result over the channel;
+    // a waiter thread marshals it back onto the UI thread via
+    // `invoke_from_event_loop`, where the drain applies it (reading the
+    // UI-thread thread-locals) and refreshes the results.
+    let discovery_rx = runtime.refresh_async();
+    let window_weak_drain = window.as_weak();
+    std::thread::spawn(move || {
+        let Ok(apps) = discovery_rx.recv() else {
+            return;
+        };
+        let window_weak = window_weak_drain;
+        let _ = slint::invoke_from_event_loop(move || {
+            drain_discovery(&window_weak, &apps);
+        });
+    });
+
+    // Single runtime-owned platform instance (plan §3.2, §4 bootstrap
+    // exception: host-level window lifecycle and hotkey concerns).
+    let platform = runtime.platform_services().clone();
+    let is_visible = Arc::new(AtomicBool::new(false));
+
+    init_icon_worker(&window);
+
+    // Tool-window style (no taskbar icon) is safe to do immediately.
+    if let Ok(handle) = window.window().window_handle().window_handle() {
+        #[cfg(target_os = "windows")]
+        if let Err(e) = platform::windows::window::setup_tool_window_style(handle.as_raw()) {
+            eprintln!("Failed to configure tool window style: {e}");
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let _tray_icon = if let Ok(handle) = window.window().window_handle().window_handle() {
+        platform::windows::tray::SystemTrayIcon::create(handle.as_raw()).ok()
+    } else {
+        None
+    };
+
+    setup_backdrop_and_handlers(&window, &platform, &is_visible)?;
+
+    // Populate initial search results.
+    update_results(&window, &core, "");
+
+    // Start hidden per architecture plan §5.1: create once hidden, reveal on hotkey.
+    hide_window(&window, &is_visible);
+
+    // Set up window callbacks and register activation hotkey.
+    setup_window_callbacks(&window, &core, &platform, &is_visible);
+    let _hotkey_handle = register_activation_hotkey(&platform, window.as_weak(), &is_visible);
+
+    window.run()?;
+    Ok(())
+}
+
+fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInfo]) {
+    // Runs on the UI thread (marshalled via invoke_from_event_loop): apply the
+    // discovered apps to the runtime and refresh the visible results.
+    RUNTIME_STATE.with(|runtime_cell| {
+        if let Some(runtime) = runtime_cell.borrow().as_ref() {
+            runtime.apply_discovered(apps);
+        }
+    });
+    if let Some(w) = window.upgrade() {
+        CORE_STATE.with(|core_cell| {
+            if let Some(core) = core_cell.borrow().as_ref() {
+                update_results(&w, core, w.get_search_text().as_str());
+            }
+        });
+    }
+}
+
+fn init_icon_worker(window: &LauncherWindow) {
+    let (icon_tx, icon_rx) = channel::<PathBuf>();
+    ICON_TX.set(Some(icon_tx));
+
+    let window_weak_icon = window.as_weak();
+    std::thread::spawn(move || {
+        // COM is required by the icon extractor on Windows; guard it so
+        // CoUninitialize only runs when CoInitializeEx succeeded.
+        #[cfg(target_os = "windows")]
+        let _com_guard = platform::windows::icon_extractor::ComGuard::new();
+
+        while let Ok(path) = icon_rx.recv() {
+            #[cfg(target_os = "windows")]
+            let icon_opt = platform::windows::icon_extractor::extract_app_icon_rgba(&path)
+                .map(|i| (i.width, i.height, i.rgba));
+            #[cfg(not(target_os = "windows"))]
+            let icon_opt: Option<(u32, u32, Vec<u8>)> = None;
+
+            if let Some((w, h, rgba)) = icon_opt
+                && (w * h * 4) as usize == rgba.len()
+            {
+                let window_weak = window_weak_icon.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let pix = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+                    let img = Image::from_rgba8(pix);
+                    ICON_CACHE.with(|cache_cell| {
+                        cache_cell.borrow_mut().insert(path, Some(img.clone()));
+                    });
+
+                    // Update icon directly in Slint model without full re-search cascade
+                    if let Some(w) = window_weak.upgrade() {
+                        let results = w.get_results();
+                        for i in 0..results.row_count() {
+                            if let Some(mut item) = results.row_data(i) {
+                                if item.has_icon {
+                                    continue;
+                                }
+                                let key = PathBuf::from(item.icon_key.as_str());
+                                ICON_CACHE.with(|cache_cell| {
+                                    if let Some(Some(cached_img)) = cache_cell.borrow().get(&key) {
+                                        item.icon = cached_img.clone();
+                                        item.has_icon = true;
+                                        results.set_row_data(i, item);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    });
+}
+
+fn setup_backdrop_and_handlers(
+    window: &LauncherWindow,
+    platform: &Arc<dyn PlatformServices>,
+    is_visible: &Arc<AtomicBool>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let window_weak = window.as_weak();
+    let platform_vibrancy = platform.clone();
+    let is_visible_focus = is_visible.clone();
+    let is_visible_tray = is_visible.clone();
+
+    slint::invoke_from_event_loop(move || {
+        if let Some(w) = window_weak.upgrade()
+            && let Ok(handle) = w.window().window_handle().window_handle()
+        {
+            match platform_vibrancy.apply_window_vibrancy(handle.as_raw()) {
+                Ok(()) => w.set_backdrop_active(true),
+                Err(e) => eprintln!("Failed to apply window vibrancy: {e}"),
+            }
+
+            #[cfg(target_os = "windows")]
+            {
+                let window_weak_focus = w.as_weak();
+                let is_visible_inner = is_visible_focus.clone();
+                let _ = platform::windows::window::setup_focus_loss_handler(
+                    handle.as_raw(),
+                    Box::new(move || {
+                        let window_weak = window_weak_focus.clone();
+                        let is_visible = is_visible_inner.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = window_weak.upgrade() {
+                                hide_window(&w, &is_visible);
+                            }
+                        });
+                    }),
+                );
+
+                let window_weak_tray = w.as_weak();
+                let is_visible_tray_inner = is_visible_tray.clone();
+                let _ = platform::windows::window::setup_tray_click_handler(
+                    handle.as_raw(),
+                    Box::new(move || {
+                        let window_weak = window_weak_tray.clone();
+                        let is_visible = is_visible_tray_inner.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = window_weak.upgrade() {
+                                let core = CORE_STATE.with(|cell| cell.borrow().clone());
+                                if let Some(core) = core {
+                                    if is_visible.load(Ordering::SeqCst) {
+                                        hide_window(&w, &is_visible);
+                                    } else {
+                                        show_window(&w, &core, &is_visible);
+                                    }
+                                }
+                            }
+                        });
+                    }),
+                );
+            }
+        }
+    })?;
+    Ok(())
+}
+
+fn setup_window_callbacks(
+    window: &LauncherWindow,
+    core: &Rc<RefCell<LauncherCore>>,
+    _platform: &Arc<dyn PlatformServices>,
+    is_visible: &Arc<AtomicBool>,
+) {
+    // Query changed callback.
+    let core_clone = core.clone();
+    let window_weak = window.as_weak();
+    window.on_query_changed(move |query| {
+        if let Some(w) = window_weak.upgrade() {
+            update_results(&w, &core_clone, query.as_str());
+        }
+    });
+
+    // Item activated callback.
+    let core_clone = core.clone();
+    let window_weak = window.as_weak();
+    let is_visible_clone = is_visible.clone();
+    window.on_item_activated(move |idx| {
+        if let Some(w) = window_weak.upgrade() {
+            let results = w.get_results();
+            if let Some(item) = results.row_data(idx as usize) {
+                if let Err(e) = core_clone.borrow().execute_item(item.id.as_str()) {
+                    eprintln!("Failed to launch {}: {}", item.title, e);
+                }
+                hide_window(&w, &is_visible_clone);
+            }
+        }
+    });
+
+    // Escape pressed callback.
+    let window_weak = window.as_weak();
+    let is_visible_clone = is_visible.clone();
+    window.on_escape_pressed(move || {
+        if let Some(w) = window_weak.upgrade() {
+            hide_window(&w, &is_visible_clone);
+        }
+    });
+
+    // Window drag callback.
+    let window_weak = window.as_weak();
+    window.on_drag_window(move || {
+        if let Some(w) = window_weak.upgrade()
+            && let Ok(handle) = w.window().window_handle().window_handle()
+        {
+            #[cfg(target_os = "windows")]
+            let _ = platform::windows::window::begin_drag_move(handle.as_raw());
+        }
+    });
+}
+
+fn register_activation_hotkey(
+    platform: &Arc<dyn PlatformServices>,
+    window_weak: slint::Weak<LauncherWindow>,
+    is_visible: &Arc<AtomicBool>,
+) -> Option<platform::HotkeyHandle> {
+    let is_visible_hotkey = is_visible.clone();
+    let hotkey_callback = Box::new(move || {
+        let window_weak = window_weak.clone();
+        let is_visible = is_visible_hotkey.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(w) = window_weak.upgrade() {
+                let core = CORE_STATE.with(|cell| cell.borrow().clone());
+                if let Some(core) = core {
+                    if is_visible.load(Ordering::SeqCst) {
+                        hide_window(&w, &is_visible);
+                    } else {
+                        show_window(&w, &core, &is_visible);
+                    }
+                }
+            }
+        });
+    });
+
+    match platform.register_global_hotkey("Alt+Space", hotkey_callback.clone()) {
+        Ok(handle) => {
+            println!("Lumos initialized successfully! Press Alt+Space to toggle visibility.");
+            Some(handle)
+        }
+        Err(e1) => {
+            eprintln!("Alt+Space unavailable ({e1}); attempting Ctrl+Space...");
+            match platform.register_global_hotkey("Ctrl+Space", hotkey_callback) {
+                Ok(handle) => {
+                    println!(
+                        "Lumos initialized successfully! Press Ctrl+Space to toggle visibility."
+                    );
+                    Some(handle)
+                }
+                Err(e2) => {
+                    eprintln!("Failed to register hotkey (Alt+Space: {e1}, Ctrl+Space: {e2})");
+                    None
+                }
+            }
+        }
+    }
+}
+
+fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, query: &str) {
+    let search_results = {
+        let c = core.borrow();
+        c.query(query, 50)
+    };
+
+    let mut pending_icon_paths = Vec::new();
+
+    let slint_items: Vec<ResultItem> = ICON_CACHE.with(|cache_cell| {
+        let mut cache = cache_cell.borrow_mut();
+        search_results
+            .into_iter()
+            .map(|cmd| {
+                let exec_path = PathBuf::from(&cmd.action);
+                let (icon, has_icon) = if cmd.action.is_empty() {
+                    (Image::default(), false)
+                } else if let Some(cached) = cache.get(&exec_path) {
+                    if let Some(img) = cached {
+                        (img.clone(), true)
+                    } else {
+                        (Image::default(), false)
+                    }
+                } else {
+                    cache.insert(exec_path.clone(), None);
+                    pending_icon_paths.push(exec_path);
+                    (Image::default(), false)
+                };
+
+                ResultItem {
+                    id: SharedString::from(cmd.id.as_str()),
+                    title: SharedString::from(cmd.title.as_str()),
+                    subtitle: SharedString::from(cmd.subtitle.as_str()),
+                    icon_key: SharedString::from(cmd.action.as_str()),
+                    icon,
+                    has_icon,
+                }
+            })
+            .collect()
+    });
+
+    let model = VecModel::default();
+    for item in slint_items {
+        model.push(item);
+    }
+    window.set_results(ModelRc::new(model));
+    window.set_selected_index(0);
+
+    // Send pending icon requests to worker thread queue
+    if !pending_icon_paths.is_empty() {
+        ICON_TX.with(|tx_cell| {
+            if let Some(ref tx) = *tx_cell.borrow() {
+                for path in pending_icon_paths {
+                    let _ = tx.send(path);
+                }
+            }
+        });
+    }
+}
+
+fn hide_window(window: &LauncherWindow, is_visible: &AtomicBool) {
+    if let Ok(handle) = window.window().window_handle().window_handle() {
+        #[cfg(target_os = "windows")]
+        let _ = platform::windows::window::hide_window(handle.as_raw());
+        #[cfg(not(target_os = "windows"))]
+        let _ = window.hide();
+    } else {
+        let _ = window.hide();
+    }
+    is_visible.store(false, Ordering::SeqCst);
+}
+
+fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_visible: &AtomicBool) {
+    // Reset search state per Raycast behaviour: fresh query on every activation.
+    window.set_search_text(SharedString::from(""));
+    window.set_selected_index(0);
+    update_results(window, core, "");
+
+    if let Ok(handle) = window.window().window_handle().window_handle() {
+        #[cfg(target_os = "windows")]
+        let _ = platform::windows::window::show_and_focus_window(handle.as_raw());
+        #[cfg(not(target_os = "windows"))]
+        let _ = window.show();
+    } else {
+        let _ = window.show();
+    }
+    is_visible.store(true, Ordering::SeqCst);
+}

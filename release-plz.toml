@@ -1,0 +1,49 @@
+[workspace]
+git_only = true
+publish = false
+release = false
+release_always = false
+git_tag_enable = true
+git_release_enable = true
+git_release_type = "auto"
+git_release_draft = true
+semver_check = false
+repo_url = "https://github.com/Yugveer06/lumos"
+pr_labels = ["release"]
+changelog_update = false
+
+[[package]]
+name = "app"
+release = true
+publish = false
+git_only = true
+git_tag_name = "lumos-v{{ version }}"
+git_release_name = "Lumos v{{ version }}"
+git_release_draft = true
+changelog_update = true
+changelog_path = "CHANGELOG.md"
+changelog_include = [
+    "api",
+    "config",
+    "launcher",
+    "indexer",
+    "platform",
+    "plugin-host",
+    "plugin-sdk",
+    "protocol",
+    "runtime",
+    "search",
+    "updater",
+    "updater-helper",
+]
+
+[changelog]
+protect_breaking_commits = true
+commit_parsers = [
+    { message = "^feat", group = "Added" },
+    { message = "^fix", group = "Fixed" },
+    { message = "^perf", group = "Performance" },
+    { message = "^refactor", group = "Changed" },
+    { message = "^docs", group = "Documentation" },
+    { message = "^ci|^build|^chore|^test", group = "Other" },
+]

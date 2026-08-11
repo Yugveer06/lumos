@@ -35,5 +35,17 @@ jobs:
       - name: cargo check
         run: cargo check --locked
 
+      - name: Install WASM target
+        run: rustup target add wasm32-wasip1
+
+      - name: WASM check
+        run: cargo check --locked --target wasm32-wasip1 -p api -p plugin-sdk
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: Search perf test (release)
+        run: cargo test --locked --release -p search
+
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings

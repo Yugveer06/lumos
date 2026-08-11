@@ -1,0 +1,163 @@
+//! Platform abstraction: `PlatformServices` trait with windows/linux/macos implementations.
+
+#[cfg(target_os = "windows")]
+pub mod windows;
+
+mod error;
+pub use error::PlatformError;
+
+use raw_window_handle::RawWindowHandle;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AppType {
+    Win32,
+    Uwp,
+    Portable,
+    Steam,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveredApp {
+    pub id: String,
+    pub name: String,
+    pub exec_path: PathBuf,
+    pub icon_path: Option<PathBuf>,
+    pub app_type: AppType,
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenWindowInfo {
+    pub hwnd_id: u64,
+    pub title: String,
+    pub process_name: String,
+    pub icon_handle: usize,
+}
+
+#[derive(Debug)]
+pub struct HotkeyHandle {
+    pub id: u32,
+    thread_id: u32,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HotkeyHandle {
+    #[cfg(target_os = "windows")]
+    pub(crate) fn new(id: u32, thread_id: u32, thread: std::thread::JoinHandle<()>) -> Self {
+        Self {
+            id,
+            thread_id,
+            thread: Some(thread),
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn request_quit(&self) {
+        // SAFETY: PostThreadMessageW posts WM_QUIT to the hotkey message loop thread.
+        // Thread ID is valid as long as the hotkey thread is alive.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                self.thread_id,
+                windows_sys::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                0,
+                0,
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn request_quit(&self) {
+        let _ = self.thread_id;
+    }
+}
+
+impl Drop for HotkeyHandle {
+    fn drop(&mut self) {
+        self.request_quit();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+pub trait PlatformServices: Send + Sync {
+    /// Enumerate all installed applications asynchronously/synchronously.
+    fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError>;
+
+    /// Register global activation hotkey (e.g. Alt+Space).
+    fn register_global_hotkey(
+        &self,
+        hotkey: &str,
+        callback: Box<dyn Fn() + Send + Sync + 'static>,
+    ) -> Result<HotkeyHandle, PlatformError>;
+
+    /// Launch application by `DiscoveredApp`.
+    fn launch_app(&self, app: &DiscoveredApp) -> Result<(), PlatformError>;
+
+    /// Launch arbitrary executable or file path.
+    fn launch_path(&self, path: &Path) -> Result<(), PlatformError>;
+
+    /// Clipboard history monitoring & management
+    fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError>;
+    fn set_clipboard_text(&self, text: &str) -> Result<(), PlatformError>;
+
+    /// Window Manager integration
+    fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
+    fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
+
+    /// Apply native OS window vibrancy/backdrop effects (Windows Mica/Acrylic).
+    fn apply_window_vibrancy(&self, handle: RawWindowHandle) -> Result<(), PlatformError>;
+}
+
+/// Create default platform services implementation for the current OS.
+pub fn create_platform_services() -> Box<dyn PlatformServices> {
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsPlatformServices::new())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        struct DummyPlatform;
+        impl PlatformServices for DummyPlatform {
+            fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError> {
+                Ok(Vec::new())
+            }
+            fn register_global_hotkey(
+                &self,
+                _hotkey: &str,
+                _callback: Box<dyn Fn() + Send + Sync + 'static>,
+            ) -> Result<HotkeyHandle, PlatformError> {
+                Err(PlatformError::HotkeyFailed(
+                    "Hotkeys not implemented on non-windows platform".to_string(),
+                ))
+            }
+            fn launch_app(&self, _app: &DiscoveredApp) -> Result<(), PlatformError> {
+                Err(PlatformError::LaunchFailed(
+                    "App launch not implemented on non-windows platform".to_string(),
+                ))
+            }
+            fn launch_path(&self, _path: &Path) -> Result<(), PlatformError> {
+                Err(PlatformError::LaunchFailed(
+                    "Path launch not implemented on non-windows platform".to_string(),
+                ))
+            }
+            fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError> {
+                Ok(None)
+            }
+            fn set_clipboard_text(&self, _text: &str) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError> {
+                Ok(Vec::new())
+            }
+            fn activate_window(&self, _window_id: u64) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn apply_window_vibrancy(&self, _handle: RawWindowHandle) -> Result<(), PlatformError> {
+                Ok(())
+            }
+        }
+        Box::new(DummyPlatform)
+    }
+}
