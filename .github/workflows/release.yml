@@ -18,7 +18,7 @@ jobs:
       - name: Build Windows binaries
         run: |
           cargo build --release -p app
-          cargo build --release -p updater-helper
+          cargo build --release -p lumos-updater-helper
         env:
           RUSTFLAGS: "-C strip=symbols"
       - name: Package Windows artifacts

@@ -1,8 +1,11 @@
 [package]
-name = "updater"
+name = "lumos-updater"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "updater"
 
 [dependencies]
 serde.workspace = true

@@ -1,8 +1,11 @@
 [package]
-name = "api"
+name = "lumos-api"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "api"
 
 [dependencies]
 serde.workspace = true
