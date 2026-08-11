@@ -1,7 +1,8 @@
 [package]
 name = "search"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 nucleo = "0.3"
