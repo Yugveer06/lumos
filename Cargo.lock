@@ -129,7 +129,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lucide-slint",
  "lumos-launcher",
@@ -2565,7 +2565,7 @@ checksum = "eaa1018559ac85146b8d526684e944f62d5ecc5c795422f9799ba3388a05b01b"
 
 [[package]]
 name = "lumos-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "thiserror 2.0.20",
@@ -2573,11 +2573,11 @@ dependencies = [
 
 [[package]]
 name = "lumos-config"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "lumos-indexer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lumos-api",
  "redb",
@@ -2588,7 +2588,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lumos-api",
  "lumos-runtime",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "raw-window-handle",
  "serde",
@@ -2608,11 +2608,11 @@ dependencies = [
 
 [[package]]
 name = "lumos-plugin-host"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "lumos-plugin-sdk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lumos-api",
  "serde",
@@ -2621,11 +2621,11 @@ dependencies = [
 
 [[package]]
 name = "lumos-protocol"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "lumos-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lumos-api",
  "lumos-config",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-search"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nucleo",
  "nucleo-matcher",
@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-updater"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "semver",
  "serde",
@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-updater-helper"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
