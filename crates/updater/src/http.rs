@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
+#[cfg(target_os = "windows")]
 fn parse_url(url: &str) -> Result<(bool, String, u16, String), UpdaterError> {
     let (is_https, rest) = if let Some(stripped) = url.strip_prefix("https://") {
         (true, stripped)
@@ -38,6 +39,7 @@ fn parse_url(url: &str) -> Result<(bool, String, u16, String), UpdaterError> {
 /// `WinHTTP` returns the header verbatim, which may be absolute (GitHub's
 /// convention), scheme-relative (`//host/path`), or path-relative
 /// (`/path`, `../path`) when a mirror or proxy is involved.
+#[cfg(target_os = "windows")]
 fn resolve_redirect(base: &str, location: &str) -> Result<String, UpdaterError> {
     if location.starts_with("http://") || location.starts_with("https://") {
         return Ok(location.to_string());
@@ -76,15 +78,20 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(target_os = "windows")]
 const MAX_REDIRECTS: usize = 5;
+#[cfg(target_os = "windows")]
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(target_os = "windows")]
 const READ_BUF_SIZE: usize = 64 * 1024;
 
+#[cfg(target_os = "windows")]
 enum FetchResult {
     Success(Vec<u8>),
     Redirect(String),
 }
 
+#[cfg(target_os = "windows")]
 enum DownloadResult {
     Done([u8; 32]),
     Redirect(String),
@@ -497,8 +504,10 @@ pub fn download_to_file(_url: &str, _dest: &Path) -> Result<[u8; 32], UpdaterErr
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "windows")]
     use super::*;
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_parse_url() {
         let (is_https, host, port, path) =
@@ -515,6 +524,7 @@ mod tests {
         assert_eq!(path, "/test");
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_resolve_redirect_absolute() {
         let resolved = resolve_redirect(
@@ -525,6 +535,7 @@ mod tests {
         assert_eq!(resolved, "https://objects.githubusercontent.com/asset.zip");
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_resolve_redirect_scheme_relative() {
         let resolved =
@@ -532,6 +543,7 @@ mod tests {
         assert_eq!(resolved, "https://mirror.example/x.zip");
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_resolve_redirect_root_relative() {
         let resolved = resolve_redirect(
@@ -545,6 +557,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_resolve_redirect_path_relative() {
         let resolved = resolve_redirect(
@@ -558,6 +571,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
     fn test_resolve_redirect_no_path_segment() {
         let resolved = resolve_redirect("https://example.com", "https://other.example/").unwrap();

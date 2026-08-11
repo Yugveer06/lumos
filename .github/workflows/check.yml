@@ -15,37 +15,109 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    runs-on: windows-latest
-
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      search: ${{ steps.filter.outputs.search }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            search:
+              - 'crates/search/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/check.yml'
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-
+      # clippy --all-targets compiles `app` -> slint -> skia, which needs
+      # fontconfig/expat at build-script time on Linux (same as release-plz).
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libexpat1-dev
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
-
+        with:
+          shared-key: check-ubuntu
       - name: cargo fmt --check
         run: cargo fmt --check
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # Clippy on Linux never compiles #[cfg(target_os = "windows")] code, so
+      # lint the Windows-only surface via the windows-gnu target (check-only,
+      # no linker needed). `app` is excluded: its Windows call-sites need
+      # skia, which cannot cross-build for windows-gnu from linux.
+      - name: cargo clippy (windows)
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo clippy --locked --target x86_64-pc-windows-gnu \
+            -p lumos-updater -p lumos-platform -p lumos-updater-helper \
+            -- -D warnings
 
-      - name: cargo check
-        run: cargo check --locked
-
+  wasm:
+    name: WASM
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check-ubuntu
+          save-if: 'false'
       - name: Install WASM target
         run: rustup target add wasm32-wasip1
-
       - name: WASM check
         run: cargo check --locked --target wasm32-wasip1 -p lumos-api -p lumos-plugin-sdk
 
+  test:
+    name: Test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
       - name: cargo test
         run: cargo test --locked
 
+  search-perf:
+    name: Search perf
+    needs: changes
+    if: needs.changes.outputs.search == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check-ubuntu
+          save-if: 'false'
       - name: Search perf test (release)
         run: cargo test --locked --release -p lumos-search
 
-      - name: cargo clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+  check:
+    # Aggregator: branch protection requires exactly one status context named
+    # "check". Skipped jobs (path-filtered search-perf) yield result
+    # 'skipped', which does not fail the aggregate.
+    if: always()
+    needs: [lint, wasm, test, search-perf]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report status
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 const MOVE_RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+#[cfg(target_os = "windows")]
 const PARENT_WAIT_TIMEOUT_MS: u32 = 10_000;
 
 #[derive(Debug, Default)]

@@ -35,56 +35,55 @@ struct SingleInstanceGuard {
 }
 
 impl SingleInstanceGuard {
+    #[cfg(target_os = "windows")]
     fn acquire() -> Result<Self, String> {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::Foundation::{
-                CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
-            };
-            use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        };
+        use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 
-            let name: Vec<u16> = std::ffi::OsStr::new("Local\\LumosSingleInstanceMutex")
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            // SAFETY: Create or open named Windows Mutex for single-instance check.
-            // bInitialOwner = FALSE: ownership is taken via WaitForSingleObject
-            // below, which also distinguishes "another live instance" (WAIT_TIMEOUT)
-            // from "previous owner died" (WAIT_ABANDONED).
-            let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
-            if handle.is_null() {
-                return Err("Failed to create single-instance mutex".into());
+        let name: Vec<u16> = std::ffi::OsStr::new("Local\\LumosSingleInstanceMutex")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: Create or open named Windows Mutex for single-instance check.
+        // bInitialOwner = FALSE: ownership is taken via WaitForSingleObject
+        // below, which also distinguishes "another live instance" (WAIT_TIMEOUT)
+        // from "previous owner died" (WAIT_ABANDONED).
+        let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err("Failed to create single-instance mutex".into());
+        }
+        // SAFETY: 0 ms wait: either we own the mutex now, or a live
+        // instance does (or an abandoned mutex was handed to us).
+        let wait = unsafe { WaitForSingleObject(handle, 0) };
+        match wait {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self { handle }),
+            WAIT_TIMEOUT => {
+                // SAFETY: Release the mutex handle we never came to own.
+                unsafe {
+                    CloseHandle(handle);
+                }
+                Err("Another instance of Lumos is already running.".into())
             }
-            // SAFETY: 0 ms wait: either we own the mutex now, or a live
-            // instance does (or an abandoned mutex was handed to us).
-            let wait = unsafe { WaitForSingleObject(handle, 0) };
-            match wait {
-                WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self { handle }),
-                WAIT_TIMEOUT => {
-                    // SAFETY: Release the mutex handle we never came to own.
-                    unsafe {
-                        CloseHandle(handle);
-                    }
-                    Err("Another instance of Lumos is already running.".into())
+            _ => {
+                // WAIT_FAILED (or any unknown status): treat as fatal and
+                // release the handle; the debug_assert below documents the
+                // unexpected state in debug builds.
+                debug_assert!(false, "unexpected WaitForSingleObject status: {wait:#x}");
+                // SAFETY: Release the mutex handle we failed to acquire.
+                unsafe {
+                    CloseHandle(handle);
                 }
-                _ => {
-                    // WAIT_FAILED (or any unknown status): treat as fatal and
-                    // release the handle; the debug_assert below documents the
-                    // unexpected state in debug builds.
-                    debug_assert!(false, "unexpected WaitForSingleObject status: {wait:#x}");
-                    // SAFETY: Release the mutex handle we failed to acquire.
-                    unsafe {
-                        CloseHandle(handle);
-                    }
-                    Err("Failed to acquire single-instance mutex".into())
-                }
+                Err("Failed to acquire single-instance mutex".into())
             }
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            Ok(Self {})
-        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn acquire() -> Self {
+        Self {}
     }
 }
 
@@ -102,6 +101,7 @@ impl Drop for SingleInstanceGuard {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "windows")]
     let _instance_guard = match SingleInstanceGuard::acquire() {
         Ok(guard) => guard,
         Err(err) => {
@@ -109,6 +109,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(0);
         }
     };
+    #[cfg(not(target_os = "windows"))]
+    let _instance_guard = SingleInstanceGuard::acquire();
 
     println!("Starting Lumos Command Palette...");
 
@@ -146,11 +148,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_updater();
 
     // Tool-window style (no taskbar icon) is safe to do immediately.
-    if let Ok(handle) = window.window().window_handle().window_handle() {
-        #[cfg(target_os = "windows")]
-        if let Err(e) = platform::windows::window::setup_tool_window_style(handle.as_raw()) {
-            eprintln!("Failed to configure tool window style: {e}");
-        }
+    #[cfg(target_os = "windows")]
+    if let Ok(handle) = window.window().window_handle().window_handle()
+        && let Err(e) = platform::windows::window::setup_tool_window_style(handle.as_raw())
+    {
+        eprintln!("Failed to configure tool window style: {e}");
     }
 
     #[cfg(target_os = "windows")]
@@ -345,8 +347,12 @@ fn setup_backdrop_and_handlers(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let window_weak = window.as_weak();
     let platform_vibrancy = platform.clone();
+    #[cfg(target_os = "windows")]
     let is_visible_focus = is_visible.clone();
+    #[cfg(target_os = "windows")]
     let is_visible_tray = is_visible.clone();
+    #[cfg(not(target_os = "windows"))]
+    let _ = is_visible;
 
     slint::invoke_from_event_loop(move || {
         if let Some(w) = window_weak.upgrade()
@@ -442,12 +448,13 @@ fn setup_window_callbacks(
     });
 
     // Window drag callback.
-    let window_weak = window.as_weak();
+    #[cfg(target_os = "windows")]
+    let window_weak_drag = window.as_weak();
     window.on_drag_window(move || {
-        if let Some(w) = window_weak.upgrade()
+        #[cfg(target_os = "windows")]
+        if let Some(w) = window_weak_drag.upgrade()
             && let Ok(handle) = w.window().window_handle().window_handle()
         {
-            #[cfg(target_os = "windows")]
             let _ = platform::windows::window::begin_drag_move(handle.as_raw());
         }
     });
@@ -559,14 +566,14 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
 }
 
 fn hide_window(window: &LauncherWindow, is_visible: &AtomicBool) {
+    #[cfg(target_os = "windows")]
     if let Ok(handle) = window.window().window_handle().window_handle() {
-        #[cfg(target_os = "windows")]
         let _ = platform::windows::window::hide_window(handle.as_raw());
-        #[cfg(not(target_os = "windows"))]
-        let _ = window.hide();
     } else {
         let _ = window.hide();
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window.hide();
     is_visible.store(false, Ordering::SeqCst);
 }
 
@@ -576,13 +583,13 @@ fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_vis
     window.set_selected_index(0);
     update_results(window, core, "");
 
+    #[cfg(target_os = "windows")]
     if let Ok(handle) = window.window().window_handle().window_handle() {
-        #[cfg(target_os = "windows")]
         let _ = platform::windows::window::show_and_focus_window(handle.as_raw());
-        #[cfg(not(target_os = "windows"))]
-        let _ = window.show();
     } else {
         let _ = window.show();
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window.show();
     is_visible.store(true, Ordering::SeqCst);
 }

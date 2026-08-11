@@ -7,6 +7,7 @@
 
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config, Nucleo};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -49,6 +50,7 @@ pub struct SearchResult {
 pub struct SearchEngine {
     matcher: Nucleo<SearchItem>,
     items: Vec<Arc<SearchItem>>,
+    index_by_id: HashMap<String, usize>,
 }
 
 impl SearchEngine {
@@ -57,6 +59,15 @@ impl SearchEngine {
         Self {
             matcher,
             items: Vec::new(),
+            index_by_id: HashMap::new(),
+        }
+    }
+
+    fn rebuild_index(&mut self) {
+        self.index_by_id.clear();
+        self.index_by_id.reserve(self.items.len());
+        for (idx, item) in self.items.iter().enumerate() {
+            self.index_by_id.insert(item.id.clone(), idx);
         }
     }
 
@@ -73,6 +84,7 @@ impl SearchEngine {
             });
         }
         self.items = stored;
+        self.rebuild_index();
         let _ = self.matcher.tick(10);
     }
 
@@ -87,15 +99,18 @@ impl SearchEngine {
             });
         }
         self.items = items;
+        self.rebuild_index();
         let _ = self.matcher.tick(10);
     }
 
     pub fn add_item(&mut self, item: SearchItem) {
         let combined = format!("{} {}", item.title, item.subtitle);
         let stored = Arc::new(item.clone());
+        let idx = self.items.len();
         self.matcher.injector().push(item, move |cols| {
             cols[0] = combined.as_str().into();
         });
+        self.index_by_id.insert(stored.id.clone(), idx);
         self.items.push(stored);
         let _ = self.matcher.tick(10);
     }
@@ -154,7 +169,7 @@ impl SearchEngine {
             .enumerate()
             .filter_map(|(rank, matched)| {
                 let matched_id = &matched.data.id;
-                let current = self.items.iter().find(|it| &it.id == matched_id)?;
+                let current = &self.items[*self.index_by_id.get(matched_id)?];
                 let base_score = take - rank as u32;
                 let frequency_boost = current.usage_count.saturating_mul(15);
                 let recency_boost = if current.last_used_timestamp > 0 {
