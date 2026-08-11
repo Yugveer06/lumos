@@ -1,8 +1,11 @@
 [package]
-name = "launcher"
+name = "lumos-launcher"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "launcher"
 
 [dependencies]
 api.workspace = true

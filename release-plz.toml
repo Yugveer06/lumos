@@ -23,18 +23,18 @@ git_release_draft = true
 changelog_update = true
 changelog_path = "CHANGELOG.md"
 changelog_include = [
-    "api",
-    "config",
-    "launcher",
-    "indexer",
-    "platform",
-    "plugin-host",
-    "plugin-sdk",
-    "protocol",
-    "runtime",
-    "search",
-    "updater",
-    "updater-helper",
+    "lumos-api",
+    "lumos-config",
+    "lumos-launcher",
+    "lumos-indexer",
+    "lumos-platform",
+    "lumos-plugin-host",
+    "lumos-plugin-sdk",
+    "lumos-protocol",
+    "lumos-runtime",
+    "lumos-search",
+    "lumos-updater",
+    "lumos-updater-helper",
 ]
 
 [changelog]

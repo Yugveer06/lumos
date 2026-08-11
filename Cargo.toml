@@ -23,21 +23,23 @@ cast_possible_wrap = "allow"
 cast_sign_loss = "allow"
 
 [workspace.dependencies]
-# Workspace-internal shared dependencies let release-plz and `cargo package`
-# resolve path dependencies to the local crate, never an identically-named
-# crate on crates.io.  Version requirements are still required for packaging.
-api = { path = "crates/api", version = "0.1.0" }
-launcher = { path = "crates/core", version = "0.1.0" }
-runtime = { path = "crates/runtime", version = "0.1.0" }
-search = { path = "crates/search", version = "0.1.0" }
-indexer = { path = "crates/indexer", version = "0.1.0" }
-platform = { path = "crates/platform", version = "0.1.0" }
-config = { path = "crates/config", version = "0.1.0" }
-plugin-host = { path = "crates/plugin-host", version = "0.1.0" }
-plugin-sdk = { path = "crates/plugin-sdk", version = "0.1.0" }
-protocol = { path = "crates/protocol", version = "0.1.0" }
-updater = { path = "crates/updater", version = "0.1.0" }
-updater-helper = { path = "crates/updater-helper", version = "0.1.0" }
+# Workspace-internal crates carry the `lumos-` package-name prefix so the
+# registry overlay used by `cargo package --workspace` (release-plz's git_only
+# verification) can never resolve an internal dependency to an identically-named
+# third-party crate on crates.io.  The dependency keys below keep the original
+# crate names, so source-code imports are unaffected.
+api = { path = "crates/api", version = "0.1.0", package = "lumos-api" }
+launcher = { path = "crates/core", version = "0.1.0", package = "lumos-launcher" }
+runtime = { path = "crates/runtime", version = "0.1.0", package = "lumos-runtime" }
+search = { path = "crates/search", version = "0.1.0", package = "lumos-search" }
+indexer = { path = "crates/indexer", version = "0.1.0", package = "lumos-indexer" }
+platform = { path = "crates/platform", version = "0.1.0", package = "lumos-platform" }
+config = { path = "crates/config", version = "0.1.0", package = "lumos-config" }
+plugin-host = { path = "crates/plugin-host", version = "0.1.0", package = "lumos-plugin-host" }
+plugin-sdk = { path = "crates/plugin-sdk", version = "0.1.0", package = "lumos-plugin-sdk" }
+protocol = { path = "crates/protocol", version = "0.1.0", package = "lumos-protocol" }
+updater = { path = "crates/updater", version = "0.1.0", package = "lumos-updater" }
+updater-helper = { path = "crates/updater-helper", version = "0.1.0", package = "lumos-updater-helper" }
 # default-features = false is REQUIRED: the default feature set pulls in
 # renderer-femtovg, which wins renderer selection and paints an opaque
 # backbuffer, hiding the DWM backdrop. Skia (Direct3D) is the renderer that

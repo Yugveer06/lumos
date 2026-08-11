@@ -128,25 +128,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "api"
-version = "0.1.0"
-dependencies = [
- "serde",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "app"
 version = "0.1.0"
 dependencies = [
- "launcher",
  "lucide-slint",
- "platform",
+ "lumos-launcher",
+ "lumos-platform",
+ "lumos-runtime",
+ "lumos-updater",
  "raw-window-handle",
- "runtime",
  "slint",
  "slint-build",
- "updater",
  "windows-sys 0.61.2",
 ]
 
@@ -720,10 +712,6 @@ checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
 ]
-
-[[package]]
-name = "config"
-version = "0.1.0"
 
 [[package]]
 name = "const-field-offset"
@@ -2243,17 +2231,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "89194689a993ab15268672e99e7b0e19da2da3268ac682e8f02d29d4d1434cd7"
 
 [[package]]
-name = "indexer"
-version = "0.1.0"
-dependencies = [
- "api",
- "redb",
- "rmp-serde",
- "serde",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2446,15 +2423,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "launcher"
-version = "0.1.0"
-dependencies = [
- "api",
- "runtime",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2594,6 +2562,105 @@ name = "lucide-slint"
 version = "1.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eaa1018559ac85146b8d526684e944f62d5ecc5c795422f9799ba3388a05b01b"
+
+[[package]]
+name = "lumos-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "lumos-config"
+version = "0.1.0"
+
+[[package]]
+name = "lumos-indexer"
+version = "0.1.0"
+dependencies = [
+ "lumos-api",
+ "redb",
+ "rmp-serde",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "lumos-launcher"
+version = "0.1.0"
+dependencies = [
+ "lumos-api",
+ "lumos-runtime",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "lumos-platform"
+version = "0.1.0"
+dependencies = [
+ "raw-window-handle",
+ "serde",
+ "thiserror 2.0.20",
+ "window-vibrancy",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "lumos-plugin-host"
+version = "0.1.0"
+
+[[package]]
+name = "lumos-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "lumos-api",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "lumos-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "lumos-runtime"
+version = "0.1.0"
+dependencies = [
+ "lumos-api",
+ "lumos-config",
+ "lumos-indexer",
+ "lumos-platform",
+ "lumos-search",
+]
+
+[[package]]
+name = "lumos-search"
+version = "0.1.0"
+dependencies = [
+ "nucleo",
+ "nucleo-matcher",
+]
+
+[[package]]
+name = "lumos-updater"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.20",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "lumos-updater-helper"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "lyon_algorithms"
@@ -3469,30 +3536,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
-name = "platform"
-version = "0.1.0"
-dependencies = [
- "raw-window-handle",
- "serde",
- "thiserror 2.0.20",
- "window-vibrancy",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "plugin-host"
-version = "0.1.0"
-
-[[package]]
-name = "plugin-sdk"
-version = "0.1.0"
-dependencies = [
- "api",
- "serde",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3603,10 +3646,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "protocol"
-version = "0.1.0"
 
 [[package]]
 name = "pulldown-cmark"
@@ -3999,17 +4038,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime"
-version = "0.1.0"
-dependencies = [
- "api",
- "config",
- "indexer",
- "platform",
- "search",
-]
-
-[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4118,14 +4146,6 @@ dependencies = [
  "memmap2",
  "smithay-client-toolkit 0.19.2",
  "tiny-skia 0.11.4",
-]
-
-[[package]]
-name = "search"
-version = "0.1.0"
-dependencies = [
- "nucleo",
- "nucleo-matcher",
 ]
 
 [[package]]
@@ -5037,26 +5057,6 @@ name = "unty"
 version = "0.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
-
-[[package]]
-name = "updater"
-version = "0.1.0"
-dependencies = [
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.20",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "updater-helper"
-version = "0.1.0"
-dependencies = [
- "windows-sys 0.61.2",
-]
 
 [[package]]
 name = "url"

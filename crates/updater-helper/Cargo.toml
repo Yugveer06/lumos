@@ -1,5 +1,5 @@
 [package]
-name = "updater-helper"
+name = "lumos-updater-helper"
 version.workspace = true
 edition.workspace = true
 publish = false

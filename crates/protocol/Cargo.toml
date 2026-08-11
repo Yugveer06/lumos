@@ -1,8 +1,11 @@
 [package]
-name = "protocol"
+name = "lumos-protocol"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "protocol"
 
 [dependencies]
 

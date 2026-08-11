@@ -1,8 +1,11 @@
 [package]
-name = "search"
+name = "lumos-search"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "search"
 
 [dependencies]
 nucleo = "0.3"

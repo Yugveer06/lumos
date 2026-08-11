@@ -1,8 +1,11 @@
 [package]
-name = "plugin-sdk"
+name = "lumos-plugin-sdk"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "plugin_sdk"
 
 [dependencies]
 api.workspace = true

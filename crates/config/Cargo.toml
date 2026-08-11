@@ -1,8 +1,11 @@
 [package]
-name = "config"
+name = "lumos-config"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "config"
 
 [dependencies]
 

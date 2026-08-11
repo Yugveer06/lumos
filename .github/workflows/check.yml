@@ -39,13 +39,13 @@ jobs:
         run: rustup target add wasm32-wasip1
 
       - name: WASM check
-        run: cargo check --locked --target wasm32-wasip1 -p api -p plugin-sdk
+        run: cargo check --locked --target wasm32-wasip1 -p lumos-api -p lumos-plugin-sdk
 
       - name: cargo test
         run: cargo test --locked
 
       - name: Search perf test (release)
-        run: cargo test --locked --release -p search
+        run: cargo test --locked --release -p lumos-search
 
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings

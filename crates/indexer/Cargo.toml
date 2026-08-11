@@ -1,8 +1,11 @@
 [package]
-name = "indexer"
+name = "lumos-indexer"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "indexer"
 
 [dependencies]
 api.workspace = true
