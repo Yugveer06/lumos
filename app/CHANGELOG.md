@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.0](https://github.com/Yugveer06/lumos/releases/tag/app-v0.1.0) - 2026-08-11
+## [0.1.0](https://github.com/Yugveer06/lumos/releases/tag/lumos-v0.1.0) - 2026-08-11
 
 ### Added
 

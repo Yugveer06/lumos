@@ -143,6 +143,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let is_visible = Arc::new(AtomicBool::new(false));
 
     init_icon_worker(&window);
+    init_updater();
 
     // Tool-window style (no taskbar icon) is safe to do immediately.
     if let Ok(handle) = window.window().window_handle().window_handle() {
@@ -172,7 +173,98 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _hotkey_handle = register_activation_hotkey(&platform, window.as_weak(), &is_visible);
 
     window.run()?;
+    check_and_spawn_updater_helper_on_exit();
     Ok(())
+}
+
+fn init_updater() {
+    std::thread::spawn(move || {
+        let channel = updater::Channel::for_version(env!("CARGO_PKG_VERSION"));
+        let version = env!("CARGO_PKG_VERSION");
+        let repo = updater::REPOSITORY;
+
+        let Ok(checker) = updater::UpdateChecker::new(repo, channel, version) else {
+            eprintln!("[updater] Failed to initialize update checker");
+            return;
+        };
+
+        // Check immediately at launch (Zed-style), then on the poll interval.
+        loop {
+            match checker.check_for_updates() {
+                Ok(Some(release)) => {
+                    println!("[updater] Found new update: {}", release.tag_name);
+                    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+                        let base_dir = PathBuf::from(local_appdata).join("lumos").join("updates");
+                        match checker.download_and_stage(&release, &base_dir) {
+                            Ok(staged) => {
+                                println!("[updater] Update staged to {}", staged.display());
+                            }
+                            Err(e) => eprintln!("[updater] Staging update failed: {e}"),
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("[updater] Check for updates failed: {e}"),
+            }
+            std::thread::sleep(std::time::Duration::from_secs(channel.poll_interval_secs()));
+        }
+    });
+}
+
+fn check_and_spawn_updater_helper_on_exit() {
+    let Ok(local_appdata) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let Ok(exe_path) = std::env::current_exe() else {
+        return;
+    };
+    let Some(target_dir) = exe_path.parent() else {
+        return;
+    };
+    let Ok(current_version) = updater::UpdateChecker::new(
+        updater::REPOSITORY,
+        updater::Channel::for_version(env!("CARGO_PKG_VERSION")),
+        env!("CARGO_PKG_VERSION"),
+    ) else {
+        return;
+    };
+
+    let staged_dir = PathBuf::from(local_appdata)
+        .join("lumos")
+        .join("updates")
+        .join("install");
+
+    // Swap only a complete stage for a version actually newer than the one
+    // running, and only when both binaries are present (the helper refuses
+    // anything else, but checking here avoids a pointless spawn).
+    let Some(staged_version) = updater::staged_version(&staged_dir) else {
+        return;
+    };
+    if staged_version <= *current_version.current_version() {
+        return;
+    }
+    if !staged_dir.join("lumos.exe").is_file()
+        || !staged_dir.join("auto-update-helper.exe").is_file()
+    {
+        return;
+    }
+
+    let helper_bin = target_dir.join("auto-update-helper.exe");
+    if !helper_bin.is_file() {
+        return;
+    }
+
+    let pid = std::process::id();
+    println!("[updater] Spawning auto-update-helper.exe for swap...");
+    let _ = std::process::Command::new(helper_bin)
+        .arg("--target-dir")
+        .arg(target_dir)
+        .arg("--staged-dir")
+        .arg(&staged_dir)
+        .arg("--parent-pid")
+        .arg(pid.to_string())
+        .arg("--launch")
+        .spawn();
 }
 
 fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInfo]) {

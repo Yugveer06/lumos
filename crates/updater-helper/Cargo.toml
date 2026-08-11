@@ -3,7 +3,18 @@ name = "updater-helper"
 version = "0.1.0"
 edition.workspace = true
 
+# The swap protocol (app exit hook, updater crate, and release assets) all
+# speak `auto-update-helper.exe`; emit that name so local cargo builds match
+# the shipped artifact without a CI rename.
+[[bin]]
+name = "auto-update-helper"
+path = "src/main.rs"
+
 [dependencies]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [lints]
 workspace = true
+
