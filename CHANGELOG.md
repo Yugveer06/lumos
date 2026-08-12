@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/Yugveer06/lumos/compare/lumos-v0.1.1...lumos-v0.1.2) - 2026-08-12
+
+### Fixed
+
+- *(app)* consume is_visible param off-windows
+- *(app)* cfg-gate windows-only bindings for linux clippy
+
 ## [0.1.1](https://github.com/Yugveer06/lumos/releases/tag/lumos-v0.1.1) - 2026-08-11
 
 ### Added
