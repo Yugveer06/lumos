@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/Yugveer06/lumos/compare/lumos-v0.1.3...lumos-v0.1.4) - 2026-08-12
+
+### Added
+
+- *(app)* open item actions popover on right click
+- *(app)* search and launch indexed files from palette
+
 ## [0.1.3](https://github.com/Yugveer06/lumos/compare/lumos-v0.1.2...lumos-v0.1.3) - 2026-08-12
 
 ### Added
