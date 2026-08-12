@@ -5,7 +5,7 @@
 //! with `std::core`; the crate lives at `crates/core/` per the workspace
 //! layout in the architecture plan §3.
 
-use api::{ApiError, ApplicationsApi, Command, CommandProvider};
+use api::{ApiError, ApplicationsApi, Command, CommandProvider, FileSearchApi};
 use std::rc::Rc;
 
 mod error;
@@ -16,9 +16,11 @@ pub struct LauncherCore {
 }
 
 impl LauncherCore {
-    pub fn new(runtime: Rc<dyn ApplicationsApi>) -> Self {
-        let providers: Vec<Box<dyn CommandProvider>> =
-            vec![Box::new(AppSearchProvider::new(runtime))];
+    pub fn new(runtime: Rc<dyn ApplicationsApi>, file_search: Rc<dyn FileSearchApi>) -> Self {
+        let providers: Vec<Box<dyn CommandProvider>> = vec![
+            Box::new(AppSearchProvider::new(runtime)),
+            Box::new(FileSearchProvider::new(file_search)),
+        ];
         Self { providers }
     }
 
@@ -80,5 +82,45 @@ impl CommandProvider for AppSearchProvider {
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
         self.runtime.launch_app(command_id)
+    }
+}
+
+struct FileSearchProvider {
+    runtime: Rc<dyn FileSearchApi>,
+}
+
+impl FileSearchProvider {
+    fn new(runtime: Rc<dyn FileSearchApi>) -> Self {
+        Self { runtime }
+    }
+}
+
+impl CommandProvider for FileSearchProvider {
+    fn id(&self) -> &'static str {
+        "file-search"
+    }
+
+    fn name(&self) -> &'static str {
+        "File Search"
+    }
+
+    fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
+        self.runtime
+            .search_files(text, max_results)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|file| Command {
+                id: file.path.clone(),
+                title: file.name,
+                subtitle: file.path.clone(),
+                icon: None,
+                keywords: Vec::new(),
+                action: file.path,
+            })
+            .collect()
+    }
+
+    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        self.runtime.open_file(command_id)
     }
 }
