@@ -2,6 +2,7 @@
 import { LumosTheme } from "../tokens.slint";
 import { AppWindowIcon } from "Icons.slint";
 import { Badge } from "Badge.slint";
+import { ShortcutBadge } from "ShortcutBadge.slint";
 
 export component ListItem inherits Rectangle {
     in property <string> title;
@@ -11,6 +12,7 @@ export component ListItem inherits Rectangle {
     in property <bool> selected: false;
 
     callback clicked();
+    callback double-clicked();
 
     height: LumosTheme.row-height;
     border-radius: LumosTheme.radius-md;
@@ -82,13 +84,19 @@ export component ListItem inherits Rectangle {
         // Right-side selection action badge
         if root.selected: VerticalLayout {
             alignment: center;
-            Badge { text: "Enter"; }
+            HorizontalLayout {
+                alignment: end;
+                ShortcutBadge { keys: ["Enter"]; }
+            }
         }
     }
 
     touch := TouchArea {
         clicked => {
             root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
         }
     }
 }

@@ -27,6 +27,15 @@ thread_local! {
     static RUNTIME_STATE: RefCell<Option<Rc<LumosRuntime>>> = const { RefCell::new(None) };
     static ICON_CACHE: RefCell<HashMap<PathBuf, Option<Image>>> = RefCell::new(HashMap::new());
     static ICON_TX: RefCell<Option<Sender<PathBuf>>> = const { RefCell::new(None) };
+    static UNFILTERED_POPOVER_ITEMS: RefCell<Vec<PopoverItem>> = const { RefCell::new(Vec::new()) };
+    static POPOVER_ACTION_SOURCE: RefCell<Option<PopoverActionSource>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone)]
+struct PopoverActionSource {
+    id: SharedString,
+    icon_key: SharedString,
+    title: SharedString,
 }
 
 struct SingleInstanceGuard {
@@ -410,7 +419,7 @@ fn setup_backdrop_and_handlers(
 fn setup_window_callbacks(
     window: &LauncherWindow,
     core: &Rc<RefCell<LauncherCore>>,
-    _platform: &Arc<dyn PlatformServices>,
+    platform: &Arc<dyn PlatformServices>,
     is_visible: &Arc<AtomicBool>,
 ) {
     // Query changed callback.
@@ -458,6 +467,304 @@ fn setup_window_callbacks(
             let _ = platform::windows::window::begin_drag_move(handle.as_raw());
         }
     });
+
+    // Open Lumos popover callback.
+    let window_weak = window.as_weak();
+    window.on_open_lumos_popover(move || {
+        if let Some(w) = window_weak.upgrade() {
+            handle_open_lumos_popover(&w);
+        }
+    });
+
+    // Open Actions popover callback.
+    let window_weak = window.as_weak();
+    window.on_open_actions_popover(move || {
+        if let Some(w) = window_weak.upgrade() {
+            handle_open_actions_popover(&w);
+        }
+    });
+
+    // Popover action triggered callback.
+    let core_clone = core.clone();
+    let platform_clone = platform.clone();
+    let window_weak = window.as_weak();
+    let is_visible_clone = is_visible.clone();
+    window.on_popover_action_triggered(move |mode, action_id| {
+        if let Some(w) = window_weak.upgrade() {
+            handle_popover_action_triggered(
+                &w,
+                &core_clone,
+                &platform_clone,
+                &is_visible_clone,
+                mode,
+                action_id.as_str(),
+            );
+        }
+    });
+
+    // Popover search changed callback.
+    let window_weak = window.as_weak();
+    window.on_popover_search_changed(move |_mode, query| {
+        if let Some(w) = window_weak.upgrade() {
+            handle_popover_search_changed(&w, query.as_str());
+        }
+    });
+}
+
+fn parse_shortcut_keys(shortcut: &str) -> ModelRc<SharedString> {
+    let keys: Vec<SharedString> = shortcut
+        .split_whitespace()
+        .map(SharedString::from)
+        .collect();
+    ModelRc::new(VecModel::from(keys))
+}
+
+fn handle_open_lumos_popover(window: &LauncherWindow) {
+    let current_version = env!("CARGO_PKG_VERSION");
+    let items = vec![
+        PopoverItem {
+            id: SharedString::from("check-updates"),
+            title: SharedString::from("Check for Updates"),
+            subtitle: SharedString::from("Poll latest release on GitHub"),
+            shortcut: SharedString::from("Enter"),
+            shortcut_keys: parse_shortcut_keys("Enter"),
+            has_icon: false,
+            icon: Image::default(),
+        },
+        PopoverItem {
+            id: SharedString::from("copy-version"),
+            title: SharedString::from("Copy Version Info"),
+            subtitle: SharedString::from("Copy version string to clipboard"),
+            shortcut: SharedString::from("Ctrl C"),
+            shortcut_keys: parse_shortcut_keys("Ctrl C"),
+            has_icon: false,
+            icon: Image::default(),
+        },
+        PopoverItem {
+            id: SharedString::from("quit"),
+            title: SharedString::from("Quit Lumos"),
+            subtitle: SharedString::from("Exit command palette"),
+            shortcut: SharedString::from("Ctrl Q"),
+            shortcut_keys: parse_shortcut_keys("Ctrl Q"),
+            has_icon: false,
+            icon: Image::default(),
+        },
+    ];
+
+    UNFILTERED_POPOVER_ITEMS.with(|cell| {
+        (*cell.borrow_mut()).clone_from(&items);
+    });
+    POPOVER_ACTION_SOURCE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+    window.set_popover_primary_title(SharedString::from(""));
+    window.set_popover_primary_shortcut(SharedString::from(""));
+    window.set_popover_primary_shortcut_keys(ModelRc::new(VecModel::default()));
+    window.set_popover_primary_id(SharedString::from(""));
+
+    let model = VecModel::default();
+    for item in items {
+        model.push(item);
+    }
+
+    window.set_popover_header_title(SharedString::from(format!("Lumos v{current_version}")));
+    window.set_popover_mode(1);
+    window.set_popover_items(ModelRc::new(model));
+    window.set_popover_selected_index(0);
+    window.set_popover_search_text(SharedString::from(""));
+    window.set_popover_open(true);
+}
+
+fn handle_open_actions_popover(window: &LauncherWindow) {
+    let selected_idx = window.get_selected_index() as usize;
+    let results = window.get_results();
+    let Some(item) = results.row_data(selected_idx) else {
+        return;
+    };
+
+    POPOVER_ACTION_SOURCE.with(|cell| {
+        *cell.borrow_mut() = Some(PopoverActionSource {
+            id: item.id.clone(),
+            icon_key: item.icon_key.clone(),
+            title: item.title.clone(),
+        });
+    });
+
+    let mut items = vec![
+        PopoverItem {
+            id: SharedString::from("open"),
+            title: SharedString::from("Open Command"),
+            subtitle: item.subtitle.clone(),
+            shortcut: SharedString::from("Enter"),
+            shortcut_keys: parse_shortcut_keys("Enter"),
+            has_icon: item.has_icon,
+            icon: item.icon.clone(),
+        },
+        PopoverItem {
+            id: SharedString::from("copy-action"),
+            title: SharedString::from("Copy Action Path"),
+            subtitle: item.icon_key.clone(),
+            shortcut: SharedString::from("Ctrl C"),
+            shortcut_keys: parse_shortcut_keys("Ctrl C"),
+            has_icon: false,
+            icon: Image::default(),
+        },
+        PopoverItem {
+            id: SharedString::from("copy-title"),
+            title: SharedString::from("Copy Title"),
+            subtitle: item.title.clone(),
+            shortcut: SharedString::from("Ctrl Shift C"),
+            shortcut_keys: parse_shortcut_keys("Ctrl Shift C"),
+            has_icon: false,
+            icon: Image::default(),
+        },
+    ];
+
+    let path = std::path::Path::new(item.icon_key.as_str());
+    if path.exists() {
+        items.push(PopoverItem {
+            id: SharedString::from("open-location"),
+            title: SharedString::from("Open File Location"),
+            subtitle: SharedString::from("Reveal in file manager"),
+            shortcut: SharedString::from("Ctrl O"),
+            shortcut_keys: parse_shortcut_keys("Ctrl O"),
+            has_icon: false,
+            icon: Image::default(),
+        });
+    }
+
+    if let Some(primary) = items.first() {
+        window.set_popover_primary_title(primary.title.clone());
+        window.set_popover_primary_shortcut(primary.shortcut.clone());
+        window.set_popover_primary_shortcut_keys(primary.shortcut_keys.clone());
+        window.set_popover_primary_id(primary.id.clone());
+    }
+
+    UNFILTERED_POPOVER_ITEMS.with(|cell| {
+        (*cell.borrow_mut()).clone_from(&items);
+    });
+
+    let model = VecModel::default();
+    for pop_item in items {
+        model.push(pop_item);
+    }
+
+    window.set_popover_header_title(SharedString::from(format!("Actions for {}", item.title)));
+    window.set_popover_mode(2);
+    window.set_popover_items(ModelRc::new(model));
+    window.set_popover_selected_index(0);
+    window.set_popover_search_text(SharedString::from(""));
+    window.set_popover_open(true);
+}
+
+fn handle_popover_search_changed(window: &LauncherWindow, query: &str) {
+    let query_lower = query.to_lowercase();
+    UNFILTERED_POPOVER_ITEMS.with(|cell| {
+        let all_items = cell.borrow();
+        let filtered: Vec<PopoverItem> = all_items
+            .iter()
+            .filter(|item| {
+                query_lower.is_empty()
+                    || item.title.as_str().to_lowercase().contains(&query_lower)
+                    || item.subtitle.as_str().to_lowercase().contains(&query_lower)
+            })
+            .cloned()
+            .collect();
+
+        let model = VecModel::default();
+        for item in filtered {
+            model.push(item);
+        }
+        window.set_popover_items(ModelRc::new(model));
+        window.set_popover_selected_index(0);
+    });
+}
+
+fn handle_popover_action_triggered(
+    window: &LauncherWindow,
+    core: &Rc<RefCell<LauncherCore>>,
+    platform: &Arc<dyn PlatformServices>,
+    is_visible: &Arc<AtomicBool>,
+    mode: i32,
+    action_id: &str,
+) {
+    if mode == 1 {
+        match action_id {
+            "check-updates" => {
+                let window_weak = window.as_weak();
+                std::thread::spawn(move || {
+                    let version = env!("CARGO_PKG_VERSION");
+                    let channel = updater::Channel::for_version(version);
+                    let repo = updater::REPOSITORY;
+                    let result = match updater::UpdateChecker::new(repo, channel, version) {
+                        Ok(checker) => match checker.check_for_updates() {
+                            Ok(Some(rel)) => format!("Update available: {}", rel.tag_name),
+                            Ok(None) => format!("Lumos v{version} is up to date"),
+                            Err(e) => format!("Update check error: {e}"),
+                        },
+                        Err(e) => format!("Init error: {e}"),
+                    };
+
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = window_weak.upgrade()
+                            && w.get_popover_open()
+                            && w.get_popover_mode() == 1
+                        {
+                            w.set_popover_header_title(SharedString::from(format!(
+                                "Lumos — {result}"
+                            )));
+                        }
+                    });
+                });
+            }
+            "copy-version" => {
+                let version_str = format!("Lumos v{}", env!("CARGO_PKG_VERSION"));
+                if let Err(e) = platform.set_clipboard_text(&version_str) {
+                    eprintln!("Failed to copy version info: {e}");
+                }
+                hide_window(window, is_visible);
+            }
+            "quit" => {
+                hide_window(window, is_visible);
+                let _ = slint::quit_event_loop();
+            }
+            _ => {}
+        }
+    } else if mode == 2 {
+        let Some(source) = POPOVER_ACTION_SOURCE.with(|cell| cell.borrow().clone()) else {
+            return;
+        };
+        match action_id {
+            "open" => {
+                if let Err(e) = core.borrow().execute_item(source.id.as_str()) {
+                    eprintln!("Failed to launch {}: {}", source.title, e);
+                }
+                hide_window(window, is_visible);
+            }
+            "copy-action" => {
+                if let Err(e) = platform.set_clipboard_text(source.icon_key.as_str()) {
+                    eprintln!("Failed to copy action path: {e}");
+                }
+                hide_window(window, is_visible);
+            }
+            "copy-title" => {
+                if let Err(e) = platform.set_clipboard_text(source.title.as_str()) {
+                    eprintln!("Failed to copy title: {e}");
+                }
+                hide_window(window, is_visible);
+            }
+            "open-location" => {
+                let path = std::path::Path::new(source.icon_key.as_str());
+                if path.exists()
+                    && let Err(e) = platform.reveal_in_file_manager(path)
+                {
+                    eprintln!("Failed to reveal file location: {e}");
+                }
+                hide_window(window, is_visible);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn register_activation_hotkey(
@@ -566,6 +873,8 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
 }
 
 fn hide_window(window: &LauncherWindow, is_visible: &AtomicBool) {
+    window.set_popover_open(false);
+    window.set_popover_search_text(SharedString::from(""));
     #[cfg(target_os = "windows")]
     if let Ok(handle) = window.window().window_handle().window_handle() {
         let _ = platform::windows::window::hide_window(handle.as_raw());
@@ -581,6 +890,8 @@ fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_vis
     // Reset search state per Raycast behaviour: fresh query on every activation.
     window.set_search_text(SharedString::from(""));
     window.set_selected_index(0);
+    window.set_popover_open(false);
+    window.set_popover_search_text(SharedString::from(""));
     update_results(window, core, "");
 
     #[cfg(target_os = "windows")]
