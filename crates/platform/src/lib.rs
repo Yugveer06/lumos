@@ -98,6 +98,9 @@ pub trait PlatformServices: Send + Sync {
     /// Launch arbitrary executable or file path.
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError>;
 
+    /// Reveal a file in the OS file manager (e.g. Explorer's `/select,`).
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError>;
+
     /// Clipboard history monitoring & management
     fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError>;
     fn set_clipboard_text(&self, text: &str) -> Result<(), PlatformError>;
@@ -140,6 +143,11 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             fn launch_path(&self, _path: &Path) -> Result<(), PlatformError> {
                 Err(PlatformError::LaunchFailed(
                     "Path launch not implemented on non-windows platform".to_string(),
+                ))
+            }
+            fn reveal_in_file_manager(&self, _path: &Path) -> Result<(), PlatformError> {
+                Err(PlatformError::LaunchFailed(
+                    "File manager reveal not implemented on non-windows platform".to_string(),
                 ))
             }
             fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError> {

@@ -98,6 +98,19 @@ impl PlatformServices for WindowsPlatformServices {
         }
     }
 
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
+        match std::process::Command::new("explorer")
+            .arg("/select,")
+            .arg(path)
+            .spawn()
+        {
+            Ok(_) => Ok(()),
+            Err(e) => Err(PlatformError::LaunchFailed(format!(
+                "Failed to open Windows Explorer: {e}"
+            ))),
+        }
+    }
+
     fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError> {
         // Basic Win32 clipboard text read
         use windows_sys::Win32::System::DataExchange::{
