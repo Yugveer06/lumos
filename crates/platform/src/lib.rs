@@ -27,6 +27,13 @@ pub struct DiscoveredApp {
     pub app_type: AppType,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnownFolder {
+    Documents,
+    Desktop,
+    Downloads,
+}
+
 #[derive(Debug, Clone)]
 pub struct OpenWindowInfo {
     pub hwnd_id: u64,
@@ -85,6 +92,11 @@ pub trait PlatformServices: Send + Sync {
     /// Enumerate all installed applications asynchronously/synchronously.
     fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError>;
 
+    /// Resolve a well-known OS folder (Documents, Desktop, Downloads) to its
+    /// absolute path. Returns `Ok(None)` when the folder does not exist on
+    /// this system (or the platform does not define it).
+    fn known_folder_path(&self, folder: KnownFolder) -> Result<Option<PathBuf>, PlatformError>;
+
     /// Register global activation hotkey (e.g. Alt+Space).
     fn register_global_hotkey(
         &self,
@@ -125,6 +137,12 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
         impl PlatformServices for DummyPlatform {
             fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError> {
                 Ok(Vec::new())
+            }
+            fn known_folder_path(
+                &self,
+                _folder: KnownFolder,
+            ) -> Result<Option<PathBuf>, PlatformError> {
+                Ok(None)
             }
             fn register_global_hotkey(
                 &self,

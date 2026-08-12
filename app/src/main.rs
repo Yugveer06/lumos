@@ -124,7 +124,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Starting Lumos Command Palette...");
 
     let runtime = Rc::new(LumosRuntime::new());
-    let core = Rc::new(RefCell::new(LauncherCore::new(runtime.clone())));
+    let core = Rc::new(RefCell::new(LauncherCore::new(
+        runtime.clone(),
+        runtime.clone(),
+    )));
     CORE_STATE.set(Some(core.clone()));
     RUNTIME_STATE.set(Some(runtime.clone()));
 
@@ -147,6 +150,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             drain_discovery(&window_weak, &apps);
         });
     });
+
+    // Kick off the background file crawl (Documents/Desktop/Downloads). The
+    // crawl runs on the indexer's worker thread; the palette is usable
+    // immediately and file results appear as the crawl completes.
+    runtime.crawl_user_files_async();
 
     // Single runtime-owned platform instance (plan §3.2, §4 bootstrap
     // exception: host-level window lifecycle and hotkey concerns).

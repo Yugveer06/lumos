@@ -10,10 +10,10 @@
 //! Phase 1 is single-threaded (UI thread), so `RefCell` interior mutability
 //! is acceptable; the api traits are `Send`-only for that reason.
 
-use api::{ApiError, LauncherSystemApi};
+use api::{ApiError, FileInfo, FileSearchApi, LauncherSystemApi};
 pub use api::{AppInfo, ApplicationsApi};
-use indexer::AppCache;
-use platform::{DiscoveredApp, PlatformServices, create_platform_services};
+use indexer::{AppCache, FileIndexer};
+use platform::{DiscoveredApp, KnownFolder, PlatformServices, create_platform_services};
 use search::{SearchEngine, SearchItem};
 use std::{cell::RefCell, path::PathBuf, sync::Arc};
 
@@ -22,8 +22,10 @@ use std::{cell::RefCell, path::PathBuf, sync::Arc};
 pub struct LumosRuntime {
     platform: Arc<dyn PlatformServices>,
     search: RefCell<SearchEngine>,
-    /// Best-effort persistent cache; `None` when the DB cannot be opened.
+    /// Best-effort persistent app cache; `None` when the DB cannot be opened.
     cache: Option<AppCache>,
+    /// Persistent file index; `None` when the DB cannot be opened.
+    file_index: Option<FileIndexer>,
     /// Current app table, warmed from cache on startup.
     apps: RefCell<Vec<AppInfo>>,
 }
@@ -34,10 +36,12 @@ impl LumosRuntime {
     pub fn new() -> Self {
         let platform = Arc::from(create_platform_services());
         let cache = AppCache::open_default().ok();
+        let file_index = FileIndexer::open_default().ok();
         let runtime = Self {
             platform,
             search: RefCell::new(SearchEngine::new()),
             cache,
+            file_index,
             apps: RefCell::new(Vec::new()),
         };
         if let Some(cache) = &runtime.cache
@@ -98,6 +102,28 @@ impl LumosRuntime {
             let _ = cache.save_apps(apps);
         }
         self.replace_index(apps);
+    }
+
+    /// Kick off a background crawl of the user's Documents, Desktop, and
+    /// Downloads folders. The crawl itself runs on the indexer's worker
+    /// thread; only the quick known-folder resolution happens here. Best
+    /// effort: any resolution or crawl failure is silently ignored (file
+    /// search is an enhancement, never a startup blocker).
+    pub fn crawl_user_files_async(&self) {
+        let Some(indexer) = &self.file_index else {
+            return;
+        };
+        let mut roots = Vec::new();
+        for folder in [
+            KnownFolder::Documents,
+            KnownFolder::Desktop,
+            KnownFolder::Downloads,
+        ] {
+            if let Ok(Some(path)) = self.platform.known_folder_path(folder) {
+                roots.push(path);
+            }
+        }
+        indexer.crawl_async(roots);
     }
 
     /// Host-level access to the single platform-services instance.
@@ -177,6 +203,30 @@ impl ApplicationsApi for LumosRuntime {
         self.search.borrow_mut().record_item_usage(app_id);
         self.platform
             .launch_path(&PathBuf::from(&app.exec_path))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl FileSearchApi for LumosRuntime {
+    fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
+        Ok(self
+            .file_index
+            .as_ref()
+            .and_then(|f| f.search_files(query, max_results).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| FileInfo {
+                path: f.path,
+                name: f.name,
+                size: f.size,
+                modified_secs: f.modified_secs,
+            })
+            .collect())
+    }
+
+    fn open_file(&self, path: &str) -> Result<(), ApiError> {
+        self.platform
+            .launch_path(&PathBuf::from(path))
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }

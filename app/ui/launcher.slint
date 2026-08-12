@@ -265,6 +265,13 @@ export component LauncherWindow inherits Window {
                                     root.item-activated(index);
                                 }
                             }
+
+                            right-clicked => {
+                                if (!root.popover-open) {
+                                    root.selected-index = index;
+                                    root.open-actions-popover();
+                                }
+                            }
                         }
                     }
                 }
