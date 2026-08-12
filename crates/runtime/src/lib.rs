@@ -18,10 +18,12 @@ use search::{SearchEngine, SearchItem};
 use std::{cell::RefCell, path::PathBuf, sync::Arc};
 
 /// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
-/// the search engine and app table live behind `RefCell`.
+/// the search engines and app table live behind `RefCell`.
 pub struct LumosRuntime {
     platform: Arc<dyn PlatformServices>,
     search: RefCell<SearchEngine>,
+    /// Fuzzy search engine over indexed files (nucleo + usage ranking).
+    file_search: RefCell<SearchEngine>,
     /// Best-effort persistent app cache; `None` when the DB cannot be opened.
     cache: Option<AppCache>,
     /// Persistent file index; `None` when the DB cannot be opened.
@@ -40,6 +42,7 @@ impl LumosRuntime {
         let runtime = Self {
             platform,
             search: RefCell::new(SearchEngine::new()),
+            file_search: RefCell::new(SearchEngine::new()),
             cache,
             file_index,
             apps: RefCell::new(Vec::new()),
@@ -49,6 +52,7 @@ impl LumosRuntime {
         {
             runtime.replace_index(&apps);
         }
+        runtime.warm_file_search();
         runtime
     }
 
@@ -109,10 +113,20 @@ impl LumosRuntime {
     /// thread; only the quick known-folder resolution happens here. Best
     /// effort: any resolution or crawl failure is silently ignored (file
     /// search is an enhancement, never a startup blocker).
-    pub fn crawl_user_files_async(&self) {
-        let Some(indexer) = &self.file_index else {
-            return;
-        };
+    ///
+    /// Returns the crawl's completion receiver (one signal per walked root)
+    /// plus the expected root count, so the caller can wait off-thread (via
+    /// [`FileIndexer::wait_for_crawl`]) and then marshal
+    /// [`Self::warm_file_search`] back onto the UI thread. Returns `None`
+    /// when no roots are resolvable or the index is unavailable.
+    pub fn crawl_user_files_async(&self) -> Option<(std::sync::mpsc::Receiver<PathBuf>, usize)> {
+        let indexer = self.file_index.as_ref()?;
+        let roots = self.file_roots()?;
+        let expected = roots.len();
+        Some((indexer.crawl_async(roots), expected))
+    }
+
+    fn file_roots(&self) -> Option<Vec<PathBuf>> {
         let mut roots = Vec::new();
         for folder in [
             KnownFolder::Documents,
@@ -123,7 +137,32 @@ impl LumosRuntime {
                 roots.push(path);
             }
         }
-        indexer.crawl_async(roots);
+        (!roots.is_empty()).then_some(roots)
+    }
+
+    /// Load the indexed files into the fuzzy search engine (nucleo + usage
+    /// ranking). Called on startup and after each crawl; cheap enough to run
+    /// on the UI thread because it only reads the persisted table.
+    pub fn warm_file_search(&self) {
+        let Some(indexer) = &self.file_index else {
+            return;
+        };
+        let Ok(files) = indexer.list_files() else {
+            return;
+        };
+        let items: Vec<SearchItem> = files
+            .iter()
+            .map(|f| {
+                SearchItem::new(
+                    f.path.clone(),
+                    f.name.clone(),
+                    f.path.clone(),
+                    PathBuf::from(&f.path),
+                )
+                .with_usage(f.usage_count, f.last_used_timestamp)
+            })
+            .collect();
+        self.file_search.borrow_mut().set_items(items);
     }
 
     /// Host-level access to the single platform-services instance.
@@ -209,22 +248,28 @@ impl ApplicationsApi for LumosRuntime {
 
 impl FileSearchApi for LumosRuntime {
     fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
-        Ok(self
-            .file_index
-            .as_ref()
-            .and_then(|f| f.search_files(query, max_results).ok())
-            .unwrap_or_default()
+        // Fuzzy match through nucleo, boosted by usage (plan Phase 2).
+        let results = self.file_search.borrow_mut().search(query, max_results);
+        Ok(results
             .into_iter()
-            .map(|f| FileInfo {
-                path: f.path,
-                name: f.name,
-                size: f.size,
-                modified_secs: f.modified_secs,
+            .map(|r| {
+                let item = r.item;
+                FileInfo {
+                    path: item.id.clone(),
+                    name: item.title.clone(),
+                    size: 0,
+                    modified_secs: 0,
+                }
             })
             .collect())
     }
 
     fn open_file(&self, path: &str) -> Result<(), ApiError> {
+        // Record the hit for usage-based ranking, then launch.
+        if let Some(indexer) = &self.file_index {
+            let _ = indexer.record_file_usage(path);
+            self.file_search.borrow_mut().record_item_usage(path);
+        }
         self.platform
             .launch_path(&PathBuf::from(path))
             .map_err(|e| ApiError::Platform(e.to_string()))
