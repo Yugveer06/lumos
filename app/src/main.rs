@@ -671,6 +671,20 @@ fn handle_popover_search_changed(window: &LauncherWindow, query: &str) {
             .cloned()
             .collect();
 
+        if window.get_popover_mode() == 2 {
+            if let Some(primary) = filtered.first() {
+                window.set_popover_primary_title(primary.title.clone());
+                window.set_popover_primary_shortcut(primary.shortcut.clone());
+                window.set_popover_primary_shortcut_keys(primary.shortcut_keys.clone());
+                window.set_popover_primary_id(primary.id.clone());
+            } else {
+                window.set_popover_primary_title(SharedString::from(""));
+                window.set_popover_primary_shortcut(SharedString::from(""));
+                window.set_popover_primary_shortcut_keys(ModelRc::new(VecModel::default()));
+                window.set_popover_primary_id(SharedString::from(""));
+            }
+        }
+
         let model = VecModel::default();
         for item in filtered {
             model.push(item);
