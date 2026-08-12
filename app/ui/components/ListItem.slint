@@ -13,6 +13,7 @@ export component ListItem inherits Rectangle {
 
     callback clicked();
     callback double-clicked();
+    callback right-clicked();
 
     height: LumosTheme.row-height;
     border-radius: LumosTheme.radius-md;
@@ -97,6 +98,12 @@ export component ListItem inherits Rectangle {
         }
         double-clicked => {
             root.double-clicked();
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                root.clicked();
+                root.right-clicked();
+            }
         }
     }
 }

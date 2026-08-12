@@ -159,29 +159,18 @@ export component Popover inherits FocusScope {
                                 }
                             }
 
-                            // Title and Subtitle
+                            // Title
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
 
-                                HorizontalLayout {
-                                    spacing: LumosTheme.space-2;
-                                    Text {
-                                        text: item.title;
-                                        font-size: LumosTheme.font-sm;
-                                        font-weight: 500;
-                                        color: LumosTheme.text-primary;
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
-
-                                    if item.subtitle != "": Text {
-                                        text: item.subtitle;
-                                        font-size: LumosTheme.font-xs;
-                                        color: LumosTheme.text-muted;
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
+                                Text {
+                                    text: item.title;
+                                    font-size: LumosTheme.font-sm;
+                                    font-weight: 500;
+                                    color: LumosTheme.text-primary;
+                                    overflow: elide;
+                                    vertical-alignment: center;
                                 }
                             }
 
