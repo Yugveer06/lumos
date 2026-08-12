@@ -39,6 +39,22 @@ pub trait ApplicationsApi: Send {
     fn launch_app(&self, app_id: &str) -> Result<(), ApiError>;
 }
 
+/// Indexed-file search surface. Implemented by the runtime over the
+/// `indexer` file table; consumed by core's file-search provider.
+pub trait FileSearchApi: Send {
+    fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError>;
+    fn open_file(&self, path: &str) -> Result<(), ApiError>;
+}
+
+/// A file surfaced from the file index. Wasm-safe (paths as `String`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileInfo {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_secs: u64,
+}
+
 /// A source of commands. Lumos merges results from all providers and ranks
 /// them centrally (plan §5). No `Send` bound in Phase 1 (single-threaded
 /// UI); the bound returns when plugin providers run on background threads.
