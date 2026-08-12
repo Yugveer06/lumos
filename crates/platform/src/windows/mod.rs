@@ -7,9 +7,11 @@ pub mod tray;
 pub mod vibrancy;
 pub mod window;
 
-use crate::{DiscoveredApp, HotkeyHandle, OpenWindowInfo, PlatformError, PlatformServices};
+use crate::{
+    DiscoveredApp, HotkeyHandle, KnownFolder, OpenWindowInfo, PlatformError, PlatformServices,
+};
 use raw_window_handle::RawWindowHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct WindowsPlatformServices;
 
@@ -28,6 +30,47 @@ impl Default for WindowsPlatformServices {
 impl PlatformServices for WindowsPlatformServices {
     fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError> {
         Ok(app_indexer::discover_start_menu_apps())
+    }
+
+    fn known_folder_path(&self, folder: KnownFolder) -> Result<Option<PathBuf>, PlatformError> {
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, KF_FLAG_DEFAULT,
+            SHGetKnownFolderPath,
+        };
+
+        let guid = match folder {
+            KnownFolder::Documents => FOLDERID_Documents,
+            KnownFolder::Desktop => FOLDERID_Desktop,
+            KnownFolder::Downloads => FOLDERID_Downloads,
+        };
+        let mut path_ptr: *mut u16 = std::ptr::null_mut();
+        // SAFETY: SHGetKnownFolderPath writes a CoTaskMem-allocated string to
+        // path_ptr; we free it with CoTaskMemFree after converting to a PathBuf.
+        let hr = unsafe {
+            SHGetKnownFolderPath(
+                &raw const guid,
+                KF_FLAG_DEFAULT as u32,
+                std::ptr::null_mut(),
+                &raw mut path_ptr,
+            )
+        };
+        if hr != 0 || path_ptr.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: path_ptr points to a null-terminated UTF-16 string; we only
+        // read up to the terminator and never write.
+        let mut len = 0;
+        while unsafe { *path_ptr.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: path_ptr is a valid null-terminated UTF-16 string owned by us.
+        let wide = unsafe { std::slice::from_raw_parts(path_ptr, len) };
+        let os_string = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(wide);
+        let path = PathBuf::from(os_string);
+        // SAFETY: path_ptr was allocated by CoTaskMemAlloc inside SHGetKnownFolderPath.
+        unsafe { CoTaskMemFree(path_ptr.cast()) };
+        Ok(Some(path))
     }
 
     fn register_global_hotkey(
