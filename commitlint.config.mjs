@@ -20,6 +20,8 @@ export default {
         "platform",
         "updater",
         "updater-helper",
+        "api",
+        "runtime",
         "app",
         "docs",
         "workflow",
