@@ -1,22 +1,36 @@
 //! Lumos Keycap Badge — keyboard shortcut indicator
 import { LumosTheme } from "../tokens.slint";
+import { EnterIcon } from "Icons.slint";
 
 export component Badge inherits Rectangle {
-    in property <string> text;
+    in property <string> text: "";
+    in property <bool> is-enter: false;
 
     height: 18px;
-    min-width: 18px;
+    width: max(layout.preferred-width, 18px);
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+
     background: LumosTheme.keycap-bg;
     border-radius: LumosTheme.radius-xs;
     border-width: 0.5px;
     border-color: LumosTheme.keycap-border;
 
-    HorizontalLayout {
+    layout := HorizontalLayout {
         padding-left: 5px;
         padding-right: 5px;
         alignment: center;
 
-        Text {
+        if (root.is-enter || root.text == "Enter"): VerticalLayout {
+            alignment: center;
+            EnterIcon {
+                colorize: LumosTheme.keycap-text;
+                width: 10px;
+                height: 10px;
+            }
+        }
+
+        if (!root.is-enter && root.text != "Enter"): Text {
             text: root.text;
             font-size: 10px;
             font-weight: 500;

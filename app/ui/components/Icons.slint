@@ -67,3 +67,55 @@ export component CloseIcon inherits Rectangle {
         stroke: root.colorize;
     }
 }
+
+export component CopyIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.Copy;
+        size: 14px;
+        stroke: root.colorize;
+    }
+}
+
+export component FolderIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.FolderOpen;
+        size: 14px;
+        stroke: root.colorize;
+    }
+}
+
+export component RefreshCwIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.RotateCw;
+        size: 14px;
+        stroke: root.colorize;
+    }
+}
+
+export component PowerIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 14px;
+    height: 14px;
+    background: transparent;
+
+    IconDisplay {
+        icon: IconSet.Power;
+        size: 14px;
+        stroke: root.colorize;
+    }
+}

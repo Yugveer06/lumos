@@ -5,7 +5,9 @@ import { Input } from "components/Input.slint";
 import { ListItem } from "components/ListItem.slint";
 import { Card } from "components/Card.slint";
 import { Badge } from "components/Badge.slint";
+import { ShortcutBadge } from "components/ShortcutBadge.slint";
 import { Separator } from "components/Separator.slint";
+import { Popover, PopoverItem } from "components/Popover.slint";
 
 export struct ResultItem {
     id: string,
@@ -35,10 +37,30 @@ export component LauncherWindow inherits Window {
     in property <[ResultItem]> results: [];
     in-out property <int> selected-index: 0;
 
+    // Popover state
+    in-out property <bool> popover-open: false;
+    in-out property <int> popover-mode: 0; // 1 = Lumos, 2 = Item Actions
+    in property <string> popover-header-title: "";
+    in property <[PopoverItem]> popover-items: [];
+    in-out property <int> popover-selected-index: 0;
+    in-out property <string> popover-search-text: "";
+
+    // Primary (first) action of the targeted item, independent of the
+    // popover's live filter: the footer button always shows this.
+    in property <string> popover-primary-title: "";
+    in property <string> popover-primary-shortcut: "";
+    in property <[string]> popover-primary-shortcut-keys: [];
+    in property <string> popover-primary-id: "";
+
     callback query-changed(string);
     callback item-activated(int);
     callback escape-pressed();
     callback drag-window();
+
+    callback open-lumos-popover();
+    callback open-actions-popover();
+    callback popover-action-triggered(int, string);
+    callback popover-search-changed(int, string);
 
     private property <length> row-height: LumosTheme.row-height;
 
@@ -67,9 +89,37 @@ export component LauncherWindow inherits Window {
 
     FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                root.escape-pressed();
+            if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                if (root.popover-open && root.popover-mode == 2) {
+                    root.popover-open = false;
+                } else {
+                    root.open-actions-popover();
+                }
                 return accept;
+            } else if (event.text == Key.Escape) {
+                if (root.popover-open) {
+                    root.popover-open = false;
+                } else {
+                    root.escape-pressed();
+                }
+                return accept;
+            } else if (root.popover-open) {
+                if (event.text == Key.UpArrow) {
+                    root.popover-selected-index = max(root.popover-selected-index - 1, 0);
+                    return accept;
+                } else if (event.text == Key.DownArrow) {
+                    if (root.popover-items.length > 0) {
+                        root.popover-selected-index = min(root.popover-selected-index + 1, root.popover-items.length - 1);
+                    }
+                    return accept;
+                } else if (event.text == Key.Return) {
+                    if (root.popover-items.length > 0 && root.popover-selected-index >= 0 && root.popover-selected-index < root.popover-items.length) {
+                        root.popover-action-triggered(root.popover-mode, root.popover-items[root.popover-selected-index].id);
+                        root.popover-open = false;
+                    }
+                    return accept;
+                }
+                reject
             } else if (event.text == Key.UpArrow && root.results.length > 0) {
                 root.selected-index = max(root.selected-index - 1, 0);
                 root.keep-selected-visible();
@@ -86,6 +136,19 @@ export component LauncherWindow inherits Window {
             width: 100%;
             height: 100%;
 
+            // Background TouchArea: ensures clicking anywhere on main window background retains focus on main-input
+            if !root.popover-open: TouchArea {
+                width: 100%;
+                height: 100%;
+                init => {
+                    // Re-created on popover close: hand focus back to the search box.
+                    main-input.focus-search();
+                }
+                clicked => {
+                    main-input.focus-search();
+                }
+            }
+
             VerticalLayout {
                 spacing: 0px;
 
@@ -100,6 +163,7 @@ export component LauncherWindow inherits Window {
                 main-input := Input {
                     text: root.search-text;
                     placeholder: "Search apps, commands, files...";
+                    input-enabled: !root.popover-open;
 
                     up-pressed => {
                         if (root.results.length > 0) {
@@ -116,17 +180,23 @@ export component LauncherWindow inherits Window {
                     }
 
                     escape-pressed => {
-                        root.escape-pressed();
+                        if (root.popover-open) {
+                            root.popover-open = false;
+                        } else {
+                            root.escape-pressed();
+                        }
                     }
 
                     edited(t) => {
-                        root.search-text = t;
-                        root.query-changed(t);
-                        root.keep-selected-visible();
+                        if (!root.popover-open) {
+                            root.search-text = t;
+                            root.query-changed(t);
+                            root.keep-selected-visible();
+                        }
                     }
 
                     accepted => {
-                        if (root.results.length > 0 && root.selected-index >= 0 && root.selected-index < root.results.length) {
+                        if (!root.popover-open && root.results.length > 0 && root.selected-index >= 0 && root.selected-index < root.results.length) {
                             root.item-activated(root.selected-index);
                         }
                     }
@@ -171,6 +241,7 @@ export component LauncherWindow inherits Window {
                     }
 
                     list := ListView {
+                        enabled: !root.popover-open;
                         x: LumosTheme.list-padding;
                         y: LumosTheme.space-1;
                         width: parent.width - 2 * LumosTheme.list-padding;
@@ -184,8 +255,15 @@ export component LauncherWindow inherits Window {
                             selected: index == root.selected-index;
 
                             clicked => {
-                                root.selected-index = index;
-                                root.item-activated(index);
+                                if (!root.popover-open) {
+                                    root.selected-index = index;
+                                }
+                            }
+
+                            double-clicked => {
+                                if (!root.popover-open) {
+                                    root.item-activated(index);
+                                }
                             }
                         }
                     }
@@ -193,121 +271,215 @@ export component LauncherWindow inherits Window {
 
                 Separator {}
 
-                // Footer action hints (Raycast obsidian footer bar)
+                // Footer status bar (Raycast obsidian bar aligned with items)
                 Rectangle {
                     height: LumosTheme.footer-height;
                     background: LumosTheme.footer-bg;
 
                     HorizontalLayout {
-                        padding-left: LumosTheme.space-4;
-                        padding-right: LumosTheme.space-4;
-                        spacing: LumosTheme.space-3;
+                        padding-left: LumosTheme.list-padding;
+                        padding-right: LumosTheme.list-padding;
                         alignment: space-between;
 
-                        // Left: Lumos Status / Brand hint (clickable button)
-                        brand-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.search-text = "";
-                                root.query-changed("");
-                            }
-
-                            HorizontalLayout {
-                                spacing: LumosTheme.space-2;
-                                alignment: center;
-                                opacity: brand-touch.has-hover ? 1.0 : 0.7;
-
-                                Text {
-                                    text: "⚡";
-                                    font-size: LumosTheme.font-xs;
-                                    color: LumosTheme.accent;
-                                    vertical-alignment: center;
-                                }
-                                Text {
-                                    text: "Lumos";
-                                    font-size: LumosTheme.font-xs;
-                                    font-weight: 500;
-                                    color: LumosTheme.text-primary;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        // Right: Raycast-style action hints (clickable buttons)
-                        HorizontalLayout {
-                            spacing: LumosTheme.space-3;
+                        // Left: Lumos Brand Button (item hover style, default cursor)
+                        VerticalLayout {
                             alignment: center;
-
-                            open-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    if (root.results.length > 0 && root.selected-index >= 0 && root.selected-index < root.results.length) {
-                                        root.item-activated(root.selected-index);
-                                    }
-                                }
+                            Rectangle {
+                                height: 24px;
+                                border-radius: LumosTheme.radius-md;
+                                background: brand-touch.has-hover ? LumosTheme.surface-hover : transparent;
 
                                 HorizontalLayout {
+                                    padding-left: LumosTheme.space-2;
+                                    padding-right: LumosTheme.space-2;
                                     spacing: LumosTheme.space-2;
                                     alignment: center;
-                                    opacity: open-touch.has-hover ? 1.0 : 0.8;
 
                                     VerticalLayout {
                                         alignment: center;
                                         Text {
-                                            text: "Open Command";
+                                            text: "⚡";
+                                            font-size: LumosTheme.font-xs;
+                                            color: LumosTheme.accent;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: "Lumos";
                                             font-size: LumosTheme.font-xs;
                                             font-weight: 500;
                                             color: LumosTheme.text-primary;
                                             vertical-alignment: center;
                                         }
                                     }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Badge { text: "Enter"; }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                alignment: center;
-                                Text {
-                                    text: "|";
-                                    font-size: LumosTheme.font-xs;
-                                    color: LumosTheme.text-muted;
-                                    vertical-alignment: center;
-                                    opacity: 0.4;
-                                }
-                            }
-
-                            close-touch := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.escape-pressed();
                                 }
 
-                                HorizontalLayout {
-                                    spacing: LumosTheme.space-2;
-                                    alignment: center;
-                                    opacity: close-touch.has-hover ? 1.0 : 0.7;
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Badge { text: "Esc"; }
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Text {
-                                            text: "Close";
-                                            font-size: LumosTheme.font-xs;
-                                            color: LumosTheme.text-muted;
-                                            vertical-alignment: center;
+                                brand-touch := TouchArea {
+                                    mouse-cursor: default;
+                                    clicked => {
+                                        if (root.popover-open && root.popover-mode == 1) {
+                                            root.popover-open = false;
+                                        } else {
+                                            root.open-lumos-popover();
                                         }
                                     }
                                 }
                             }
                         }
+
+                        // Right: Primary Action & Actions buttons
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: LumosTheme.space-2;
+                                alignment: center;
+
+                                // Primary Action button (ALWAYS displays the first action item of selected item)
+                                Rectangle {
+                                    height: 24px;
+                                    border-radius: LumosTheme.radius-md;
+                                    background: open-touch.has-hover ? LumosTheme.surface-hover : transparent;
+
+                                    HorizontalLayout {
+                                        padding-left: LumosTheme.space-2;
+                                        padding-right: LumosTheme.space-2;
+                                        spacing: LumosTheme.space-2;
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text {
+                                                text: root.popover-open && root.popover-mode == 2 && root.popover-primary-title != ""
+                                                    ? root.popover-primary-title
+                                                    : "Open Command";
+                                                font-size: LumosTheme.font-xs;
+                                                font-weight: 500;
+                                                color: LumosTheme.text-primary;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ShortcutBadge {
+                                                shortcut: root.popover-open && root.popover-mode == 2 && root.popover-primary-shortcut != ""
+                                                    ? root.popover-primary-shortcut
+                                                    : "Enter";
+                                                keys: root.popover-open && root.popover-mode == 2 && root.popover-primary-shortcut-keys.length > 0
+                                                    ? root.popover-primary-shortcut-keys
+                                                    : ["Enter"];
+                                            }
+                                        }
+                                    }
+
+                                    open-touch := TouchArea {
+                                        mouse-cursor: default;
+                                        clicked => {
+                                            if (root.popover-open && root.popover-mode == 2 && root.popover-primary-id != "") {
+                                                root.popover-action-triggered(root.popover-mode, root.popover-primary-id);
+                                                root.popover-open = false;
+                                            } else if (root.results.length > 0 && root.selected-index >= 0 && root.selected-index < root.results.length) {
+                                                root.item-activated(root.selected-index);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Actions button
+                                Rectangle {
+                                    height: 24px;
+                                    border-radius: LumosTheme.radius-md;
+                                    background: actions-touch.has-hover ? LumosTheme.surface-hover : transparent;
+
+                                    HorizontalLayout {
+                                        padding-left: LumosTheme.space-2;
+                                        padding-right: LumosTheme.space-2;
+                                        spacing: LumosTheme.space-2;
+                                        alignment: center;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text {
+                                                text: "Actions";
+                                                font-size: LumosTheme.font-xs;
+                                                font-weight: 500;
+                                                color: LumosTheme.text-primary;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ShortcutBadge {
+                                                keys: ["Ctrl", "K"];
+                                            }
+                                        }
+                                    }
+
+                                    actions-touch := TouchArea {
+                                        mouse-cursor: default;
+                                        clicked => {
+                                            if (root.popover-open && root.popover-mode == 2) {
+                                                root.popover-open = false;
+                                            } else {
+                                                root.open-actions-popover();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Universal Popover Backdrop (intercepts clicks & scroll wheel events to completely block background scrolling)
+            if root.popover-open: TouchArea {
+                width: 100%;
+                height: 100%;
+                clicked => {
+                    root.popover-open = false;
+                }
+                scroll-event(event) => {
+                    return accept;
+                }
+            }
+
+            // Universal Popover Overlay (anchored directly above Lumos or Actions button)
+            if root.popover-open: Popover {
+                x: root.popover-mode == 1
+                    ? LumosTheme.list-padding
+                    : (parent.width - self.width - LumosTheme.list-padding);
+                y: parent.height - self.height - LumosTheme.footer-height - LumosTheme.space-1;
+
+                header-title: root.popover-header-title;
+                items: root.popover-items;
+                selected-index: root.popover-selected-index;
+                search-text: root.popover-search-text;
+
+                action-triggered(id, idx) => {
+                    root.popover-action-triggered(root.popover-mode, id);
+                    root.popover-open = false;
+                }
+
+                closed => {
+                    root.popover-open = false;
+                }
+
+                search-changed(q) => {
+                    root.popover-search-text = q;
+                    root.popover-search-changed(root.popover-mode, q);
+                }
+
+                up-pressed => {
+                    root.popover-selected-index = max(root.popover-selected-index - 1, 0);
+                }
+
+                down-pressed => {
+                    if (root.popover-items.length > 0) {
+                        root.popover-selected-index = min(root.popover-selected-index + 1, root.popover-items.length - 1);
                     }
                 }
             }

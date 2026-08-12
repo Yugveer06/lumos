@@ -6,12 +6,25 @@ import { Badge } from "Badge.slint";
 export component Input inherits FocusScope {
     in-out property <string> text: "";
     in property <string> placeholder: "Search apps, commands, files...";
+    in property <bool> input-enabled: true;
 
     callback edited(string);
     callback accepted();
     callback up-pressed();
     callback down-pressed();
     callback escape-pressed();
+
+    public function focus-search() {
+        if (root.input-enabled) {
+            input.focus();
+        }
+    }
+
+    init => {
+        if (root.input-enabled) {
+            input.focus();
+        }
+    }
 
     key-pressed(event) => {
         if (event.text == Key.UpArrow) {
@@ -64,6 +77,7 @@ export component Input inherits FocusScope {
                 color: LumosTheme.text-primary;
                 vertical-alignment: center;
                 single-line: true;
+                enabled: root.input-enabled;
                 height: 100%;
                 width: 100%;
 
@@ -82,12 +96,16 @@ export component Input inherits FocusScope {
                 }
 
                 edited => {
-                    root.text = self.text;
-                    root.edited(self.text);
+                    if (root.input-enabled) {
+                        root.text = self.text;
+                        root.edited(self.text);
+                    }
                 }
 
                 accepted => {
-                    root.accepted();
+                    if (root.input-enabled) {
+                        root.accepted();
+                    }
                 }
             }
         }

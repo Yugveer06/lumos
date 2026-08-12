@@ -1,0 +1,285 @@
+//! Lumos Universal Popover — Raycast-style obsidian dark popover
+import { ListView } from "std-widgets.slint";
+import { LumosTheme } from "../tokens.slint";
+import { Badge } from "Badge.slint";
+import { ShortcutBadge } from "ShortcutBadge.slint";
+import { Separator } from "Separator.slint";
+import { SearchIcon, CopyIcon, FolderIcon, RefreshCwIcon, PowerIcon, AppWindowIcon } from "Icons.slint";
+
+export struct PopoverItem {
+    id: string,
+    title: string,
+    subtitle: string,
+    shortcut: string,
+    shortcut-keys: [string],
+    has-icon: bool,
+    icon: image,
+}
+
+export component Popover inherits FocusScope {
+    in property <string> header-title: "";
+    in property <[PopoverItem]> items: [];
+    in-out property <int> selected-index: 0;
+    in-out property <string> search-text: "";
+    in property <string> placeholder: "Search for actions...";
+
+    callback action-triggered(string, int);
+    callback closed();
+    callback search-changed(string);
+    callback up-pressed();
+    callback down-pressed();
+
+    public function focus-search-input() {
+        popover-input.focus();
+    }
+
+    forward-focus: popover-input;
+
+    init => {
+        popover-input.focus();
+    }
+
+    width: 360px;
+    height: layout.preferred-height;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: LumosTheme.surface-1;
+        border-radius: LumosTheme.radius-lg;
+        border-width: 1px;
+        border-color: LumosTheme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000b0;
+        drop-shadow-offset-y: 8px;
+
+        // TouchArea wrapping the card to consume clicks inside popover & keep search bar focused
+        card-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => {
+                popover-input.focus();
+            }
+        }
+
+        layout := VerticalLayout {
+            padding: 0px;
+            spacing: 0px;
+
+            // Header title
+            if root.header-title != "": VerticalLayout {
+                padding-left: LumosTheme.space-3;
+                padding-right: LumosTheme.space-3;
+                padding-top: 10px;
+                padding-bottom: 8px;
+
+                Text {
+                    text: root.header-title;
+                    font-size: LumosTheme.font-xs;
+                    font-weight: 600;
+                    color: LumosTheme.text-muted;
+                    overflow: elide;
+                }
+            }
+
+            if root.header-title != "": Separator {}
+
+            // Action items list container (height carefully computed so no scrollbar appears unless items > 5)
+            Rectangle {
+                height: min(max(root.items.length, 1) * 34px + 8px, 178px);
+                background: transparent;
+
+                if root.items.length == 0: VerticalLayout {
+                    alignment: center;
+                    padding: LumosTheme.space-3;
+                    Text {
+                        text: "No matching actions";
+                        font-size: LumosTheme.font-xs;
+                        color: LumosTheme.text-muted;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                ListView {
+                    x: LumosTheme.list-padding;
+                    y: 4px;
+                    width: parent.width - 2 * LumosTheme.list-padding;
+                    height: parent.height - 8px;
+
+                    for item[index] in root.items: Rectangle {
+                        height: 32px;
+                        border-radius: LumosTheme.radius-md;
+                        background: index == root.selected-index
+                            ? LumosTheme.surface-selected
+                            : transparent;
+
+                        HorizontalLayout {
+                            padding-left: LumosTheme.space-3;
+                            padding-right: LumosTheme.space-3;
+                            spacing: LumosTheme.space-2;
+
+                            // Left side icon (custom image or Lucide action icon)
+                            VerticalLayout {
+                                alignment: center;
+
+                                if item.has-icon: Image {
+                                    source: item.icon;
+                                    width: 16px;
+                                    height: 16px;
+                                }
+
+                                if (!item.has-icon && item.id == "open"): AppWindowIcon {
+                                    colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
+                                    width: 14px;
+                                    height: 14px;
+                                }
+
+                                if (!item.has-icon && (item.id == "copy-action" || item.id == "copy-title" || item.id == "copy-version")): CopyIcon {
+                                    colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
+                                    width: 14px;
+                                    height: 14px;
+                                }
+
+                                if (!item.has-icon && item.id == "open-location"): FolderIcon {
+                                    colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
+                                    width: 14px;
+                                    height: 14px;
+                                }
+
+                                if (!item.has-icon && item.id == "check-updates"): RefreshCwIcon {
+                                    colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
+                                    width: 14px;
+                                    height: 14px;
+                                }
+
+                                if (!item.has-icon && item.id == "quit"): PowerIcon {
+                                    colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
+                                    width: 14px;
+                                    height: 14px;
+                                }
+                            }
+
+                            // Title and Subtitle
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+
+                                HorizontalLayout {
+                                    spacing: LumosTheme.space-2;
+                                    Text {
+                                        text: item.title;
+                                        font-size: LumosTheme.font-sm;
+                                        font-weight: 500;
+                                        color: LumosTheme.text-primary;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+
+                                    if item.subtitle != "": Text {
+                                        text: item.subtitle;
+                                        font-size: LumosTheme.font-xs;
+                                        color: LumosTheme.text-muted;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            // Shortcut badge
+                            if item.shortcut != "" || item.shortcut-keys.length > 0: VerticalLayout {
+                                alignment: center;
+                                ShortcutBadge {
+                                    shortcut: item.shortcut;
+                                    keys: item.shortcut-keys;
+                                }
+                            }
+                        }
+
+                        item-touch := TouchArea {
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.selected-index = index;
+                                }
+                            }
+                            clicked => {
+                                root.selected-index = index;
+                                root.action-triggered(item.id, index);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Separator {}
+
+            // Search input bar at bottom
+            Rectangle {
+                height: 38px;
+                background: transparent;
+
+                HorizontalLayout {
+                    padding-left: LumosTheme.space-3;
+                    padding-right: LumosTheme.space-3;
+                    spacing: LumosTheme.space-2;
+
+                    VerticalLayout {
+                        alignment: center;
+                        SearchIcon {
+                            colorize: LumosTheme.text-muted;
+                            width: 14px;
+                            height: 14px;
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+
+                        if root.search-text == "": Text {
+                            text: root.placeholder;
+                            font-size: LumosTheme.font-sm;
+                            color: LumosTheme.text-muted;
+                            vertical-alignment: center;
+                            height: 100%;
+                            width: 100%;
+                        }
+
+                        popover-input := TextInput {
+                            text: root.search-text;
+                            font-size: LumosTheme.font-sm;
+                            color: LumosTheme.text-primary;
+                            vertical-alignment: center;
+                            single-line: true;
+                            height: 100%;
+                            width: 100%;
+
+                            key-pressed(event) => {
+                                if (event.text == Key.UpArrow) {
+                                    root.up-pressed();
+                                    return accept;
+                                } else if (event.text == Key.DownArrow) {
+                                    root.down-pressed();
+                                    return accept;
+                                } else if (event.text == Key.Escape) {
+                                    root.closed();
+                                    return accept;
+                                }
+                                reject
+                            }
+
+                            edited => {
+                                root.search-text = self.text;
+                                root.search-changed(self.text);
+                            }
+
+                            accepted => {
+                                if (root.items.length > 0 && root.selected-index >= 0 && root.selected-index < root.items.length) {
+                                    root.action-triggered(root.items[root.selected-index].id, root.selected-index);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
