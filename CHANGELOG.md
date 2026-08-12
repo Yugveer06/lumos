@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/Yugveer06/lumos/compare/lumos-v0.1.2...lumos-v0.1.3) - 2026-08-12
+
+### Added
+
+- *(app)* add actions and lumos popovers
+
+### Fixed
+
+- *(app)* keep footer primary action pinned while popover search filters
+- *(app)* sync footer primary action on popover search filter
+
 ## [0.1.2](https://github.com/Yugveer06/lumos/compare/lumos-v0.1.1...lumos-v0.1.2) - 2026-08-12
 
 ### Fixed
