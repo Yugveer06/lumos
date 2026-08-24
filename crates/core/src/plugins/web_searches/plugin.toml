@@ -1,0 +1,48 @@
+[plugin]
+id = "lumos.web-searches"
+name = "Web Searches"
+description = "Fallback web search commands"
+author = "lumos"
+version = "1.0.0"
+icon = "globe"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "google"
+title = "Google Search"
+description = "Search with Google"
+mode = "WebSearch"
+icon = "globe"
+accepts_fallback_query = true
+
+[[commands]]
+id = "bing"
+title = "Bing"
+description = "Search with Bing"
+mode = "WebSearch"
+icon = "globe"
+accepts_fallback_query = true
+
+[[commands]]
+id = "duckduckgo"
+title = "DuckDuckGo"
+description = "Search with DuckDuckGo"
+mode = "WebSearch"
+icon = "globe"
+accepts_fallback_query = true
+
+[settings]
+has_reset = false
+
+[[settings.fields]]
+key = "default_fallback"
+type = "Select"
+label = "Default Fallback"
+default = "google"
+options = [
+  { value = "google", label = "Google" },
+  { value = "bing", label = "Bing" },
+  { value = "duckduckgo", label = "DuckDuckGo" },
+]

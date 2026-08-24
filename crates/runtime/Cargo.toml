@@ -12,6 +12,8 @@ platform.workspace = true
 search.workspace = true
 indexer.workspace = true
 config.workspace = true
+serde.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
