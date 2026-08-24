@@ -1,5 +1,21 @@
+pub mod accessory;
 pub mod error;
+pub mod icon;
+pub mod manifest;
+pub mod navigation;
+pub mod settings;
+pub mod widget;
+
+pub use accessory::{CommandAccessory, KeyModifier, KeyboardShortcut};
 pub use error::ApiError;
+pub use icon::{Icon, IconSource, ImageFormat};
+pub use manifest::{
+    Capability, CommandManifest, CommandMode, PluginManifest, PluginSource, ToolManifest,
+    WidgetManifest, WidgetMode,
+};
+pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
+pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
+pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
 use serde::{Deserialize, Serialize};
 
