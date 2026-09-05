@@ -10,7 +10,6 @@ name = "launcher"
 api.workspace = true
 runtime.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 
