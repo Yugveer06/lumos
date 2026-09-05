@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use api::{
-    CommandProvider, IconSource, PluginManifest, PluginSource, WidgetDescriptor, WidgetProvider,
+    CommandProvider, IconSource, PluginManifest, PluginSource, WidgetDescriptor, WidgetMode,
+    WidgetProvider,
 };
 
 /// Host-side plugin entry.
@@ -12,8 +13,9 @@ pub struct RegisteredPlugin {
     pub provider: Box<dyn CommandProvider>,
 }
 
-/// Widget provider entry with keyword index metadata.
+/// Widget provider entry with dispatch mode and keyword index metadata.
 pub struct RegisteredWidget {
+    pub mode: WidgetMode,
     pub source: PluginSource,
     pub keywords: Vec<String>,
     pub timeout_ms: u64,
@@ -56,7 +58,16 @@ impl PluginRegistry {
     }
 
     /// Register a plugin and index its fallback commands.
+    /// Panics on duplicate plugin ids. Duplicates are a host programming error
+    /// for built-ins; the Phase 3b external loader must validate the plugin
+    /// directory beforehand so a corrupt on-disk manifest never reaches this
+    /// assert.
     pub fn register(&mut self, manifest: PluginManifest, provider: Box<dyn CommandProvider>) {
+        assert!(
+            !self.plugins.iter().any(|p| p.manifest.id == manifest.id),
+            "plugin '{}' is already registered",
+            manifest.id
+        );
         for cmd in &manifest.commands {
             if cmd.accepts_fallback_query {
                 self.fallback_commands.push(FallbackEntry {
@@ -75,8 +86,10 @@ impl PluginRegistry {
     pub fn register_widget(&mut self, widget: RegisteredWidget) {
         let idx = self.widget_providers.len();
         for kw in &widget.keywords {
-            let key = kw.to_ascii_lowercase();
-            self.widget_keyword_index.entry(key).or_default().push(idx);
+            let key = kw.trim().to_ascii_lowercase();
+            if !key.is_empty() {
+                self.widget_keyword_index.entry(key).or_default().push(idx);
+            }
         }
         self.widget_providers.push(widget);
     }
@@ -93,16 +106,14 @@ impl PluginRegistry {
         &self.widget_providers
     }
 
-    /// Tier 1: sync dispatch on UI thread. Iterates all `WidgetSync` providers;
-    /// first `Some` wins. Must complete in <1 ms total (built-in only).
+    /// Tier 1: sync dispatch on UI thread. Iterates `WidgetSync` providers
+    /// only (built-in, <1 ms); first `Some` wins.
     #[must_use]
     pub fn evaluate_widget_sync(&self, query: &str) -> Option<WidgetDescriptor> {
         for w in &self.widget_providers {
-            // Only built-in sync widgets fire unconditionally; spec says empty
-            // keywords = fires on every query (Sync only). For now treat any
-            // provider with `evaluate_sync` returning Some as sync-capable.
-            // We call `evaluate_sync` and skip Async-only providers that return
-            // None here.
+            if w.mode != WidgetMode::Sync {
+                continue;
+            }
             if let Some(desc) = w.provider.evaluate_sync(query) {
                 return Some(desc);
             }
@@ -114,9 +125,8 @@ impl PluginRegistry {
     /// Only called when query contains any indexed keyword at word boundary.
     /// If multiple providers match, first one that returns `Some` wins.
     /// `timeout_ms` is respected per-provider; providers that exceed it are
-    /// treated as `None` (caller should enforce with a thread pool timeout;
-    /// this method is synchronous for Phase 3a built-ins where evaluate is
-    /// instantaneous).
+    /// treated as `None` (Phase 3a providers are in-process and synchronous,
+    /// so the caller only needs to enforce timeouts once native plugins land).
     #[must_use]
     pub fn evaluate_widget_async(&self, query: &str) -> Option<WidgetDescriptor> {
         let candidates = self.matching_widget_indices(query);
@@ -125,9 +135,9 @@ impl PluginRegistry {
         }
         for idx in candidates {
             if let Some(w) = self.widget_providers.get(idx) {
-                // In Phase 3a providers are in-process and synchronous, so
-                // timeout is moot; external native plugins (3b) will enforce it
-                // via IPC with `timeout_ms`.
+                if w.mode != WidgetMode::Async {
+                    continue;
+                }
                 if let Some(desc) = w.provider.evaluate(query) {
                     return Some(desc);
                 }
@@ -136,34 +146,25 @@ impl PluginRegistry {
         None
     }
 
-    /// Word-boundary keyword matching (case-insensitive).
-    /// A keyword `"play"` matches `"play the weeknd"` and `"play"` but not `"display"`.
+    /// Word-boundary keyword matching (ASCII case-folded, Unicode-safe boundaries).
+    /// A keyword `"play"` matches `"play the weeknd"`, `"let's play"`, and `"play"`,
+    /// but not `"display"`, `"playback"`, or `"caféplay"`.
+    ///
+    /// Allocates one lowercased query string per call plus the result `Vec`;
+    /// there is no `HashSet`/`Vec` for tokenization. `k` is the total keyword
+    /// count (expected < 100), so the `O(k·n)` scan plus `O(m²)` dedup
+    /// (`m` = matches) is negligible off the UI thread.
     fn matching_widget_indices(&self, query: &str) -> Vec<usize> {
-        if query.is_empty() {
+        if query.is_empty() || self.widget_keyword_index.is_empty() {
             return Vec::new();
         }
         let lower = query.to_ascii_lowercase();
-        // Tokenize query into words split by whitespace.
-        let words: Vec<&str> = lower.split_whitespace().collect();
         let mut result = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for word in words {
-            if let Some(indices) = self.widget_keyword_index.get(word) {
-                for &idx in indices {
-                    if seen.insert(idx) {
-                        result.push(idx);
-                    }
-                }
-            }
-        }
-        // Also handle keywords that are multi-word? Spec says keywords are
-        // single words matched at word boundary. We match single-word only.
-        // Additionally check full-query word-boundary for phrase keywords
-        // (contains space) by scanning.
+
         for (kw, indices) in &self.widget_keyword_index {
-            if kw.contains(' ') && Self::contains_word_boundary(&lower, kw) {
+            if Self::contains_word_boundary(&lower, kw) {
                 for &idx in indices {
-                    if seen.insert(idx) {
+                    if !result.contains(&idx) {
                         result.push(idx);
                     }
                 }
@@ -173,21 +174,34 @@ impl PluginRegistry {
     }
 
     fn contains_word_boundary(haystack: &str, needle: &str) -> bool {
-        if needle.is_empty() {
+        if needle.is_empty() || needle.len() > haystack.len() {
             return false;
         }
-        let hay = haystack.as_bytes();
-        let ndl = needle.as_bytes();
-        if ndl.len() > hay.len() {
-            return false;
-        }
-        for i in 0..=hay.len() - ndl.len() {
-            if &hay[i..i + ndl.len()] == ndl {
-                let before_ok = i == 0 || hay[i - 1] == b' ';
-                let after_ok = i + ndl.len() == hay.len() || hay[i + ndl.len()] == b' ';
-                if before_ok && after_ok {
-                    return true;
-                }
+
+        let ndl_len = needle.len();
+        for (start, _) in haystack.match_indices(needle) {
+            let end = start + ndl_len;
+
+            let before_ok = if start == 0 {
+                true
+            } else {
+                haystack[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !c.is_alphanumeric())
+            };
+
+            let after_ok = if end == haystack.len() {
+                true
+            } else {
+                haystack[end..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| !c.is_alphanumeric())
+            };
+
+            if before_ok && after_ok {
+                return true;
             }
         }
         false
@@ -197,7 +211,7 @@ impl PluginRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{CommandMode, Icon, PluginManifest, PluginSource};
+    use api::{CommandMode, Icon, PluginManifest, PluginSource, WidgetMode};
 
     struct DummyProvider;
     impl CommandProvider for DummyProvider {
@@ -215,30 +229,32 @@ mod tests {
         }
     }
 
-    struct SyncWidget {
-        label: &'static str,
+    fn split_panel(query: &str) -> WidgetDescriptor {
+        WidgetDescriptor {
+            source_label: "Calc".into(),
+            layout: api::WidgetLayout::SplitPanel {
+                left_value: query.to_string(),
+                left_label: "in".into(),
+                right_value: "42".into(),
+                right_label: "out".into(),
+            },
+            primary_action: api::WidgetAction {
+                id: "copy".into(),
+                title: "Copy".into(),
+                icon: None,
+                shortcut: None,
+            },
+            actions: Vec::new(),
+        }
     }
+
+    struct SyncWidget;
     impl WidgetProvider for SyncWidget {
         fn evaluate_sync(&self, query: &str) -> Option<WidgetDescriptor> {
             if query.is_empty() {
                 return None;
             }
-            Some(WidgetDescriptor {
-                source_label: self.label.to_string(),
-                layout: api::WidgetLayout::SplitPanel {
-                    left_value: query.to_string(),
-                    left_label: "in".into(),
-                    right_value: "42".into(),
-                    right_label: "out".into(),
-                },
-                primary_action: api::WidgetAction {
-                    id: "copy".into(),
-                    title: "Copy".into(),
-                    icon: None,
-                    shortcut: None,
-                },
-                actions: Vec::new(),
-            })
+            Some(split_panel(query))
         }
     }
 
@@ -261,6 +277,19 @@ mod tests {
                 },
                 actions: Vec::new(),
             })
+        }
+    }
+
+    /// Answers on both dispatch tiers; used to prove the sync tier skips
+    /// `WidgetMode::Async` providers entirely.
+    struct BothWidget;
+    impl WidgetProvider for BothWidget {
+        fn evaluate_sync(&self, query: &str) -> Option<WidgetDescriptor> {
+            Some(split_panel(query))
+        }
+
+        fn evaluate(&self, _query: &str) -> Option<WidgetDescriptor> {
+            Some(split_panel("async"))
         }
     }
 
@@ -298,19 +327,37 @@ mod tests {
     fn sync_widget_dispatch() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            mode: WidgetMode::Sync,
             source: PluginSource::Builtin,
             keywords: Vec::new(),
             timeout_ms: 0,
-            provider: Box::new(SyncWidget { label: "Calc" }),
+            provider: Box::new(SyncWidget),
         });
         assert!(reg.evaluate_widget_sync("2+2").is_some());
         assert!(reg.evaluate_widget_sync("").is_none());
     }
 
     #[test]
+    fn async_provider_skipped_by_sync_dispatch() {
+        // An async-mode provider that also implements evaluate_sync must NOT
+        // fire on the UI thread (sync dispatch is WidgetSync-only per §7/§8).
+        let mut reg = PluginRegistry::new();
+        reg.register_widget(RegisteredWidget {
+            mode: WidgetMode::Async,
+            source: PluginSource::Builtin,
+            keywords: vec!["play".into()],
+            timeout_ms: 200,
+            provider: Box::new(BothWidget),
+        });
+        assert!(reg.evaluate_widget_sync("2+2").is_none());
+        assert!(reg.evaluate_widget_async("play").is_some());
+    }
+
+    #[test]
     fn async_keyword_gated() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            mode: WidgetMode::Async,
             source: PluginSource::Builtin,
             keywords: vec!["play".into(), "spotify".into()],
             timeout_ms: 200,
@@ -326,11 +373,61 @@ mod tests {
     fn keyword_index_case_insensitive() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            mode: WidgetMode::Async,
             source: PluginSource::Builtin,
             keywords: vec!["Play".into()],
             timeout_ms: 200,
             provider: Box::new(AsyncWidget),
         });
         assert!(reg.evaluate_widget_async("PLAY song").is_some());
+    }
+
+    #[test]
+    fn keyword_index_unicode_and_punctuation() {
+        let mut reg = PluginRegistry::new();
+        reg.register_widget(RegisteredWidget {
+            mode: WidgetMode::Async,
+            source: PluginSource::Builtin,
+            keywords: vec!["play".into(), "wi-fi".into(), "c++".into()],
+            timeout_ms: 200,
+            provider: Box::new(AsyncWidget),
+        });
+        // Unicode boundaries
+        assert!(reg.evaluate_widget_async("café play").is_some());
+        assert!(reg.evaluate_widget_async("caféplay").is_none());
+        assert!(reg.evaluate_widget_async("playcafé").is_none());
+
+        // Punctuation keywords
+        assert!(
+            reg.evaluate_widget_async("connect to wi-fi please")
+                .is_some()
+        );
+        assert!(reg.evaluate_widget_async("learn c++ today").is_some());
+    }
+
+    #[test]
+    fn duplicate_plugin_id_panics() {
+        let mut reg = PluginRegistry::new();
+        let manifest = PluginManifest {
+            id: "lumos.web-searches".into(),
+            name: "Web Searches".into(),
+            description: None,
+            author: "lumos".into(),
+            version: "1.0.0".into(),
+            icon: Some(Icon::Globe.into()),
+            source: PluginSource::Builtin,
+            capabilities: Vec::new(),
+            commands: Vec::new(),
+            tools: Vec::new(),
+            settings: None,
+            widget: None,
+        };
+        reg.register(manifest.clone(), Box::new(DummyProvider));
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                reg.register(manifest, Box::new(DummyProvider));
+            }))
+            .is_err()
+        );
     }
 }
