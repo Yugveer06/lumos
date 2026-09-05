@@ -2,49 +2,15 @@
 
 use std::rc::Rc;
 
-use api::{
-    ApiError, Command, CommandManifest, CommandMode, FileSearchApi, Icon, IconSource,
-    PluginManifest, PluginSource,
-};
+use crate::plugins::plugin_manifest_from_toml;
+use api::{ApiError, Command, FileSearchApi, PluginManifest};
 
 pub const MANIFEST_TOML: &str = include_str!("file_search/plugin.toml");
 
+/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    let _: toml::Value = toml::from_str(MANIFEST_TOML).expect("file_search plugin.toml invalid");
-    PluginManifest {
-        id: "lumos.file-search".into(),
-        name: "File Search".into(),
-        description: Some("Search indexed files".into()),
-        author: "lumos".into(),
-        version: "1.0.0".into(),
-        icon: Some(Icon::File.into()),
-        source: PluginSource::Builtin,
-        capabilities: Vec::new(),
-        commands: vec![
-            CommandManifest {
-                id: "search-files".into(),
-                title: "Search Files".into(),
-                description: Some("Search files via root palette".into()),
-                mode: CommandMode::RootSearch,
-                icon: Some(IconSource::Builtin(Icon::File)),
-                accepts_fallback_query: false,
-                settings: None,
-            },
-            CommandManifest {
-                id: "open-file-search".into(),
-                title: "Search Files".into(),
-                description: Some("Open file search list view".into()),
-                mode: CommandMode::ListView,
-                icon: Some(IconSource::Builtin(Icon::File)),
-                accepts_fallback_query: false,
-                settings: None,
-            },
-        ],
-        tools: Vec::new(),
-        settings: None,
-        widget: None,
-    }
+    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded file_search/plugin.toml is invalid")
 }
 
 pub struct FileSearchPlugin {
@@ -84,6 +50,33 @@ impl api::CommandProvider for FileSearchPlugin {
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        if command_id == "search-files" || command_id == "open-file-search" {
+            // Built-in manifest commands handled by host navigation / palette
+            return Ok(());
+        }
         self.runtime.open_file(command_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::CommandMode;
+
+    #[test]
+    fn manifest_matches_embedded_toml() {
+        let m = manifest();
+        assert_eq!(m.id, "lumos.file-search");
+        assert_eq!(m.name, "File Search");
+        assert_eq!(m.author, "lumos");
+        assert_eq!(m.version, "1.0.0");
+
+        let icon = m.icon.expect("manifest declares an icon");
+        assert_eq!(icon, api::IconSource::builtin(api::Icon::File));
+
+        let ids: Vec<&str> = m.commands.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["search-files", "open-file-search"]);
+        assert_eq!(m.commands[0].mode, CommandMode::RootSearch);
+        assert_eq!(m.commands[1].mode, CommandMode::ListView);
     }
 }
