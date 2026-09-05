@@ -851,8 +851,10 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
         search_results
             .into_iter()
             .map(|cmd| {
+                let is_url =
+                    cmd.action.starts_with("http://") || cmd.action.starts_with("https://");
                 let exec_path = PathBuf::from(&cmd.action);
-                let (icon, has_icon) = if cmd.action.is_empty() {
+                let (icon, has_icon) = if cmd.action.is_empty() || is_url {
                     (Image::default(), false)
                 } else if let Some(cached) = cache.get(&exec_path) {
                     if let Some(img) = cached {
