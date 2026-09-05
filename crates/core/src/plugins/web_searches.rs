@@ -1,0 +1,296 @@
+//! `lumos.web-searches` built-in plugin — fallback web search commands.
+
+use crate::placeholder::{PlaceholderContext, PlaceholderResolver};
+use crate::plugins::plugin_manifest_from_toml;
+use api::{ApiError, Command, PluginManifest};
+
+pub const MANIFEST_TOML: &str = include_str!("web_searches/plugin.toml");
+
+/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
+#[must_use]
+pub fn manifest() -> PluginManifest {
+    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded web_searches/plugin.toml is invalid")
+}
+
+#[derive(Debug, Clone)]
+struct WebSearchEntry {
+    id: &'static str,
+    title: &'static str,
+    template: &'static str,
+}
+
+const ENTRIES: &[WebSearchEntry] = &[
+    WebSearchEntry {
+        id: "google",
+        title: "Google Search",
+        template: "https://www.google.com/search?q={Query}",
+    },
+    WebSearchEntry {
+        id: "bing",
+        title: "Bing",
+        template: "https://www.bing.com/search?q={Query}",
+    },
+    WebSearchEntry {
+        id: "duckduckgo",
+        title: "DuckDuckGo",
+        template: "https://duckduckgo.com/?q={Query}",
+    },
+];
+
+type LaunchUrlFn = Box<dyn Fn(&str) -> Result<(), ApiError> + 'static>;
+
+/// Web search provider — contributes fallback commands to root search and
+/// resolves `{Query}` via `PlaceholderResolver`.
+///
+/// Launch is delegated to the host's platform service via `launch_url`
+/// callback so the core crate stays platform-agnostic (plan §2).
+///
+/// Command-ID scheme (intentional, Phase 3a tech-debt): `CommandProvider`
+/// is stateless — `execute` receives only `command_id`, not the `Command`.
+/// Root-search results therefore embed the resolved URL in both `id`
+/// (`"lumos.web-searches:<url>"`) and `action` so the query survives the
+/// round-trip. Fallback dispatch keeps stable engine ids (`"google"`) and
+/// goes through `execute_query`. A future API change to
+/// `execute(&Command)` should restore stable IDs; until then treat URL-ids
+/// as opaque and never persist them as stable history keys.
+pub struct WebSearchesPlugin {
+    launch_url: LaunchUrlFn,
+}
+
+impl WebSearchesPlugin {
+    #[must_use]
+    pub fn new<F>(launch_url: F) -> Self
+    where
+        F: Fn(&str) -> Result<(), ApiError> + 'static,
+    {
+        Self {
+            launch_url: Box::new(launch_url),
+        }
+    }
+
+    fn template_for(id: &str) -> Option<&'static str> {
+        ENTRIES.iter().find(|e| e.id == id).map(|e| e.template)
+    }
+
+    fn engine_id(command_id: &str) -> &str {
+        command_id
+            .strip_prefix("lumos.web-searches:")
+            .unwrap_or(command_id)
+    }
+
+    fn resolve(template: &str, query: &str) -> String {
+        let ctx = PlaceholderContext {
+            // Percent-encode at the boundary so bare `{Query}` in the URL
+            // templates can't split/invalidate URLs. Templates must keep the
+            // bare form — never `{Query|percent-encode}` here, or the query
+            // would double-encode (`%` → `%25` → `%2525`).
+            query: Some(PlaceholderResolver::percent_encode_query(query)),
+            ..Default::default()
+        };
+        PlaceholderResolver::resolve(template, &ctx)
+    }
+}
+
+impl api::CommandProvider for WebSearchesPlugin {
+    fn id(&self) -> &'static str {
+        "lumos.web-searches"
+    }
+
+    fn name(&self) -> &'static str {
+        "Web Searches"
+    }
+
+    fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
+        // Web searches are fallback commands: they surface via
+        // `PluginRegistry::fallback_commands` when root search yields no
+        // results. To keep them searchable as regular commands, emit one
+        // entry per engine filtered by fuzzy title match here.
+        let lower = text.to_ascii_lowercase();
+        let mut out = Vec::new();
+        for entry in ENTRIES {
+            let entry_title_lower = entry.title.to_ascii_lowercase();
+            let matches = text.is_empty()
+                || entry_title_lower.contains(&lower)
+                || lower
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| entry_title_lower.contains(first));
+            if matches {
+                let url = Self::resolve(entry.template, text);
+                out.push(Command {
+                    id: format!("{}:{}", self.id(), url),
+                    title: entry.title.into(),
+                    subtitle: "Web Search".into(),
+                    icon: None,
+                    keywords: Vec::new(),
+                    action: url,
+                });
+            }
+            if out.len() >= max_results {
+                break;
+            }
+        }
+        out
+    }
+
+    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        let engine_id = Self::engine_id(command_id);
+        if engine_id.starts_with("http://") || engine_id.starts_with("https://") {
+            return (self.launch_url)(engine_id);
+        }
+        let template = Self::template_for(engine_id)
+            .ok_or_else(|| ApiError::ItemNotFound(command_id.to_string()))?;
+        // Executing a bare engine id (no query) opens the engine homepage,
+        // not `search?q=` with an empty query.
+        let url = match engine_id {
+            "google" => "https://www.google.com".to_string(),
+            "bing" => "https://www.bing.com".to_string(),
+            "duckduckgo" => "https://duckduckgo.com".to_string(),
+            _ => Self::resolve(template, ""),
+        };
+        (self.launch_url)(&url)
+    }
+
+    fn execute_query(&self, command_id: &str, query: &str) -> Result<(), ApiError> {
+        // Fallback path (spec §9): inject the unmatched root-search query.
+        let engine_id = Self::engine_id(command_id);
+        let template = Self::template_for(engine_id)
+            .ok_or_else(|| ApiError::ItemNotFound(command_id.to_string()))?;
+        let url = Self::resolve(template, query);
+        (self.launch_url)(&url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin_registry::FallbackEntry;
+    use api::CommandProvider as _;
+
+    #[test]
+    fn manifest_matches_embedded_toml() {
+        let m = manifest();
+        assert_eq!(m.id, "lumos.web-searches");
+        assert_eq!(m.name, "Web Searches");
+        assert_eq!(m.author, "lumos");
+        assert_eq!(m.version, "1.0.0");
+
+        let ids: Vec<&str> = m.commands.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["google", "bing", "duckduckgo"],
+            "toml command ids must match the engine table"
+        );
+        assert!(m.commands.iter().all(|c| c.accepts_fallback_query));
+
+        // [settings] default_fallback survives toml → manifest.
+        let settings = m.settings.as_ref().expect("manifest declares settings");
+        assert_eq!(
+            settings.fields[0].default.as_str(),
+            Some("google"),
+            "default_fallback default must be 'google'"
+        );
+    }
+
+    #[test]
+    fn engine_table_matches_manifest() {
+        // Every engine in code must be declared in plugin.toml with the same
+        // title, and vice versa — guards against silent drift either way.
+        let m = manifest();
+        for entry in ENTRIES {
+            let cmd = m
+                .commands
+                .iter()
+                .find(|c| c.id == entry.id)
+                .unwrap_or_else(|| panic!("engine {} missing from manifest", entry.id));
+            assert_eq!(cmd.title, entry.title);
+        }
+        for cmd in &m.commands {
+            assert!(
+                ENTRIES.iter().any(|e| e.id == cmd.id),
+                "manifest command {} has no engine entry",
+                cmd.id
+            );
+        }
+    }
+
+    #[test]
+    fn placeholder_resolves() {
+        let url = WebSearchesPlugin::resolve("https://example.com?q={Query}", "rust ownership");
+        assert_eq!(url, "https://example.com?q=rust%20ownership");
+    }
+
+    #[test]
+    fn query_filters() {
+        let plugin = WebSearchesPlugin::new(|_| Ok(()));
+        let results = plugin.query("google", 10);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Google Search");
+    }
+
+    #[test]
+    fn fallback_execution_injects_query() {
+        let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let captured = url.clone();
+        let plugin = WebSearchesPlugin::new(move |u| {
+            captured.borrow_mut().push_str(u);
+            Ok(())
+        });
+        let fallback = FallbackEntry {
+            plugin_id: "lumos.web-searches".into(),
+            command_id: "google".into(),
+            title: "Google Search".into(),
+            subtitle: "Web Searches".into(),
+            icon: None,
+        };
+        plugin
+            .execute_query(&fallback.command_id, "rust ownership")
+            .unwrap();
+        assert_eq!(
+            *url.borrow(),
+            "https://www.google.com/search?q=rust%20ownership"
+        );
+    }
+
+    #[test]
+    fn direct_query_execution_preserves_query() {
+        let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let captured = url.clone();
+        let plugin = WebSearchesPlugin::new(move |u| {
+            captured.borrow_mut().push_str(u);
+            Ok(())
+        });
+        let results = plugin.query("google rust", 10);
+        assert_eq!(results.len(), 1);
+        plugin.execute(&results[0].id).unwrap();
+        assert_eq!(
+            *url.borrow(),
+            "https://www.google.com/search?q=google%20rust"
+        );
+    }
+
+    #[test]
+    fn bare_engine_id_opens_homepage() {
+        for (engine, homepage) in [
+            ("google", "https://www.google.com"),
+            ("bing", "https://www.bing.com"),
+            ("duckduckgo", "https://duckduckgo.com"),
+        ] {
+            let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+            let captured = url.clone();
+            let plugin = WebSearchesPlugin::new(move |u| {
+                captured.borrow_mut().push_str(u);
+                Ok(())
+            });
+            plugin.execute(engine).unwrap();
+            assert_eq!(*url.borrow(), homepage);
+        }
+    }
+
+    #[test]
+    fn unknown_engine_rejected() {
+        let plugin = WebSearchesPlugin::new(|_| Ok(()));
+        assert!(plugin.execute("nope").is_err());
+        assert!(plugin.execute_query("nope", "q").is_err());
+    }
+}

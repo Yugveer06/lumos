@@ -14,21 +14,24 @@ use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
 use std::thread;
 
 const APP_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_cache_v3");
 const FILE_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("file_cache_v1");
 
 /// A file discovered by the indexer crawler. Paths are `String` so the DTO
-/// stays wasm-safe, mirroring `api::AppInfo`.
+/// stays wasm-safe, mirroring `api::AppInfo`. Usage fields feed the central
+/// ranker (plan Phase 2 "usage frequency ranking").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexedFile {
     pub path: String,
     pub name: String,
     pub size: u64,
     pub modified_secs: u64,
+    pub usage_count: u32,
+    pub last_used_timestamp: u64,
 }
 
 impl IndexedFile {
@@ -39,6 +42,8 @@ impl IndexedFile {
             name,
             size,
             modified_secs,
+            usage_count: 0,
+            last_used_timestamp: 0,
         }
     }
 }
@@ -173,8 +178,6 @@ pub struct FileIndexer {
     db: Arc<Database>,
     /// Path of this index's own database file, excluded from crawls.
     db_path: PathBuf,
-    /// Receiver for crawl completion signals (one message per finished root).
-    done_rx: Mutex<Receiver<PathBuf>>,
 }
 
 impl FileIndexer {
@@ -198,11 +201,9 @@ impl FileIndexer {
             let _table = write_txn.open_table(FILE_CACHE_TABLE)?;
         }
         write_txn.commit()?;
-        let (_tx, rx) = channel();
         Ok(Self {
             db,
             db_path: path.to_path_buf(),
-            done_rx: Mutex::new(rx),
         })
     }
 
@@ -225,19 +226,17 @@ impl FileIndexer {
     }
 
     /// Start a background crawl of `roots`. Returns immediately; the crawl
-    /// runs on a worker thread. Use [`Self::wait_for_crawl`] to block until
-    /// every root has been walked.
-    pub fn crawl_async(&self, roots: Vec<PathBuf>) {
+    /// runs on a worker thread. The returned receiver delivers one signal per
+    /// walked root (in order); the caller can wait on it from any thread.
+    pub fn crawl_async(&self, roots: Vec<PathBuf>) -> Receiver<PathBuf> {
         let (tx, rx) = channel();
-        *self.done_rx.lock().unwrap() = rx;
         self.spawn_crawl(roots, tx);
+        rx
     }
 
-    /// Block until the most recent background crawl has finished walking every
-    /// root. Safe to call from the UI thread because the crawl itself runs on
-    /// the worker; this only waits for the completion signal.
-    pub fn wait_for_crawl(&self, expected_roots: usize) {
-        let rx = self.done_rx.lock().unwrap();
+    /// Block until the background crawl delivered by `rx` has finished
+    /// walking every root. The receiver is returned by [`Self::crawl_async`].
+    pub fn wait_for_crawl(rx: &Receiver<PathBuf>, expected_roots: usize) {
         for _ in 0..expected_roots {
             let _ = rx.recv();
         }
@@ -280,19 +279,54 @@ impl FileIndexer {
         matches.truncate(max_results);
         Ok(matches)
     }
+
+    /// Bump the usage counter for the file at `path` and persist it. Returns
+    /// `false` when the path is not indexed.
+    pub fn record_file_usage(&self, path: &str) -> Result<bool, IndexerError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let write_txn = self.db.begin_write()?;
+        let previous = {
+            let table = write_txn.open_table(FILE_CACHE_TABLE)?;
+            table
+                .get(path)?
+                .and_then(|guard| rmp_serde::from_slice::<IndexedFile>(guard.value()).ok())
+        };
+        let Some(mut file) = previous else {
+            return Ok(false);
+        };
+        file.usage_count = file.usage_count.saturating_add(1);
+        file.last_used_timestamp = now;
+        let bytes = rmp_serde::to_vec(&file)?;
+        {
+            let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
+            table.insert(path, bytes.as_slice())?;
+        }
+        write_txn.commit()?;
+        Ok(true)
+    }
 }
 
 /// Upsert every walked entry (keyed by path) into the file table and prune
-/// stale entries that no longer exist under `root`. Runs on the crawler
-/// worker thread.
+/// stale entries that no longer exist under `root`. Existing usage counts are
+/// preserved across crawls. Runs on the crawler worker thread.
 fn upsert_root(db: &Database, root: &Path, entries: &[IndexedFile]) -> Result<(), IndexerError> {
     let write_txn = db.begin_write()?;
     {
         let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
 
         for file in entries {
-            let bytes = rmp_serde::to_vec(file)?;
-            table.insert(file.path.as_str(), bytes.as_slice())?;
+            let mut stored = file.clone();
+            // Preserve accumulated usage stats from previous crawls.
+            if let Ok(Some(existing)) = table.get(file.path.as_str())
+                && let Ok(prev) = rmp_serde::from_slice::<IndexedFile>(existing.value())
+            {
+                stored.usage_count = prev.usage_count;
+                stored.last_used_timestamp = prev.last_used_timestamp;
+            }
+            let bytes = rmp_serde::to_vec(&stored)?;
+            table.insert(stored.path.as_str(), bytes.as_slice())?;
         }
 
         // Prune entries that no longer exist under this root.
@@ -374,8 +408,8 @@ mod tests {
 
         let db_path = dir.join("test.redb");
         let indexer = FileIndexer::open(&db_path).unwrap();
-        indexer.crawl_async(vec![dir.clone()]);
-        indexer.wait_for_crawl(1);
+        let rx = indexer.crawl_async(vec![dir.clone()]);
+        FileIndexer::wait_for_crawl(&rx, 1);
 
         let files = indexer.list_files().unwrap();
         assert_eq!(files.len(), 3, "all three files indexed");
@@ -397,16 +431,47 @@ mod tests {
 
         let db_path = dir.join("test.redb");
         let indexer = FileIndexer::open(&db_path).unwrap();
-        indexer.crawl_async(vec![dir.clone()]);
-        indexer.wait_for_crawl(1);
+        let rx = indexer.crawl_async(vec![dir.clone()]);
+        FileIndexer::wait_for_crawl(&rx, 1);
         assert_eq!(indexer.list_files().unwrap().len(), 2);
 
         fs::remove_file(dir.join("gone.txt")).unwrap();
-        indexer.crawl_async(vec![dir.clone()]);
-        indexer.wait_for_crawl(1);
+        let rx = indexer.crawl_async(vec![dir.clone()]);
+        FileIndexer::wait_for_crawl(&rx, 1);
 
         let files = indexer.list_files().unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "keep.txt");
+    }
+
+    #[test]
+    fn test_file_indexer_preserves_usage_across_crawls() {
+        let dir = temp_dir("usage");
+        fs::write(dir.join("report.pdf"), b"pdf").unwrap();
+
+        let db_path = dir.join("test.redb");
+        let indexer = FileIndexer::open(&db_path).unwrap();
+        let rx = indexer.crawl_async(vec![dir.clone()]);
+        FileIndexer::wait_for_crawl(&rx, 1);
+
+        let path = dir.join("report.pdf").to_string_lossy().into_owned();
+        assert!(indexer.record_file_usage(&path).unwrap());
+        assert!(indexer.record_file_usage(&path).unwrap());
+
+        // Re-crawl: usage stats must survive the upsert.
+        let rx = indexer.crawl_async(vec![dir.clone()]);
+        FileIndexer::wait_for_crawl(&rx, 1);
+
+        let files = indexer.list_files().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].usage_count, 2);
+        assert!(files[0].last_used_timestamp > 0);
+
+        // Unknown paths report false.
+        assert!(
+            !indexer
+                .record_file_usage(&dir.join("missing.txt").to_string_lossy())
+                .unwrap()
+        );
     }
 }

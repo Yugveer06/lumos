@@ -154,7 +154,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Kick off the background file crawl (Documents/Desktop/Downloads). The
     // crawl runs on the indexer's worker thread; the palette is usable
     // immediately and file results appear as the crawl completes.
-    runtime.crawl_user_files_async();
+    if let Some((crawl_rx, expected)) = runtime.crawl_user_files_async() {
+        // Wait off-thread for the crawl (never block the UI thread), then
+        // reload the fuzzy file engine on the UI thread via
+        // invoke_from_event_loop (thread-locals are not shared across
+        // threads, matching the drain_discovery pattern).
+        std::thread::spawn(move || {
+            for _ in 0..expected {
+                let _ = crawl_rx.recv();
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                RUNTIME_STATE.with(|runtime_cell| {
+                    if let Some(runtime) = runtime_cell.borrow().as_ref() {
+                        runtime.warm_file_search();
+                    }
+                });
+            });
+        });
+    }
 
     // Single runtime-owned platform instance (plan §3.2, §4 bootstrap
     // exception: host-level window lifecycle and hotkey concerns).
@@ -834,8 +851,10 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
         search_results
             .into_iter()
             .map(|cmd| {
+                let is_url =
+                    cmd.action.starts_with("http://") || cmd.action.starts_with("https://");
                 let exec_path = PathBuf::from(&cmd.action);
-                let (icon, has_icon) = if cmd.action.is_empty() {
+                let (icon, has_icon) = if cmd.action.is_empty() || is_url {
                     (Image::default(), false)
                 } else if let Some(cached) = cache.get(&exec_path) {
                     if let Some(img) = cached {

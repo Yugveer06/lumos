@@ -1,5 +1,21 @@
+pub mod accessory;
 pub mod error;
+pub mod icon;
+pub mod manifest;
+pub mod navigation;
+pub mod settings;
+pub mod widget;
+
+pub use accessory::{CommandAccessory, KeyModifier, KeyboardShortcut};
 pub use error::ApiError;
+pub use icon::{Icon, IconSource, ImageFormat};
+pub use manifest::{
+    Capability, CommandManifest, CommandMode, PluginManifest, PluginSource, ToolManifest,
+    WidgetManifest, WidgetMode,
+};
+pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
+pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
+pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +79,13 @@ pub trait CommandProvider {
     fn name(&self) -> &str;
     fn query(&self, text: &str, max_results: usize) -> Vec<Command>;
     fn execute(&self, command_id: &str) -> Result<(), ApiError>;
+
+    /// Execute a fallback command with the unmatched root-search `query`
+    /// available for `{Query}` injection into URL templates (spec §9).
+    /// Defaults to `execute` for providers that don't accept fallback queries.
+    fn execute_query(&self, command_id: &str, _query: &str) -> Result<(), ApiError> {
+        self.execute(command_id)
+    }
 }
 
 /// Host-level system actions. No-op in Phase 1; defined here so the surface
