@@ -57,14 +57,16 @@ impl LauncherCore {
         let apps_plugin = plugins::applications::ApplicationsPlugin::new(runtime);
         registry.register(apps_manifest, Box::new(apps_plugin));
 
-        let file_manifest = plugins::file_search::manifest();
-        let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search);
-        registry.register(file_manifest, Box::new(file_plugin));
-
+        // Results keep registration order, and fuzzy file matches are plentiful
+        // enough to bury anything registered after them.
         let web_manifest = plugins::web_searches::manifest();
         let web_plugin =
             plugins::web_searches::WebSearchesPlugin::new(move |url| browser.open_url(url));
         registry.register(web_manifest, Box::new(web_plugin));
+
+        let file_manifest = plugins::file_search::manifest();
+        let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search);
+        registry.register(file_manifest, Box::new(file_plugin));
 
         registry.register(
             plugins::windows::manifest(),
@@ -369,12 +371,12 @@ mod tests {
             Rc::new(MockWindows::default()),
             browser.clone(),
         );
-        let results = core.query("google", 10);
-        assert_eq!(titles(&results), ["Google Search"]);
+        let results = core.query("google rust", 10);
+        assert_eq!(titles(&results), ["Google Search", "google rust.txt"]);
         core.execute_item(&results[0].id).unwrap();
         assert_eq!(
             *browser.0.borrow(),
-            ["https://www.google.com/search?q=google"]
+            ["https://www.google.com/search?q=rust"]
         );
     }
 
@@ -429,9 +431,17 @@ mod tests {
     impl FileSearchApi for MockFiles {
         fn search_files(
             &self,
-            _query: &str,
+            query: &str,
             _max_results: usize,
         ) -> Result<Vec<api::FileInfo>, ApiError> {
+            if query == "google rust" {
+                return Ok(vec![api::FileInfo {
+                    path: "C:\\google rust.txt".into(),
+                    name: "google rust.txt".into(),
+                    size: 0,
+                    modified_secs: 0,
+                }]);
+            }
             Ok(Vec::new())
         }
         fn open_file(&self, _path: &str) -> Result<(), ApiError> {

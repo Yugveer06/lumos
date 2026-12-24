@@ -101,36 +101,27 @@ impl api::CommandProvider for WebSearchesPlugin {
     }
 
     fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
-        // Web searches are fallback commands: they surface via
-        // `PluginRegistry::fallback_commands` when root search yields no
-        // results. To keep them searchable as regular commands, emit one
-        // entry per engine filtered by fuzzy title match here.
-        let lower = text.to_ascii_lowercase();
-        let mut out = Vec::new();
-        for entry in ENTRIES {
-            let entry_title_lower = entry.title.to_ascii_lowercase();
-            let matches = text.is_empty()
-                || entry_title_lower.contains(&lower)
-                || lower
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|first| entry_title_lower.contains(first));
-            if matches {
-                let url = Self::resolve(entry.template, text);
-                out.push(Command {
-                    id: format!("{}:{}", self.id(), url),
+        ENTRIES
+            .iter()
+            .filter_map(|entry| {
+                let terms = search_terms(entry.title, text)?;
+                let (id, action) = if terms.is_empty() {
+                    (format!("{}:{}", self.id(), entry.id), String::new())
+                } else {
+                    let url = Self::resolve(entry.template, terms);
+                    (format!("{}:{url}", self.id()), url)
+                };
+                Some(Command {
+                    id,
                     title: entry.title.into(),
                     subtitle: "Web Search".into(),
                     icon: None,
                     keywords: Vec::new(),
-                    action: url,
-                });
-            }
-            if out.len() >= max_results {
-                break;
-            }
-        }
-        out
+                    action,
+                })
+            })
+            .take(max_results)
+            .collect()
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
@@ -159,6 +150,21 @@ impl api::CommandProvider for WebSearchesPlugin {
         let url = Self::resolve(template, query);
         (self.launch_url)(&url)
     }
+}
+
+/// What to search for when `text` addresses the engine called `title`: the
+/// words after its name, or nothing while the name is still being typed.
+fn search_terms<'a>(title: &str, text: &'a str) -> Option<&'a str> {
+    let text = text.trim();
+    let title = title.to_ascii_lowercase();
+    if title.starts_with(&text.to_ascii_lowercase()) {
+        return Some("");
+    }
+    let (first, terms) = text.split_once(char::is_whitespace)?;
+    let engine = title.split_whitespace().next()?;
+    first
+        .eq_ignore_ascii_case(engine)
+        .then(|| terms.trim_start())
 }
 
 #[cfg(test)]
@@ -229,6 +235,24 @@ mod tests {
     }
 
     #[test]
+    fn engine_name_selects_the_engine_and_is_not_searched_for() {
+        let plugin = WebSearchesPlugin::new(|_| Ok(()));
+        let actions = |text: &str| -> Vec<String> {
+            let results = plugin.query(text, 10);
+            results.into_iter().map(|command| command.action).collect()
+        };
+        assert_eq!(
+            actions("Google rust books"),
+            ["https://www.google.com/search?q=rust%20books"]
+        );
+        assert_eq!(actions("bing cats"), ["https://www.bing.com/search?q=cats"]);
+        assert_eq!(actions("goo"), [""]);
+        assert!(actions("search").is_empty());
+        assert!(actions("rust google").is_empty());
+        assert!(actions("goo cats").is_empty());
+    }
+
+    #[test]
     fn fallback_execution_injects_query() {
         let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
         let captured = url.clone();
@@ -263,10 +287,7 @@ mod tests {
         let results = plugin.query("google rust", 10);
         assert_eq!(results.len(), 1);
         plugin.execute(&results[0].id).unwrap();
-        assert_eq!(
-            *url.borrow(),
-            "https://www.google.com/search?q=google%20rust"
-        );
+        assert_eq!(*url.borrow(), "https://www.google.com/search?q=rust");
     }
 
     #[test]
