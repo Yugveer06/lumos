@@ -7,27 +7,25 @@
 
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Config, Nucleo};
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Every engine has its own pool and every worker its own buffers. Past eight
+/// workers, 100k items match no faster.
+const MAX_WORKERS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct SearchItem {
     pub id: String,
     pub title: String,
-    pub subtitle: String,
-    pub exec_path: PathBuf,
     pub usage_count: u32,
     pub last_used_timestamp: u64,
 }
 
 impl SearchItem {
-    pub fn new(id: String, title: String, subtitle: String, exec_path: PathBuf) -> Self {
+    pub fn new(id: String, title: String) -> Self {
         Self {
             id,
             title,
-            subtitle,
-            exec_path,
             usage_count: 0,
             last_used_timestamp: 0,
         }
@@ -43,75 +41,40 @@ impl SearchItem {
 
 #[derive(Debug, Clone)]
 pub struct SearchResult {
-    pub item: Arc<SearchItem>,
+    pub item: SearchItem,
     pub score: u32,
 }
 
 pub struct SearchEngine {
-    matcher: Nucleo<SearchItem>,
-    items: Vec<Arc<SearchItem>>,
-    index_by_id: HashMap<String, usize>,
+    /// Holds positions in `items`.
+    matcher: Nucleo<u32>,
+    items: Vec<SearchItem>,
 }
 
 impl SearchEngine {
+    /// For large item sets; uses several worker threads.
     pub fn new() -> Self {
-        let matcher = Nucleo::new(Config::DEFAULT, Arc::new(|| {}), None, 1);
+        let cores = std::thread::available_parallelism().map_or(MAX_WORKERS, usize::from);
+        Self::with_workers(cores.min(MAX_WORKERS))
+    }
+
+    pub fn with_workers(workers: usize) -> Self {
         Self {
-            matcher,
+            matcher: Nucleo::new(Config::DEFAULT, Arc::new(|| {}), Some(workers), 1),
             items: Vec::new(),
-            index_by_id: HashMap::new(),
         }
     }
 
-    fn rebuild_index(&mut self) {
-        self.index_by_id.clear();
-        self.index_by_id.reserve(self.items.len());
-        for (idx, item) in self.items.iter().enumerate() {
-            self.index_by_id.insert(item.id.clone(), idx);
-        }
-    }
-
-    pub fn set_items(&mut self, items: Vec<SearchItem>) {
+    /// Replace all items. Each comes with the text queries are matched against.
+    pub fn set_items(&mut self, items: impl IntoIterator<Item = (SearchItem, String)>) {
         self.matcher.restart(true);
         let injector = self.matcher.injector();
-        let mut stored = Vec::with_capacity(items.len());
-        for item in items {
-            let combined = format!("{} {}", item.title, item.subtitle);
-            let arc = Arc::new(item.clone());
-            stored.push(arc);
-            injector.push(item, move |cols| {
-                cols[0] = combined.as_str().into();
-            });
+        self.items.clear();
+        for (position, (item, match_text)) in (0u32..).zip(items) {
+            injector.push(position, move |columns| columns[0] = match_text.into());
+            self.items.push(item);
         }
-        self.items = stored;
-        self.rebuild_index();
-        let _ = self.matcher.tick(10);
-    }
-
-    pub fn set_arc_items(&mut self, items: Vec<Arc<SearchItem>>) {
-        self.matcher.restart(true);
-        let injector = self.matcher.injector();
-        for item in &items {
-            let combined = format!("{} {}", item.title, item.subtitle);
-            let cloned = (**item).clone();
-            injector.push(cloned, move |cols| {
-                cols[0] = combined.as_str().into();
-            });
-        }
-        self.items = items;
-        self.rebuild_index();
-        let _ = self.matcher.tick(10);
-    }
-
-    pub fn add_item(&mut self, item: SearchItem) {
-        let combined = format!("{} {}", item.title, item.subtitle);
-        let stored = Arc::new(item.clone());
-        let idx = self.items.len();
-        self.matcher.injector().push(item, move |cols| {
-            cols[0] = combined.as_str().into();
-        });
-        self.index_by_id.insert(stored.id.clone(), idx);
-        self.items.push(stored);
+        self.items.shrink_to_fit();
         let _ = self.matcher.tick(10);
     }
 
@@ -119,14 +82,9 @@ impl SearchEngine {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        for item in &mut self.items {
-            if item.id == item_id {
-                let mut updated = (**item).clone();
-                updated.usage_count += 1;
-                updated.last_used_timestamp = now;
-                *item = Arc::new(updated);
-                break;
-            }
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
+            item.usage_count += 1;
+            item.last_used_timestamp = now;
         }
     }
 
@@ -167,9 +125,8 @@ impl SearchEngine {
         let mut results: Vec<SearchResult> = snapshot
             .matched_items(0..take)
             .enumerate()
-            .filter_map(|(rank, matched)| {
-                let matched_id = &matched.data.id;
-                let current = &self.items[*self.index_by_id.get(matched_id)?];
+            .map(|(rank, matched)| {
+                let current = &self.items[*matched.data as usize];
                 let base_score = take - rank as u32;
                 let frequency_boost = current.usage_count.saturating_mul(15);
                 let recency_boost = if current.last_used_timestamp > 0 {
@@ -180,10 +137,10 @@ impl SearchEngine {
                 let final_score = base_score
                     .saturating_add(frequency_boost)
                     .saturating_add(recency_boost);
-                Some(SearchResult {
+                SearchResult {
                     item: current.clone(),
                     score: final_score,
-                })
+                }
             })
             .collect();
 
@@ -203,25 +160,52 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
-    #[test]
-    fn test_search_engine_basic() {
-        let mut engine = SearchEngine::new();
-        engine.add_item(SearchItem::new(
-            "1".into(),
-            "Visual Studio Code".into(),
-            "C:\\Program Files\\VSCode\\code.exe".into(),
-            PathBuf::from("C:\\Program Files\\VSCode\\code.exe"),
-        ));
-        engine.add_item(SearchItem::new(
-            "2".into(),
-            "Command Prompt".into(),
-            "cmd.exe".into(),
-            PathBuf::from("C:\\cmd.exe"),
-        ));
+    fn entry(id: &str, title: &str, subtitle: &str) -> (SearchItem, String) {
+        (
+            SearchItem::new(id.into(), title.into()),
+            format!("{title} {subtitle}"),
+        )
+    }
 
-        let results = engine.search("code", 10);
-        assert!(!results.is_empty());
-        assert_eq!(results[0].item.title, "Visual Studio Code");
+    fn ids(results: &[SearchResult]) -> Vec<&str> {
+        results.iter().map(|r| r.item.id.as_str()).collect()
+    }
+
+    #[test]
+    fn matches_title_and_subtitle() {
+        let mut engine = SearchEngine::new();
+        engine.set_items([
+            entry("1", "Visual Studio Code", "Editor"),
+            entry("2", "Command Prompt", "cmd.exe"),
+        ]);
+        assert_eq!(ids(&engine.search("studio", 10)), ["1"]);
+        assert_eq!(ids(&engine.search("cmd.exe", 10)), ["2"]);
+    }
+
+    #[test]
+    fn replacing_items_drops_the_old_ones() {
+        let mut engine = SearchEngine::new();
+        engine.set_items([entry("a", "Alpha", ""), entry("b", "Beta", "")]);
+        engine.set_items([entry("g", "Gamma", ""), entry("b", "Beta", "")]);
+        assert!(engine.search("alpha", 10).is_empty());
+        assert_eq!(ids(&engine.search("beta", 10)), ["b"]);
+        assert_eq!(ids(&engine.search("", 10)), ["g", "b"]);
+    }
+
+    #[test]
+    fn recorded_usage_lifts_an_item() {
+        let mut engine = SearchEngine::new();
+        engine.set_items([
+            entry("1", "Report One", ""),
+            entry("2", "Report Two", ""),
+            entry("3", "Report Six", ""),
+        ]);
+        let last = ids(&engine.search("report", 10))[2].to_string();
+        engine.record_item_usage(&last);
+        let results = engine.search("report", 10);
+        assert_eq!(results[0].item.id, last);
+        assert_eq!(results[0].item.usage_count, 1);
+        assert_eq!(results[1].item.usage_count, 0);
     }
 
     #[test]
@@ -231,16 +215,13 @@ mod tests {
         const RUNS: usize = 60;
 
         let mut engine = SearchEngine::new();
-        let synthetic_items: Vec<SearchItem> = (0..100_000)
-            .map(|i| {
-                SearchItem::new(
-                    i.to_string(),
-                    format!("Application Component {i}"),
-                    format!("C:\\Program Files\\Vendor\\App_{i}\\binary.exe"),
-                    PathBuf::from("C:\\binary.exe"),
-                )
-            })
-            .collect();
+        let synthetic_items = (0..100_000).map(|i| {
+            entry(
+                &i.to_string(),
+                &format!("Application Component {i}"),
+                &format!("C:\\Program Files\\Vendor\\App_{i}\\binary.exe"),
+            )
+        });
 
         engine.set_items(synthetic_items);
         let _ = engine.search("warmup", 10);

@@ -41,7 +41,7 @@ impl LumosRuntime {
         let file_index = FileIndexer::open_default().ok();
         let runtime = Self {
             platform,
-            search: RefCell::new(SearchEngine::new()),
+            search: RefCell::new(SearchEngine::with_workers(1)),
             file_search: RefCell::new(SearchEngine::new()),
             cache,
             file_index,
@@ -114,16 +114,14 @@ impl LumosRuntime {
     /// effort: any resolution or crawl failure is silently ignored (file
     /// search is an enhancement, never a startup blocker).
     ///
-    /// Returns the crawl's completion receiver (one signal per walked root)
-    /// plus the expected root count, so the caller can wait off-thread (via
-    /// [`FileIndexer::wait_for_crawl`]) and then marshal
-    /// [`Self::warm_file_search`] back onto the UI thread. Returns `None`
-    /// when no roots are resolvable or the index is unavailable.
-    pub fn crawl_user_files_async(&self) -> Option<(std::sync::mpsc::Receiver<PathBuf>, usize)> {
+    /// Returns a receiver yielding, per walked root, whether the index changed.
+    /// The caller drains it off-thread and marshals [`Self::warm_file_search`]
+    /// back onto the UI thread if anything did. Returns `None` when no roots
+    /// are resolvable or the index is unavailable.
+    pub fn crawl_user_files_async(&self) -> Option<std::sync::mpsc::Receiver<bool>> {
         let indexer = self.file_index.as_ref()?;
         let roots = self.file_roots()?;
-        let expected = roots.len();
-        Some((indexer.crawl_async(roots), expected))
+        Some(indexer.crawl_async(roots))
     }
 
     fn file_roots(&self) -> Option<Vec<PathBuf>> {
@@ -150,19 +148,14 @@ impl LumosRuntime {
         let Ok(files) = indexer.list_files() else {
             return;
         };
-        let items: Vec<SearchItem> = files
-            .iter()
-            .map(|f| {
-                SearchItem::new(
-                    f.path.clone(),
-                    f.name.clone(),
-                    f.path.clone(),
-                    PathBuf::from(&f.path),
-                )
-                .with_usage(f.usage_count, f.last_used_timestamp)
-            })
-            .collect();
-        self.file_search.borrow_mut().set_items(items);
+        self.file_search
+            .borrow_mut()
+            .set_items(files.into_iter().map(|file| {
+                let match_text = format!("{} {}", file.name, file.path);
+                let item = SearchItem::new(file.path, file.name)
+                    .with_usage(file.usage_count, file.last_used_timestamp);
+                (item, match_text)
+            }));
     }
 
     /// Host-level access to the single platform-services instance.
@@ -197,19 +190,12 @@ impl LumosRuntime {
 
     /// Rebuild the in-memory app table and the search index.
     fn replace_index(&self, apps: &[AppInfo]) {
-        let items: Vec<SearchItem> = apps
-            .iter()
-            .map(|a| {
-                SearchItem::new(
-                    a.id.clone(),
-                    a.name.clone(),
-                    a.subtitle.clone(),
-                    PathBuf::from(&a.exec_path),
-                )
-            })
-            .collect();
-        let mut search = self.search.borrow_mut();
-        search.set_items(items);
+        self.search.borrow_mut().set_items(apps.iter().map(|app| {
+            (
+                SearchItem::new(app.id.clone(), app.name.clone()),
+                format!("{} {}", app.name, app.subtitle),
+            )
+        }));
         *self.apps.borrow_mut() = apps.to_vec();
     }
 
@@ -252,14 +238,11 @@ impl FileSearchApi for LumosRuntime {
         let results = self.file_search.borrow_mut().search(query, max_results);
         Ok(results
             .into_iter()
-            .map(|r| {
-                let item = r.item;
-                FileInfo {
-                    path: item.id.clone(),
-                    name: item.title.clone(),
-                    size: 0,
-                    modified_secs: 0,
-                }
+            .map(|r| FileInfo {
+                path: r.item.id,
+                name: r.item.title,
+                size: 0,
+                modified_secs: 0,
             })
             .collect())
     }

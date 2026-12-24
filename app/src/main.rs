@@ -161,14 +161,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Kick off the background file crawl (Documents/Desktop/Downloads). The
     // crawl runs on the indexer's worker thread; the palette is usable
     // immediately and file results appear as the crawl completes.
-    if let Some((crawl_rx, expected)) = runtime.crawl_user_files_async() {
+    if let Some(crawl_rx) = runtime.crawl_user_files_async() {
         // Wait off-thread for the crawl (never block the UI thread), then
         // reload the fuzzy file engine on the UI thread via
         // invoke_from_event_loop (thread-locals are not shared across
         // threads, matching the drain_discovery pattern).
         std::thread::spawn(move || {
-            for _ in 0..expected {
-                let _ = crawl_rx.recv();
+            if !crawl_rx.iter().fold(false, |any, changed| any | changed) {
+                return;
             }
             let _ = slint::invoke_from_event_loop(move || {
                 RUNTIME_STATE.with(|runtime_cell| {

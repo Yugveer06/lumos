@@ -12,6 +12,7 @@
 use api::AppInfo;
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +20,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 const APP_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("app_cache_v3");
+/// redb defaults to 1 GiB, which would keep the whole index in memory twice:
+/// both tables are read once into the search engines and rarely touched again.
+const DATABASE_CACHE_BYTES: usize = 1024 * 1024;
 const FILE_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("file_cache_v1");
 
 /// A file discovered by the indexer crawler. Paths are `String` so the DTO
@@ -100,6 +104,12 @@ impl From<redb::StorageError> for IndexerError {
     }
 }
 
+fn open_database(path: &Path) -> Result<Database, redb::DatabaseError> {
+    Database::builder()
+        .set_cache_size(DATABASE_CACHE_BYTES)
+        .create(path)
+}
+
 pub struct AppCache {
     db: Database,
 }
@@ -117,7 +127,7 @@ impl AppCache {
     }
 
     pub fn open(path: &Path) -> Result<Self, IndexerError> {
-        let db = Database::create(path)?;
+        let db = open_database(path)?;
         let write_txn = db.begin_write()?;
         {
             let _table = write_txn.open_table(APP_CACHE_TABLE)?;
@@ -195,7 +205,7 @@ impl FileIndexer {
 
     /// Open (or create) the file index at an explicit path.
     pub fn open(path: &Path) -> Result<Self, IndexerError> {
-        let db = Arc::new(Database::create(path)?);
+        let db = Arc::new(open_database(path)?);
         let write_txn = db.begin_write()?;
         {
             let _table = write_txn.open_table(FILE_CACHE_TABLE)?;
@@ -209,37 +219,25 @@ impl FileIndexer {
 
     /// The database is `Send`-safe (redb `Database` is `Send + Sync`), so the
     /// indexer can be driven from a background thread.
-    fn spawn_crawl(&self, roots: Vec<PathBuf>, tx: Sender<PathBuf>) {
+    fn spawn_crawl(&self, roots: Vec<PathBuf>, tx: Sender<bool>) {
         let db = Arc::clone(&self.db);
         let db_path = self.db_path.clone();
         thread::spawn(move || {
             for root in roots {
                 let mut entries = Vec::new();
                 walk(&root, &db_path, &mut entries);
-                if upsert_root(&db, &root, &entries).is_err() {
-                    let _ = tx.send(root.clone());
-                    continue;
-                }
-                let _ = tx.send(root.clone());
+                let _ = tx.send(upsert_root(&db, &root, &entries).unwrap_or(false));
             }
         });
     }
 
     /// Start a background crawl of `roots`. Returns immediately; the crawl
     /// runs on a worker thread. The returned receiver delivers one signal per
-    /// walked root (in order); the caller can wait on it from any thread.
-    pub fn crawl_async(&self, roots: Vec<PathBuf>) -> Receiver<PathBuf> {
+    /// walked root, saying whether the index changed, and then disconnects.
+    pub fn crawl_async(&self, roots: Vec<PathBuf>) -> Receiver<bool> {
         let (tx, rx) = channel();
         self.spawn_crawl(roots, tx);
         rx
-    }
-
-    /// Block until the background crawl delivered by `rx` has finished
-    /// walking every root. The receiver is returned by [`Self::crawl_async`].
-    pub fn wait_for_crawl(rx: &Receiver<PathBuf>, expected_roots: usize) {
-        for _ in 0..expected_roots {
-            let _ = rx.recv();
-        }
     }
 
     /// All indexed files, in arbitrary (redb key) order.
@@ -310,9 +308,11 @@ impl FileIndexer {
 
 /// Upsert every walked entry (keyed by path) into the file table and prune
 /// stale entries that no longer exist under `root`. Existing usage counts are
-/// preserved across crawls. Runs on the crawler worker thread.
-fn upsert_root(db: &Database, root: &Path, entries: &[IndexedFile]) -> Result<(), IndexerError> {
+/// preserved across crawls. Returns whether anything changed. Runs on the
+/// crawler worker thread.
+fn upsert_root(db: &Database, root: &Path, entries: &[IndexedFile]) -> Result<bool, IndexerError> {
     let write_txn = db.begin_write()?;
+    let mut changed = false;
     {
         let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
 
@@ -324,27 +324,36 @@ fn upsert_root(db: &Database, root: &Path, entries: &[IndexedFile]) -> Result<()
             {
                 stored.usage_count = prev.usage_count;
                 stored.last_used_timestamp = prev.last_used_timestamp;
+                if stored == prev {
+                    continue;
+                }
             }
+            changed = true;
             let bytes = rmp_serde::to_vec(&stored)?;
             table.insert(stored.path.as_str(), bytes.as_slice())?;
         }
 
         // Prune entries that no longer exist under this root.
+        let present: HashSet<&str> = entries.iter().map(|file| file.path.as_str()).collect();
         let stale: Vec<String> = table
             .iter()?
             .filter_map(std::result::Result::ok)
-            .map(|(k, _)| k.value().to_string())
-            .filter(|key| {
-                key.starts_with(root.to_string_lossy().as_ref())
-                    && !entries.iter().any(|e| e.path == *key)
+            .filter(|(key, _)| {
+                !present.contains(key.value()) && Path::new(key.value()).starts_with(root)
             })
+            .map(|(key, _)| key.value().to_string())
             .collect();
+        changed |= !stale.is_empty();
         for key in stale {
             table.remove(key.as_str())?;
         }
     }
-    write_txn.commit()?;
-    Ok(())
+    if changed {
+        write_txn.commit()?;
+    } else {
+        write_txn.abort()?;
+    }
+    Ok(changed)
 }
 
 /// Depth-first walk of `root`, collecting regular files (skipping symlinks,
@@ -409,7 +418,7 @@ mod tests {
         let db_path = dir.join("test.redb");
         let indexer = FileIndexer::open(&db_path).unwrap();
         let rx = indexer.crawl_async(vec![dir.clone()]);
-        FileIndexer::wait_for_crawl(&rx, 1);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
 
         let files = indexer.list_files().unwrap();
         assert_eq!(files.len(), 3, "all three files indexed");
@@ -432,12 +441,12 @@ mod tests {
         let db_path = dir.join("test.redb");
         let indexer = FileIndexer::open(&db_path).unwrap();
         let rx = indexer.crawl_async(vec![dir.clone()]);
-        FileIndexer::wait_for_crawl(&rx, 1);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
         assert_eq!(indexer.list_files().unwrap().len(), 2);
 
         fs::remove_file(dir.join("gone.txt")).unwrap();
         let rx = indexer.crawl_async(vec![dir.clone()]);
-        FileIndexer::wait_for_crawl(&rx, 1);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
 
         let files = indexer.list_files().unwrap();
         assert_eq!(files.len(), 1);
@@ -452,15 +461,16 @@ mod tests {
         let db_path = dir.join("test.redb");
         let indexer = FileIndexer::open(&db_path).unwrap();
         let rx = indexer.crawl_async(vec![dir.clone()]);
-        FileIndexer::wait_for_crawl(&rx, 1);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
 
         let path = dir.join("report.pdf").to_string_lossy().into_owned();
         assert!(indexer.record_file_usage(&path).unwrap());
         assert!(indexer.record_file_usage(&path).unwrap());
 
         // Re-crawl: usage stats must survive the upsert.
+        fs::write(dir.join("report.pdf"), b"longer pdf").unwrap();
         let rx = indexer.crawl_async(vec![dir.clone()]);
-        FileIndexer::wait_for_crawl(&rx, 1);
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
 
         let files = indexer.list_files().unwrap();
         assert_eq!(files.len(), 1);
@@ -473,5 +483,38 @@ mod tests {
                 .record_file_usage(&dir.join("missing.txt").to_string_lossy())
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn unchanged_files_are_not_rewritten() {
+        let dir = temp_dir("unchanged");
+        let database = temp_dir("unchanged-db").join("test.redb");
+        fs::write(dir.join("a.txt"), b"a").unwrap();
+        let indexer = FileIndexer::open(&database).unwrap();
+        let crawl = || {
+            indexer
+                .crawl_async(vec![dir.clone()])
+                .iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(crawl(), [true]);
+        assert_eq!(crawl(), [false]);
+        fs::write(dir.join("a.txt"), b"longer").unwrap();
+        assert_eq!(crawl(), [true]);
+        assert_eq!(indexer.list_files().unwrap()[0].size, 6);
+    }
+
+    #[test]
+    fn crawling_a_root_keeps_files_of_a_similarly_named_folder() {
+        let parent = temp_dir("siblings");
+        let database = temp_dir("siblings-db").join("test.redb");
+        let (docs, docs_old) = (parent.join("docs"), parent.join("docs-old"));
+        for folder in [&docs, &docs_old] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("a.txt"), b"a").unwrap();
+        }
+        let indexer = FileIndexer::open(&database).unwrap();
+        for _ in indexer.crawl_async(vec![docs_old, docs]) {}
+        assert_eq!(indexer.list_files().unwrap().len(), 2);
     }
 }
