@@ -8,12 +8,13 @@
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
     CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem, PageAction,
-    PluginManifest, SettingsApi, StorageApi, WindowsApi,
+    PageStatus, PluginManifest, SettingsApi, StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use usage::Usage;
@@ -89,6 +90,7 @@ pub struct HostServices {
     pub exchange_rates: Arc<ExchangeRates>,
     pub clipboard_history: Arc<ClipboardHistory>,
     pub settings: Arc<dyn SettingsApi>,
+    pub plugins_folder: PathBuf,
 }
 
 pub struct LauncherCore {
@@ -111,6 +113,7 @@ impl LauncherCore {
             exchange_rates,
             clipboard_history,
             settings,
+            plugins_folder,
         } = services;
         let mut registry = PluginRegistry::new();
 
@@ -157,9 +160,10 @@ impl LauncherCore {
         );
 
         let web_manifest = plugins::web_searches::manifest();
+        let opener = browser.clone();
         let web_plugin = plugins::web_searches::WebSearchesPlugin::new(
             PluginSettings::new(settings.clone(), &web_manifest),
-            move |url| browser.open_url(url),
+            move |url| opener.open_url(url),
         );
         registry.register(web_manifest, Box::new(web_plugin));
 
@@ -175,6 +179,15 @@ impl LauncherCore {
         registry.register(
             plugins::system::manifest(),
             Box::new(plugins::system::SystemPlugin),
+        );
+
+        registry.register(
+            plugins::installed::manifest(),
+            Box::new(plugins::installed::PluginsPlugin::new(
+                plugins_folder,
+                browser,
+                settings.clone(),
+            )),
         );
 
         let history = Arc::new(History::open(storage.clone()));
@@ -466,6 +479,32 @@ impl LauncherCore {
         })
     }
 
+    pub fn page_opened(&self, view: &ListView) {
+        if let Some(provider) = self.view_provider(view) {
+            provider.page_opened(&view.command_id);
+        }
+    }
+
+    #[must_use]
+    pub fn page_status(&self, view: &ListView) -> PageStatus {
+        self.view_provider(view)
+            .map_or(PageStatus::Ready, |provider| {
+                provider.page_status(&view.command_id)
+            })
+    }
+
+    /// What became of actions that took a while, with the name of the plugin.
+    #[must_use]
+    pub fn take_outcomes(&self) -> Vec<(String, Result<AfterAction, ApiError>)> {
+        let plugins = self.registry.plugins().iter();
+        plugins
+            .flat_map(|plugin| {
+                let outcomes = plugin.provider.take_outcomes().into_iter();
+                outcomes.map(|outcome| (plugin.manifest.name.clone(), outcome))
+            })
+            .collect()
+    }
+
     pub fn execute_view_item(&self, view: &ListView, item_id: &str) -> Result<(), CoreError> {
         self.view_provider(view)
             .ok_or_else(|| CoreError::ItemNotFound(item_id.to_string()))?
@@ -734,6 +773,7 @@ mod tests {
             exchange_rates: Arc::default(),
             clipboard_history: Arc::default(),
             settings: Arc::new(MemorySettings::default()),
+            plugins_folder: PathBuf::new(),
         }
     }
 

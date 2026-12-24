@@ -28,6 +28,16 @@ pub enum AfterAction {
     Create,
     /// Go back to the root search with this text.
     Search(String),
+    /// Change nothing yet; the plugin reports the outcome later.
+    Wait,
+}
+
+/// Whether a page shows all there is to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageStatus {
+    Ready,
+    Loading,
+    Failed(String),
 }
 
 /// A page of inputs. Submitting it creates an item or changes an existing one.
@@ -53,6 +63,8 @@ pub struct ItemDetail {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
+    /// The icon of the item.
+    Icon,
     Text(String),
     Png(Arc<[u8]>),
     /// `0xRRGGBB`

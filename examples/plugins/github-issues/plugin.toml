@@ -1,0 +1,27 @@
+[plugin]
+id = "lumos-examples.github-issues"
+name = "GitHub Issues"
+description = "Search issues and pull requests on GitHub"
+author = "Lumos"
+version = "1.0.0"
+icon = "globe"
+
+[capabilities]
+required = ["network:api.github.com"]
+
+[[commands]]
+id = "search"
+title = "Search GitHub Issues"
+description = "Find issues and pull requests in public repositories"
+mode = "ListView"
+icon = "globe"
+
+[settings]
+has_reset = false
+
+[[settings.fields]]
+key = "token"
+type = "String"
+label = "Access Token"
+description = "Optional. Also finds private repositories and allows more searches"
+default = ""

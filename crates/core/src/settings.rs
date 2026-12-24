@@ -1,6 +1,6 @@
 //! A plugin's view of its own settings, with defaults from its manifest.
 
-use api::{PluginManifest, SettingsApi};
+use api::{PluginManifest, PluginSource, SettingsApi};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -8,12 +8,16 @@ const ENABLED: &str = "enabled";
 const DISABLED_COMMANDS: &str = "disabled_commands";
 const ALIASES: &str = "aliases";
 const HOTKEYS: &str = "hotkeys";
+/// What the user let a plugin do when turning it on.
+const ALLOWED: &str = "allowed";
 
 #[derive(Clone)]
 pub struct PluginSettings {
     store: Arc<dyn SettingsApi>,
     plugin_id: String,
     defaults: Arc<Map<String, Value>>,
+    /// What a plugin from someone else asks for; it stays off until allowed.
+    asks_for: Option<Value>,
 }
 
 impl PluginSettings {
@@ -23,6 +27,11 @@ impl PluginSettings {
         Self {
             store,
             plugin_id: manifest.id.clone(),
+            asks_for: (manifest.source != PluginSource::Builtin).then(|| {
+                let mut capabilities = manifest.capabilities.clone();
+                capabilities.sort();
+                json!(capabilities)
+            }),
             defaults: Arc::new(
                 fields
                     .map(|field| (field.key.clone(), field.default.clone()))
@@ -63,10 +72,18 @@ impl PluginSettings {
     }
 
     pub fn is_enabled(&self) -> bool {
+        if self.asks_for.is_some() {
+            return self.store.value(&self.plugin_id, ALLOWED) == self.asks_for;
+        }
         self.store.value(&self.plugin_id, ENABLED) != Some(Value::Bool(false))
     }
 
     pub fn set_enabled(&self, enabled: bool) {
+        if let Some(asked) = &self.asks_for {
+            let allowed = enabled.then(|| asked.clone());
+            self.store.set_value(&self.plugin_id, ALLOWED, allowed);
+            return;
+        }
         let value = (!enabled).then_some(Value::Bool(false));
         self.store.set_value(&self.plugin_id, ENABLED, value);
     }
@@ -196,6 +213,29 @@ mod tests {
         settings.set_command_enabled("run", true);
         settings.set_alias("run", "r");
         settings.set_alias("run", " ");
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn a_foreign_plugin_needs_consent_to_what_it_asks_for() {
+        let mut manifest = plugin_manifest_from_toml(
+            "[plugin]\nid = \"a.b\"\nname = \"B\"\nauthor = \"a\"\nversion = \"1\"",
+        )
+        .unwrap();
+        manifest.source = PluginSource::Script {
+            folder: String::new(),
+        };
+        let store = Arc::new(MemorySettings::default());
+        let of = |manifest: &PluginManifest| PluginSettings::new(store.clone(), manifest);
+        assert!(!of(&manifest).is_enabled());
+        of(&manifest).set_enabled(true);
+        assert!(of(&manifest).is_command_enabled("run"));
+        manifest.capabilities = vec!["network:b".into(), "network:a".into()];
+        assert!(!of(&manifest).is_enabled());
+        of(&manifest).set_enabled(true);
+        manifest.capabilities.reverse();
+        assert!(of(&manifest).is_enabled());
+        of(&manifest).set_enabled(false);
         assert!(store.is_empty());
     }
 

@@ -4,10 +4,12 @@ use crate::hotkeys::{self, Hotkeys};
 use crate::theme;
 use crate::{ChoiceCard, SettingKind, SettingRow, SettingsPage, SettingsWindow};
 use api::{
-    CommandManifest, CommandMode, PluginManifest, SettingsApi, SettingsField, SettingsFieldType,
+    CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
+    SettingsFieldType,
 };
 use launcher::{LauncherCore, PluginSettings};
 use platform::PlatformServices;
+use plugin_host::Permissions;
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
@@ -27,6 +29,7 @@ const FILE_SEARCH: &str = "lumos.file-search";
 const FOLDERS: &str = "folders";
 /// Its commands would only hide the way back into this window.
 const SYSTEM: &str = "lumos.system";
+const PLUGINS: &str = "lumos.plugins";
 
 /// What the window needs, and how the host applies changes.
 pub struct Host {
@@ -155,6 +158,16 @@ pub fn refresh() {
     with_state(State::refresh);
 }
 
+/// The list of plugins is another one than before.
+pub fn plugins_changed() {
+    with_state(|state| {
+        let search = state.window.get_search_text();
+        state.show_pages(&search);
+        let page = state.page_id.clone();
+        state.show_page(&page);
+    });
+}
+
 fn bring_to_front(window: &SettingsWindow) {
     #[cfg(target_os = "windows")]
     if let Ok(handle) = window.window().window_handle().window_handle() {
@@ -279,7 +292,8 @@ impl State {
         let mut plugins: Vec<&PluginManifest> = plugins
             .filter(|manifest| manifest.id != SYSTEM && mentions(manifest, &search))
             .collect();
-        plugins.sort_by_key(|manifest| &manifest.name);
+        let is_installed = |manifest: &PluginManifest| manifest.source != PluginSource::Builtin;
+        plugins.sort_by_key(|manifest| (is_installed(manifest), &manifest.name));
 
         let own = [
             (
@@ -300,10 +314,16 @@ impl State {
             .filter(|(_, words)| words.contains(&search))
             .map(|(page, _)| page)
             .collect();
-        for (position, manifest) in plugins.into_iter().enumerate() {
+        let mut previous = None;
+        for manifest in plugins {
             let mut page = page(&manifest.id, &manifest.name, &icon_name(manifest));
-            if position == 0 {
-                page.group = "Built-in".into();
+            if previous != Some(is_installed(manifest)) {
+                previous = Some(is_installed(manifest));
+                page.group = if is_installed(manifest) {
+                    "Installed".into()
+                } else {
+                    "Built-in".into()
+                };
             }
             pages.push(page);
         }
@@ -545,6 +565,9 @@ impl State {
 
     fn plugin_rows(&self, manifest: &PluginManifest, settings: &PluginSettings) -> Vec<Row> {
         let mut rows = Vec::new();
+        if manifest.source != PluginSource::Builtin {
+            rows.extend(permission_rows(manifest));
+        }
         let fields = manifest.settings.iter().flat_map(|schema| &schema.fields);
         rows.extend(fields.map(|field| self.field_row(field, settings)));
 
@@ -596,7 +619,12 @@ impl State {
         let plugin = plugins.find(|plugin| plugin.manifest.id == manifest.id);
         let statistics = plugin.map_or_else(Vec::new, |plugin| plugin.provider.statistics());
         if !statistics.is_empty() {
-            rows.push(Row::heading("Statistics"));
+            let title = if manifest.id == PLUGINS {
+                "Folders With Problems"
+            } else {
+                "Statistics"
+            };
+            rows.push(Row::heading(title));
         }
         for item in statistics {
             rows.push(Row::new(Target::None, SettingKind::Info, &item.label, "").value(item.value));
@@ -914,6 +942,22 @@ fn is_configurable(command: &CommandManifest) -> bool {
     )
 }
 
+/// What turning this plugin on lets it do.
+fn permission_rows(manifest: &PluginManifest) -> Vec<Row> {
+    let mut rows = vec![Row::heading("Turning This On Lets It")];
+    let permissions = Permissions::parse(&manifest.capabilities).unwrap_or_default();
+    let mut descriptions = permissions.descriptions();
+    if descriptions.is_empty() {
+        descriptions.push("Only show results and do what you choose".to_string());
+    }
+    let info = |text: &String| Row::new(Target::None, SettingKind::Info, text, "");
+    rows.extend(descriptions.iter().map(info));
+    if manifest.settings.is_some() {
+        rows.push(Row::heading("Settings"));
+    }
+    rows
+}
+
 fn mentions(manifest: &PluginManifest, search: &str) -> bool {
     let fields = manifest.settings.iter().flat_map(|schema| &schema.fields);
     let labels = fields.map(|field| field.label.as_str());
@@ -935,6 +979,7 @@ fn icon_name(manifest: &PluginManifest) -> String {
         "lumos.emoji" => "emoji",
         "lumos.file-search" => "text-file",
         "lumos.quicklinks" => "link",
+        PLUGINS => "code",
         "lumos.snippets" => "snippet",
         "lumos.web-searches" => "web",
         "lumos.windows" => "window",

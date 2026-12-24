@@ -17,7 +17,7 @@ pub use manifest::{
     WidgetManifest, WidgetMode,
 };
 pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
-pub use page::{AfterAction, Form, FormError, ItemDetail, PageAction, Preview};
+pub use page::{AfterAction, Form, FormError, ItemDetail, PageAction, PageStatus, Preview};
 pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
 pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
@@ -190,6 +190,18 @@ pub trait CommandProvider {
         _filter: usize,
         _max_results: usize,
     ) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// The user came to a page, so what it showed before may be outdated.
+    fn page_opened(&self, _command_id: &str) {}
+
+    fn page_status(&self, _command_id: &str) -> PageStatus {
+        PageStatus::Ready
+    }
+
+    /// What became of actions that answered [`AfterAction::Wait`].
+    fn take_outcomes(&self) -> Vec<Result<AfterAction, ApiError>> {
         Vec::new()
     }
 

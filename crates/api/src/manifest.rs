@@ -35,6 +35,10 @@ pub enum PluginSource {
     Wasm {
         module_path: String,
     },
+    /// Luau in a process of its own, which can do only what the user allowed.
+    Script {
+        folder: String,
+    },
 }
 
 /// Semantic capability / permission string (e.g. `files.read`, `network:api.example.com`).

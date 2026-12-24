@@ -95,6 +95,15 @@ impl PluginRegistry {
         self.widget_providers.push(widget);
     }
 
+    /// Puts `plugins` in place of all that are not part of Lumos.
+    pub fn replace_installed(&mut self, plugins: Vec<RegisteredPlugin>) {
+        self.plugins
+            .retain(|plugin| plugin.manifest.source == PluginSource::Builtin);
+        for plugin in plugins {
+            self.register(plugin.manifest, plugin.provider);
+        }
+    }
+
     pub fn plugins(&self) -> &[RegisteredPlugin] {
         &self.plugins
     }

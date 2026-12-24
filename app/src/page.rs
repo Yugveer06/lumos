@@ -3,7 +3,7 @@
 use crate::palette::{
     Core, OPEN_PAGES, OpenPage, current_page, leave_page, search_for, update_results,
 };
-use crate::{FormInput, HOTKEYS, LauncherWindow, settings_window};
+use crate::{FormInput, HOTKEYS, LauncherWindow, plugins, settings_window};
 use launcher::ListView;
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::collections::HashMap;
@@ -71,6 +71,7 @@ pub fn submit_form(window: &LauncherWindow, core: &Core) {
         .submit_form(&view, target.item_id.as_deref(), &values);
     match saved {
         Ok(search) => {
+            plugins::rescan();
             leave_page(window, core);
             if current_page().is_none() {
                 search_for(window, core, &search);

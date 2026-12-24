@@ -3,13 +3,14 @@
 
 use crate::grid;
 use crate::page::{self, FormTarget};
+use crate::plugins;
 use crate::{
     Action, CORE_STATE, Detail, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest, LARGE_ICON_SIZE,
     LauncherWindow, MenuKind, RUNTIME_STATE, ResultItem, Results, SETTINGS, SMALL_ICON_SIZE,
     open_settings, rediscover_applications, theme,
 };
 use api::{
-    ActionTarget, AfterAction, Command, ItemDetail, PageAction, Preview, WidgetAction,
+    ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageStatus, Preview, WidgetAction,
     WidgetDescriptor, WidgetLayout,
 };
 use launcher::{Activation, LauncherCore, ListView, Scope};
@@ -169,6 +170,7 @@ fn choose_tab(window: &LauncherWindow, core: &Core, index: usize) {
 
 fn open_page(window: &LauncherWindow, core: &Core, view: ListView) {
     window.set_page_title(view.title.as_str().into());
+    core.borrow().page_opened(&view);
     OPEN_PAGES.with_borrow_mut(|pages| {
         pages.push(OpenPage {
             view,
@@ -245,7 +247,7 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     let tabs: Vec<SharedString> = tabs.into_iter().map(SharedString::from).collect();
     window.set_tabs(ModelRc::new(VecModel::from(tabs)));
     window.set_tab(filter as i32);
-    show_empty_hint(window, query);
+    show_empty_hint(window, core, query);
 
     let query = query.trim().to_lowercase();
     let mut items: Vec<ResultItem> = commands
@@ -268,10 +270,15 @@ fn is_grid_open() -> bool {
     current_page().is_some_and(|view| view.is_grid)
 }
 
-fn show_empty_hint(window: &LauncherWindow, query: &str) {
+fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
     let results = window.global::<Results>();
     let query = query.trim();
-    let (title, hint) = if query.is_empty() {
+    let status = current_page().map(|view| core.borrow().page_status(&view));
+    let (title, hint) = if let Some(PageStatus::Failed(e)) = &status {
+        ("This plugin has a problem".to_string(), e.as_str())
+    } else if status == Some(PageStatus::Loading) {
+        ("Searching…".to_string(), "")
+    } else if query.is_empty() {
         ("Nothing here yet".to_string(), "")
     } else if current_page().is_some() {
         let hint = "Clear the search to see everything";
@@ -534,6 +541,7 @@ fn page_detail(detail: ItemDetail, item: &ResultItem) -> Detail {
         ..Detail::default()
     };
     match detail.preview {
+        Preview::Icon => shown.hero = HeroKind::Icon,
         Preview::Text(text) => {
             shown.hero = HeroKind::Text;
             shown.text = text.into();
@@ -772,6 +780,7 @@ impl Palette {
                 results.set_selected(selected.min(last).max(0));
                 page::user_commands_changed();
             }
+            Ok(AfterAction::Wait) => {}
             Ok(AfterAction::Edit) => {
                 page::open_form(window, &self.core, view.clone(), Some(item.to_string()));
             }
@@ -848,6 +857,9 @@ impl Palette {
 
     /// Closes the palette, then pastes if that is what was asked for.
     pub fn finish(&self, window: &LauncherWindow, after: &AfterAction) {
+        if *after == AfterAction::Wait {
+            return;
+        }
         if self.is_visible.load(Ordering::SeqCst) {
             self.hide(window);
         }
@@ -855,6 +867,25 @@ impl Palette {
             AfterAction::Paste => self.platform.paste_into_active_app(),
             AfterAction::PasteText(text) => self.platform.paste_text(text),
             _ => {}
+        }
+    }
+
+    /// A plugin found something, or an action of it has ended.
+    pub fn show_news(&self, window: &LauncherWindow) {
+        let outcomes = self.core.borrow().take_outcomes();
+        for (plugin, outcome) in outcomes {
+            match outcome {
+                Ok(AfterAction::Reload) => {}
+                Ok(after) => self.finish(window, &after),
+                Err(e) => window.set_notice(slint::format!("{plugin}: {e}")),
+            }
+        }
+        if current_page().is_some() && !page::is_form_open() {
+            let results = window.global::<Results>();
+            let selected = results.get_selected();
+            update_results(window, &self.core, &window.get_search_text());
+            let last = results.get_items().row_count() as i32 - 1;
+            results.set_selected(selected.min(last).max(0));
         }
     }
 
@@ -951,6 +982,8 @@ impl Palette {
         #[cfg(not(target_os = "windows"))]
         let _ = window.show();
         self.is_visible.store(true, Ordering::SeqCst);
+        // Afterwards, so that nobody waits for the disk.
+        let _ = slint::invoke_from_event_loop(plugins::rescan);
     }
 }
 

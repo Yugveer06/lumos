@@ -10,6 +10,7 @@ mod grid;
 mod hotkeys;
 mod page;
 mod palette;
+mod plugins;
 mod settings_window;
 mod theme;
 
@@ -137,6 +138,13 @@ fn use_terminal_of_parent() {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == plugin_host::WORKER_ARGUMENT)
+    {
+        plugin_host::run_worker()?;
+        return Ok(());
+    }
     #[cfg(target_os = "windows")]
     use_terminal_of_parent();
     // Slint 1.17 decides this before it has a surface to ask, and then draws
@@ -171,6 +179,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         exchange_rates: rates.clone(),
         clipboard_history: clipboard_history.clone(),
         settings: settings.clone(),
+        plugins_folder: plugins::folder(),
     })));
     let recorder = ClipboardRecorder::new(clipboard_history, settings.clone());
     runtime.watch_clipboard(move |content, source| recorder.copied(content, source));
@@ -203,6 +212,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         platform: platform.clone(),
         is_visible: is_visible.clone(),
     };
+    plugins::prepare(&window, &platform, &is_visible);
     setup_backdrop_and_handlers(&window, &palette)?;
     update_results(&window, &core, "");
     palette::setup_callbacks(&window, &palette);
@@ -210,6 +220,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     hotkeys.reload();
     println!("Lumos is running. Shortcut: {}", hotkeys.palette_hotkey());
     HOTKEYS.set(Some(hotkeys));
+    slint::invoke_from_event_loop(plugins::rescan)?;
 
     slint::run_event_loop_until_quit()?;
     #[cfg(target_os = "windows")]
