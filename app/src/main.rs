@@ -393,8 +393,13 @@ fn setup_backdrop_and_handlers(
             && let Ok(handle) = w.window().window_handle().window_handle()
         {
             match platform_vibrancy.apply_window_vibrancy(handle.as_raw()) {
-                Ok(()) => w.set_backdrop_active(true),
-                Err(e) => eprintln!("Failed to apply window vibrancy: {e}"),
+                Ok(backdrop) => {
+                    w.set_backdrop_active(backdrop != platform::WindowBackdrop::Solid);
+                }
+                Err(e) => {
+                    eprintln!("Failed to apply window vibrancy: {e}");
+                    w.set_backdrop_active(false);
+                }
             }
 
             #[cfg(target_os = "windows")]

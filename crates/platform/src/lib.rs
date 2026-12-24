@@ -34,6 +34,17 @@ pub enum KnownFolder {
     Downloads,
 }
 
+/// Material applied to the native window backdrop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowBackdrop {
+    /// Windows Acrylic backdrop (translucent blur behind).
+    Acrylic,
+    /// Windows Mica backdrop (subtle desktop-tinted material).
+    Mica,
+    /// Solid opaque background (system/theme surface fallback).
+    Solid,
+}
+
 #[derive(Debug, Clone)]
 pub struct OpenWindowInfo {
     pub hwnd_id: u64,
@@ -121,8 +132,12 @@ pub trait PlatformServices: Send + Sync {
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
 
-    /// Apply native OS window vibrancy/backdrop effects (Windows Mica/Acrylic).
-    fn apply_window_vibrancy(&self, handle: RawWindowHandle) -> Result<(), PlatformError>;
+    /// Apply native OS window vibrancy/backdrop effects with fallback order:
+    /// Acrylic -> Mica -> Solid.
+    fn apply_window_vibrancy(
+        &self,
+        handle: RawWindowHandle,
+    ) -> Result<WindowBackdrop, PlatformError>;
 }
 
 /// Create default platform services implementation for the current OS.
@@ -180,8 +195,11 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             fn activate_window(&self, _window_id: u64) -> Result<(), PlatformError> {
                 Ok(())
             }
-            fn apply_window_vibrancy(&self, _handle: RawWindowHandle) -> Result<(), PlatformError> {
-                Ok(())
+            fn apply_window_vibrancy(
+                &self,
+                _handle: RawWindowHandle,
+            ) -> Result<WindowBackdrop, PlatformError> {
+                Ok(WindowBackdrop::Solid)
             }
         }
         Box::new(DummyPlatform)

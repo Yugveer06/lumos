@@ -1,18 +1,18 @@
-//! Windows 11 system backdrop materials (Mica / Acrylic).
+//! Windows system backdrop materials (Acrylic / Mica / Solid fallback).
 //!
-//! Uses the `window-vibrancy` crate rather than hand-rolled DWM FFI: it
-//! already handles the Windows build-number gates (`DWMWA_SYSTEMBACKDROP_TYPE`
-//! on 22H2+, the undocumented `DWMWA_MICA_EFFECT` on 21H2, legacy
-//! `SetWindowCompositionAttribute` acrylic on Win10) that we were getting
-//! wrong by calling the 22H2-only attribute unconditionally.
+//! Uses the `window-vibrancy` crate with a 3-tier fallback chain:
+//! 1. Acrylic: `DWMSBT_TRANSIENTWINDOW` on Win11 22H2+, or SWCA acrylic on Win10 1809+.
+//! 2. Mica fallback: `DWMSBT_MAINWINDOW` on Win11 22H2+, or undocumented `DWMWA_MICA_EFFECT` on Win11 21H2.
+//! 3. Solid second fallback: ensures transparency backdrops are cleared, preserving DWM
+//!    rounded corners and dark mode, allowing the app UI to render its opaque dark surface.
 //!
 //! IMPORTANT: the backdrop must be applied *after* the window exists and its
 //! swapchain is live, i.e. from inside the event loop — not between
 //! `Window::new()` and `run()`.
 
-use crate::PlatformError;
+use crate::{PlatformError, WindowBackdrop};
 use raw_window_handle::RawWindowHandle;
-use window_vibrancy::{apply_acrylic, apply_mica};
+use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
 
 /// Wrapper so we can hand a bare `RawWindowHandle` to `window-vibrancy`,
 /// which expects a `HasWindowHandle` implementor.
@@ -28,13 +28,12 @@ impl raw_window_handle::HasWindowHandle for RawHandle {
     }
 }
 
-/// Apply the most native backdrop the OS can provide, best effort:
-/// Acrylic (`DWMSBT_TRANSIENTWINDOW`) for the floating-palette glass feel,
-/// falling back to Mica (`DWMSBT_MAINWINDOW`) on builds where Acrylic is
-/// unavailable.
-pub fn apply_mica_vibrancy(handle: RawWindowHandle) -> Result<(), PlatformError> {
+/// Apply native window backdrop using a 3-tier fallback:
+/// Acrylic first -> Mica fallback -> Solid second fallback.
+pub fn apply_window_vibrancy(handle: RawWindowHandle) -> Result<WindowBackdrop, PlatformError> {
     use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
@@ -45,17 +44,29 @@ pub fn apply_mica_vibrancy(handle: RawWindowHandle) -> Result<(), PlatformError>
     }
     let window = RawHandle(handle);
 
-    // 1. Mica (system-tinted translucent) — best on Win11 22H2+.
-    // 2. Tinted acrylic (dark glass) — fallback for Win10 / older Win11.
-    // 3. Return error — app falls back to opaque Palette.background.
-    apply_mica(&window, None)
-        .or_else(|_| apply_acrylic(&window, Some((0xE6, 0x10, 0x10, 0x10))))
-        .map_err(|e| PlatformError::Win32Failed(format!("backdrop unavailable: {e}")))?;
+    // The tint only applies to the Windows 10 acrylic path.
+    let backdrop = if apply_acrylic(&window, Some((0x0d, 0x0e, 0x10, 0xE6))).is_ok() {
+        WindowBackdrop::Acrylic
+    } else if apply_mica(&window, Some(true)).is_ok() {
+        WindowBackdrop::Mica
+    } else {
+        let _ = clear_acrylic(&window);
+        let _ = clear_mica(&window);
+        WindowBackdrop::Solid
+    };
 
     if let RawWindowHandle::Win32(h) = handle {
         let hwnd = h.hwnd.get() as windows_sys::Win32::Foundation::HWND;
         // SAFETY: DwmSetWindowAttribute and SetWindowPos call on valid Win32 HWND.
         unsafe {
+            let dark_mode: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const dark_mode).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+
             let preference = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -75,5 +86,5 @@ pub fn apply_mica_vibrancy(handle: RawWindowHandle) -> Result<(), PlatformError>
         }
     }
 
-    Ok(())
+    Ok(backdrop)
 }

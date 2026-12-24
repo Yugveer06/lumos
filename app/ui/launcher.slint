@@ -26,9 +26,9 @@ export component LauncherWindow inherits Window {
 
     // Set by Rust once the DWM backdrop is applied. Only then is a fully
     // transparent window background correct: with no backdrop a transparent
-    // Window renders black, so fall back to the system surface colour.
+    // Window renders black, so fall back to the design system surface colour.
     in property <bool> backdrop-active: false;
-    background: root.backdrop-active ? transparent : Palette.background;
+    background: root.backdrop-active ? transparent : LumosTheme.surface-0;
 
     width: 640px;
     height: 400px;

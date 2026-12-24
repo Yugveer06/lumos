@@ -9,6 +9,7 @@ pub mod window;
 
 use crate::{
     DiscoveredApp, HotkeyHandle, KnownFolder, OpenWindowInfo, PlatformError, PlatformServices,
+    WindowBackdrop,
 };
 use raw_window_handle::RawWindowHandle;
 use std::path::{Path, PathBuf};
@@ -251,7 +252,10 @@ impl PlatformServices for WindowsPlatformServices {
         Ok(())
     }
 
-    fn apply_window_vibrancy(&self, handle: RawWindowHandle) -> Result<(), PlatformError> {
-        vibrancy::apply_mica_vibrancy(handle)
+    fn apply_window_vibrancy(
+        &self,
+        handle: RawWindowHandle,
+    ) -> Result<WindowBackdrop, PlatformError> {
+        vibrancy::apply_window_vibrancy(handle)
     }
 }
