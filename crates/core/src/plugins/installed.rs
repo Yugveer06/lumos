@@ -93,6 +93,16 @@ fn read(folder: &Path) -> Result<PluginManifest, String> {
         {
             return Err(format!("it has two commands \"{}\"", command.id));
         }
+        if command
+            .keyword
+            .as_ref()
+            .is_some_and(|keyword| keyword.is_empty() || keyword.contains(char::is_whitespace))
+        {
+            return Err(format!(
+                "the keyword of \"{}\" must be one word",
+                command.id
+            ));
+        }
         let is_supported = matches!(
             command.mode,
             CommandMode::ListView | CommandMode::GridView | CommandMode::NoView
@@ -146,6 +156,10 @@ impl PluginsPlugin {
         if words.is_empty() {
             return Err(rejected("name", "Use at least one letter from a to z"));
         }
+        let keyword = words
+            .iter()
+            .max_by_key(|word| word.len())
+            .unwrap_or(&words[0]);
         let short = words.join("-");
         let folder = self.folder.join(&short);
         if folder.exists() {
@@ -153,6 +167,7 @@ impl PluginsPlugin {
         }
         let manifest = TEMPLATE_MANIFEST
             .replace("{id}", &format!("my.{short}"))
+            .replace("{keyword}", keyword)
             .replace("{name}", name);
         fs::create_dir_all(&folder)
             .and_then(|()| fs::write(folder.join("main.luau"), TEMPLATE_SCRIPT))

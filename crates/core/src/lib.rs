@@ -8,7 +8,7 @@
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
     CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem, PageAction,
-    PageStatus, PluginManifest, SettingsApi, StorageApi, WindowsApi,
+    PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -35,9 +35,15 @@ pub use placeholder::{PlaceholderContext, PlaceholderResolver};
 pub use plugin_registry::{FallbackEntry, PluginRegistry, RegisteredPlugin, RegisteredWidget};
 pub use settings::PluginSettings;
 
+/// What kind of result a command is.
+const COMMAND: &str = "Command";
+/// In front of the words to search a page for, in the id of a result.
+const WORDS: char = '?';
 /// A command whose title only matches in part must not displace the best apps.
 const PARTIAL_COMMAND_POSITION: usize = 3;
 const MAX_RECENT: usize = 8;
+/// Items of a page shown in the root search; the page itself has the rest.
+const MAX_ADDRESSED: usize = 6;
 
 /// A page opened by a `ListView`, `GridView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +79,8 @@ impl Scope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Activation {
     Page(ListView),
+    /// Open the page and search it for this.
+    PageWith(ListView, String),
     Form(ListView),
     /// Put this in the search box, for the user to add to.
     Complete(String),
@@ -99,6 +107,8 @@ pub struct LauncherCore {
     usage: Usage,
     /// What the root search shows, to know what an id stands for.
     shown: RefCell<Vec<Command>>,
+    /// Pages that the root search is searching.
+    addressed: RefCell<Vec<ListView>>,
 }
 
 impl LauncherCore {
@@ -196,6 +206,7 @@ impl LauncherCore {
             settings,
             usage: Usage::open(storage),
             shown: RefCell::default(),
+            addressed: RefCell::default(),
         };
         core.register_with_widget(
             plugins::calculator::manifest(),
@@ -233,6 +244,20 @@ impl LauncherCore {
             found = self.recent_before(found);
             found.truncate(max_results);
         }
+        let addressed = if scope == Scope::All {
+            self.search_addressed(text)
+        } else {
+            self.addressed.take();
+            Vec::new()
+        };
+        if !addressed.is_empty() {
+            // Web searches are for when there is nothing else.
+            found.retain(|command| command.section.is_none());
+            found = addressed
+                .into_iter()
+                .chain(in_section("Everything Else", found))
+                .collect();
+        }
         self.shown.replace(found.clone());
         found
     }
@@ -247,7 +272,7 @@ impl LauncherCore {
             .filter_map(
                 |used| match made.iter().find(|command| command.id == used.id) {
                     Some(command) => Some(command.clone()),
-                    None if used.id.starts_with("lumos.") => None,
+                    None if used.id.starts_with("lumos.") || used.kind == COMMAND => None,
                     None => Some(used),
                 },
             )
@@ -258,15 +283,8 @@ impl LauncherCore {
         }
         let is_recent = |command: &Command| recent.iter().any(|used| used.id == command.id);
         let others: Vec<Command> = others.into_iter().filter(|c| !is_recent(c)).collect();
-        let named = |section: &str, commands: Vec<Command>| {
-            let section = Some(section.to_string());
-            commands.into_iter().map(move |command| Command {
-                section: section.clone(),
-                ..command
-            })
-        };
-        recent = named("Recent", recent).collect();
-        recent.extend(named("Everything Else", others));
+        recent = in_section("Recent", recent).collect();
+        recent.extend(in_section("Everything Else", others));
         recent
     }
 
@@ -275,7 +293,8 @@ impl LauncherCore {
         let shown = self.shown.borrow();
         let mut known = self.root_commands().map(|command| command.result);
         // An id that carries what was typed is no use next time.
-        let is_lasting = !id.starts_with("lumos.") || known.any(|command| command.id == id);
+        let is_of_plugin = id.starts_with("lumos.") || self.command_of(id).is_some();
+        let is_lasting = !is_of_plugin || known.any(|command| command.id == id);
         if let Some(command) = shown.iter().find(|command| command.id == id)
             && is_lasting
         {
@@ -362,6 +381,112 @@ impl LauncherCore {
         commands
     }
 
+    /// The page and words that `text` stands for, such as `zed notes`.
+    fn addressed_by<'a>(&self, text: &'a str) -> Vec<(ListView, &'a str)> {
+        let Some((name, words)) = text.trim_start().split_once(char::is_whitespace) else {
+            return Vec::new();
+        };
+        let words = words.trim();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let is_name =
+            |other: &str| !other.is_empty() && other.to_lowercase() == name.to_lowercase();
+        let plugins = self.registry.plugins().iter();
+        plugins
+            .flat_map(|plugin| {
+                let settings = self.settings_of(&plugin.manifest);
+                let is_script = matches!(plugin.manifest.source, PluginSource::Script { .. });
+                let commands = plugin.manifest.commands.iter();
+                commands.filter_map(move |command| {
+                    let is_addressed = command.mode == CommandMode::ListView
+                        && (command.keyword.as_deref().is_some_and(is_name)
+                            || is_script && is_name(&settings.alias(&command.id)))
+                        && settings.is_command_enabled(&command.id);
+                    is_addressed.then(|| {
+                        let view = ListView {
+                            plugin_id: plugin.manifest.id.clone(),
+                            command_id: command.id.clone(),
+                            title: command.title.clone(),
+                            is_grid: false,
+                        };
+                        (view, words)
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the root search waits for a page, or shows some of its items.
+    #[must_use]
+    pub fn is_searching_pages(&self) -> bool {
+        !self.addressed.borrow().is_empty()
+    }
+
+    fn search_addressed(&self, text: &str) -> Vec<Command> {
+        let addressed = self.addressed_by(text);
+        let views: Vec<ListView> = addressed.iter().map(|(view, _)| view.clone()).collect();
+        let before = self.addressed.replace(views);
+        let found = addressed.into_iter().flat_map(|(view, words)| {
+            if !before.contains(&view) {
+                self.page_opened(&view);
+            }
+            let mut items = self.query_view(&view, words, 0, MAX_ADDRESSED + 1);
+            let has_more = items.len() > MAX_ADDRESSED;
+            items.truncate(MAX_ADDRESSED);
+            let hint = match self.page_status(&view) {
+                PageStatus::Loading if items.is_empty() => Some("Searching…".to_string()),
+                PageStatus::Failed(e) => Some(e),
+                _ => has_more.then(|| "Show All Results".to_string()),
+            };
+            let page = format!("{}/{}", view.plugin_id, view.command_id);
+            let mut commands: Vec<Command> = items
+                .into_iter()
+                .map(|item| Command {
+                    id: format!("{page}/{}", item.id),
+                    ..item
+                })
+                .collect();
+            commands.extend(hint.map(|hint| Command {
+                id: format!("{page}/{WORDS}{words}"),
+                title: hint,
+                subtitle: view.title.clone(),
+                kind: COMMAND.to_string(),
+                icon: Some("command".to_string()),
+                ..Command::default()
+            }));
+            in_section(&view.title, commands).collect::<Vec<_>>()
+        });
+        found.collect()
+    }
+
+    /// The command that an id such as `author.name/command/rest` belongs to,
+    /// and the rest.
+    fn command_of<'a>(&self, item_id: &'a str) -> Option<(ListView, &'a str)> {
+        self.registry.plugins().iter().find_map(|plugin| {
+            let id = &plugin.manifest.id;
+            let rest = item_id.strip_prefix(id.as_str())?.strip_prefix('/')?;
+            let (command_id, rest) = rest.split_once('/').unwrap_or((rest, ""));
+            let mut commands = plugin.manifest.commands.iter();
+            let command = commands.find(|command| command.id == command_id)?;
+            let view = ListView {
+                plugin_id: id.clone(),
+                command_id: command.id.clone(),
+                title: command.title.clone(),
+                is_grid: command.mode == CommandMode::GridView,
+            };
+            Some((view, rest))
+        })
+    }
+
+    /// The page an item of the root search was taken from, and its id there.
+    #[must_use]
+    pub fn page_of_item(&self, item_id: &str) -> Option<(ListView, String)> {
+        let (view, rest) = self.command_of(item_id)?;
+        let is_item = !rest.is_empty() && !rest.starts_with(WORDS);
+        is_item.then(|| (view, rest.to_string()))
+    }
+
     fn is_enabled(&self, plugin_id: &str) -> bool {
         self.manifest(plugin_id)
             .is_none_or(|manifest| self.settings_of(manifest).is_enabled())
@@ -401,7 +526,7 @@ impl LauncherCore {
                 let result = Command {
                     id: command.id.clone(),
                     title: command.title.clone(),
-                    kind: "Command".to_string(),
+                    kind: COMMAND.to_string(),
                     icon: Some("command".to_string()),
                     ..Command::default()
                 };
@@ -434,6 +559,11 @@ impl LauncherCore {
 
     #[must_use]
     pub fn activation(&self, item_id: &str) -> Activation {
+        if let Some((view, rest)) = self.command_of(item_id)
+            && let Some(words) = rest.strip_prefix(WORDS)
+        {
+            return Activation::PageWith(view, words.to_string());
+        }
         self.root_commands()
             .find(|command| command.result.id == item_id)
             .map_or(Activation::Run, |command| command.activation)
@@ -630,6 +760,14 @@ impl LauncherCore {
     }
 }
 
+fn in_section(name: &str, commands: Vec<Command>) -> impl Iterator<Item = Command> + use<> {
+    let section = Some(name.to_string());
+    commands.into_iter().map(move |command| Command {
+        section: section.clone(),
+        ..command
+    })
+}
+
 struct RootCommand {
     result: Command,
     activation: Activation,
@@ -790,6 +928,124 @@ mod tests {
 
     fn titles(commands: &[Command]) -> Vec<&str> {
         commands.iter().map(|c| c.title.as_str()).collect()
+    }
+
+    /// Finds as many notes as the search has letters.
+    #[derive(Default)]
+    struct Notes {
+        opened: Rc<RefCell<usize>>,
+        status: Rc<RefCell<Option<PageStatus>>>,
+    }
+    impl CommandProvider for Notes {
+        fn id(&self) -> &'static str {
+            "me.notes"
+        }
+        fn name(&self) -> &'static str {
+            "Notes"
+        }
+        fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
+            Vec::new()
+        }
+        fn execute(&self, id: &str) -> Result<(), ApiError> {
+            Err(ApiError::ItemNotFound(id.into()))
+        }
+        fn page_opened(&self, _command_id: &str) {
+            *self.opened.borrow_mut() += 1;
+        }
+        fn page_status(&self, _command_id: &str) -> PageStatus {
+            self.status.borrow().clone().unwrap_or(PageStatus::Ready)
+        }
+        fn view_items(&self, _: &str, text: &str, _: usize, max: usize) -> Vec<Command> {
+            let count = if self.status.borrow().is_some() || text == "none" {
+                0
+            } else {
+                text.len()
+            };
+            (0..count.min(max))
+                .map(|index| Command {
+                    id: format!("7/{index}"),
+                    title: format!("{text} {index}"),
+                    section: Some("Own".into()),
+                    ..Command::default()
+                })
+                .collect()
+        }
+    }
+
+    fn core_with(notes: Notes) -> LauncherCore {
+        let mut manifest = plugins::plugin_manifest_from_toml(
+            "[plugin]\nid = \"me.notes\"\nname = \"Notes\"\nauthor = \"me\"\nversion = \"1\"\n\
+             [[commands]]\nid = \"search\"\ntitle = \"Search Notes\"\nmode = \"ListView\"\n\
+             keyword = \"note\"",
+        )
+        .unwrap();
+        manifest.source = PluginSource::Script {
+            folder: String::new(),
+        };
+        let mut core = core();
+        core.settings_of(&manifest).set_enabled(true);
+        core.registry_mut()
+            .replace_installed(vec![RegisteredPlugin {
+                manifest,
+                provider: Box::new(notes),
+            }]);
+        core
+    }
+
+    #[test]
+    fn a_plugin_is_searched_only_when_it_is_named() {
+        let notes = Notes::default();
+        let opened = notes.opened.clone();
+        let core = core_with(notes);
+        for text in ["", "note", "note ", "notes abc", "app note abc"] {
+            let found = core.query(text, 50);
+            assert!(!found.iter().any(|c| c.id.contains("/7/")), "{text}");
+            assert!(!core.is_searching_pages(), "{text}");
+        }
+        assert_eq!(*opened.borrow(), 0);
+
+        let found = core.query("Note abc", 50);
+        assert_eq!(titles(&found)[..3], ["abc 0", "abc 1", "abc 2"]);
+        assert_eq!(found[0].section.as_deref(), Some("Search Notes"));
+        let rest = Some("Everything Else");
+        assert!(found[3..].iter().all(|c| c.section.as_deref() == rest));
+        let (view, id) = core.page_of_item(&found[0].id).unwrap();
+        assert_eq!((view.title.as_str(), id.as_str()), ("Search Notes", "7/0"));
+        core.query("note abcd", 50);
+        assert_eq!(*opened.borrow(), 1);
+        core.query("", 50);
+        core.query("note abcd", 50);
+        assert_eq!(*opened.borrow(), 2);
+
+        core.record_use(&found[0].id);
+        assert!(!titles(&core.query("", 50)).contains(&"abc 0"));
+        let settings = core.settings_of(core.manifest("me.notes").unwrap());
+        settings.set_alias("search", "n");
+        assert_eq!(titles(&core.query("n abc", 50))[0], "abc 0");
+        settings.set_enabled(false);
+        assert!(!core.query("n abc", 50).iter().any(|c| c.title == "abc 0"));
+    }
+
+    #[test]
+    fn a_named_plugin_offers_its_page_for_the_rest() {
+        let notes = Notes::default();
+        let status = notes.status.clone();
+        let core = core_with(notes);
+        let found = core.query("note abcdefgh", 50);
+        assert_eq!(found[MAX_ADDRESSED].title, "Show All Results");
+        let words = "abcdefgh".to_string();
+        let leads_to = core.activation(&found[MAX_ADDRESSED].id);
+        assert!(matches!(leads_to, Activation::PageWith(_, text) if text == words));
+        for (now, hint) in [
+            (PageStatus::Loading, "Searching…"),
+            (PageStatus::Failed("no luck".into()), "no luck"),
+        ] {
+            status.replace(Some(now));
+            assert_eq!(core.query("note x", 50)[0].title, hint);
+        }
+        status.replace(None);
+        let nothing = core.query("note none", 50);
+        assert!(!nothing.iter().any(|c| c.id.starts_with("me.notes")));
     }
 
     #[test]

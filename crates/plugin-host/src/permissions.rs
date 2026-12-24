@@ -31,10 +31,10 @@ impl Permissions {
                 None => format!("Connect to {host}"),
             },
             Permission::Read(path) if path == "*" => "Read all your files".to_string(),
-            Permission::Read(path) => format!("Read {path}"),
+            Permission::Read(path) => format!("Read {}", described(path)),
             Permission::See => "See which files and folders exist".to_string(),
             Permission::Run(path) if path == "*" => "Start any program".to_string(),
-            Permission::Run(path) => format!("Start {path}"),
+            Permission::Run(path) => format!("Start {}", described(path)),
         };
         self.0.iter().map(describe).collect()
     }
@@ -122,6 +122,24 @@ pub fn known_folders() -> Vec<(&'static str, String)> {
     .into_iter()
     .filter_map(|(name, variable)| Some((name, std::env::var(variable).ok()?)))
     .collect()
+}
+
+/// A pattern as someone would say it, without what is the same for all of the
+/// user's files.
+fn described(pattern: &str) -> String {
+    let home = known_folders()
+        .into_iter()
+        .find_map(|(name, folder)| (name == "home").then_some(folder))
+        .unwrap_or_default();
+    let below_home = pattern
+        .strip_prefix(&home)
+        .and_then(|rest| rest.strip_prefix('\\'))
+        .filter(|_| !home.is_empty());
+    let path = below_home.unwrap_or(pattern).trim_end_matches('\\');
+    match path.strip_prefix("*\\") {
+        Some(rest) => format!("{rest} in any folder"),
+        None => path.to_string(),
+    }
 }
 
 fn with_folders(pattern: &str) -> Result<String, String> {
@@ -244,9 +262,10 @@ mod tests {
                 .runnable(&format!("{local}\\Zed\\bin\\zed.exe"))
                 .is_ok()
         );
+        assert_eq!(allowed.descriptions(), ["Start AppData\\Local\\Zed\\*.exe"]);
         assert_eq!(
-            allowed.descriptions(),
-            [format!("Start {local}\\Zed\\*.exe")]
+            permissions(&["files.read:*/.git/HEAD", "files.read:{home}/Notes/"]).descriptions(),
+            ["Read .git\\HEAD in any folder", "Read Notes"]
         );
         for name in ["everything", "network:", "files.write:C:/", "run:{nope}/a"] {
             assert!(Permissions::parse(&[name.to_string()]).is_err(), "{name}");

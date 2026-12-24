@@ -12,6 +12,7 @@ required = ["network:api.github.com"]
 [[commands]]
 id = "search"
 title = "Search GitHub Issues"
+keyword = "gh"
 description = "Find issues and pull requests in public repositories"
 mode = "ListView"
 icon = "globe"

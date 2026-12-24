@@ -14,5 +14,6 @@ required = []
 [[commands]]
 id = "search"
 title = "{name}"
+keyword = "{keyword}"            # "{keyword} hello" searches it from anywhere
 description = "Shows a list"
 mode = "ListView"

@@ -367,16 +367,20 @@ impl CommandProvider for ScriptPlugin {
 
     fn view_detail(&self, command_id: &str, item_id: &str) -> Option<ItemDetail> {
         self.with_item(command_id, item_id, |item| {
-            let metadata = item.facts.iter().map(|fact| MetadataItem {
-                label: fact.label.clone(),
-                value: fact.value.clone(),
-            });
-            let has_more = item.text.is_some() || !item.facts.is_empty();
-            has_more.then(|| ItemDetail {
+            let entry = |label: &str, value: &str| MetadataItem {
+                label: label.to_string(),
+                value: value.to_string(),
+            };
+            let facts = item.facts.iter();
+            let mut metadata: Vec<_> = facts.map(|fact| entry(&fact.label, &fact.value)).collect();
+            if metadata.is_empty() && !item.subtitle.is_empty() {
+                metadata.push(entry("Details", &item.subtitle));
+            }
+            ItemDetail {
                 preview: item.text.clone().map_or(Preview::Icon, Preview::Text),
-                metadata: metadata.collect(),
-            })
-        })?
+                metadata,
+            }
+        })
     }
 
     fn view_actions(&self, command_id: &str, item_id: &str) -> Vec<PageAction> {

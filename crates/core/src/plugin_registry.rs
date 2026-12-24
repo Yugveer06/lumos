@@ -343,6 +343,7 @@ mod tests {
                 description: None,
                 mode: CommandMode::WebSearch,
                 icon: None,
+                keyword: None,
                 accepts_fallback_query: true,
                 settings: None,
             }],

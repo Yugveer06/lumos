@@ -32,7 +32,7 @@ const MAX_RESULTS: usize = 50;
 const MAX_PAGE_ITEMS: usize = 200;
 /// Id of the row that shows what a widget such as the calculator answers.
 const ANSWER: &str = "answer";
-/// Prefix of actions carried out by the page of a user command.
+/// Prefix of actions carried out by the page an item comes from.
 const ON_PAGE: &str = "page:";
 const SCOPES: [(&str, Scope); 4] = [
     ("All", Scope::All),
@@ -168,7 +168,7 @@ fn choose_tab(window: &LauncherWindow, core: &Core, index: usize) {
     update_results(window, core, &window.get_search_text());
 }
 
-fn open_page(window: &LauncherWindow, core: &Core, view: ListView) {
+fn open_page(window: &LauncherWindow, core: &Core, view: ListView, text: &str) {
     window.set_page_title(view.title.as_str().into());
     core.borrow().page_opened(&view);
     OPEN_PAGES.with_borrow_mut(|pages| {
@@ -179,8 +179,7 @@ fn open_page(window: &LauncherWindow, core: &Core, view: ListView) {
             form: None,
         });
     });
-    window.set_search_text(SharedString::default());
-    update_results(window, core, "");
+    search_for(window, core, text);
 }
 
 /// Returns to the previous page and its query. `false` at the root.
@@ -463,11 +462,17 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
     if item.id == ANSWER {
         return answer_detail(item);
     }
-    let from_page = current_page().and_then(|view| core.view_detail(&view, &item.id));
+    let place = current_page()
+        .map(|view| (view, item.id.to_string()))
+        .or_else(|| core.page_of_item(&item.id));
+    let from_page = place.and_then(|(view, id)| core.view_detail(&view, &id));
     if let Some(detail) = from_page {
         return page_detail(detail, item);
     }
-    let mut facts = vec![("Type", item.kind.to_string())];
+    let mut facts = Vec::new();
+    if !item.kind.is_empty() {
+        facts.push(("Type", item.kind.to_string()));
+    }
     let is_path = Path::new(item.icon_key.as_str()).is_absolute();
     if !item.subtitle.is_empty() {
         let label = match item.kind.as_str() {
@@ -624,6 +629,15 @@ fn actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
         });
         return shortcuts.collect();
     }
+    if let Some((view, key)) = core.page_of_item(&item.id) {
+        let offered = core.view_actions(&view, &key).into_iter();
+        return offered
+            .map(|offered| PageAction {
+                id: format!("{ON_PAGE}{}", offered.id),
+                ..offered
+            })
+            .collect();
+    }
     if let Some((view, key)) = core.page_of_user_command(&item.id) {
         let offered = core.view_actions(&view, &key).into_iter().enumerate();
         // The first one also knows the words typed after the name.
@@ -715,7 +729,11 @@ impl Palette {
             self.run_widget_action(window, id);
             return;
         } else if let Some(id) = id.strip_prefix(ON_PAGE) {
-            let page = self.core.borrow().page_of_user_command(&item.id);
+            let core = self.core.borrow();
+            let page = core
+                .page_of_item(&item.id)
+                .or_else(|| core.page_of_user_command(&item.id));
+            drop(core);
             if let Some((view, key)) = page {
                 self.run_page_action(window, &view, &key, id);
             }
@@ -808,7 +826,10 @@ impl Palette {
             None => self.core.borrow().activation(id),
         };
         let result = match activation {
-            Activation::Page(view) => return open_page(window, &self.core, view),
+            Activation::Page(view) => return open_page(window, &self.core, view, ""),
+            Activation::PageWith(view, words) => {
+                return open_page(window, &self.core, view, &words);
+            }
             Activation::Form(view) => return page::open_form(window, &self.core, view, None),
             Activation::Complete(text) => return search_for(window, &self.core, &text),
             Activation::Run => match page {
@@ -880,7 +901,8 @@ impl Palette {
                 Err(e) => window.set_notice(slint::format!("{plugin}: {e}")),
             }
         }
-        if current_page().is_some() && !page::is_form_open() {
+        let is_awaited = current_page().is_some() || self.core.borrow().is_searching_pages();
+        if is_awaited && !page::is_form_open() {
             let results = window.global::<Results>();
             let selected = results.get_selected();
             update_results(window, &self.core, &window.get_search_text());

@@ -37,6 +37,7 @@ impl Bench {
             description: None,
             mode,
             icon: None,
+            keyword: None,
             accepts_fallback_query: false,
             settings: None,
         };

@@ -20,6 +20,7 @@ required = [
 [[commands]]
 id = "search"
 title = "Search Zed Projects"
+keyword = "zed"
 description = "Open, pin and find the projects Zed remembers"
 mode = "ListView"
 icon = "folder"

@@ -73,6 +73,10 @@ pub struct CommandManifest {
     pub description: Option<String>,
     pub mode: CommandMode,
     pub icon: Option<IconSource>,
+    /// In front of other words, it searches the page of this command right from
+    /// the root search.
+    #[serde(default)]
+    pub keyword: Option<String>,
     #[serde(default)]
     pub accepts_fallback_query: bool,
     pub settings: Option<SettingsSchema>,
