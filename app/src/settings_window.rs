@@ -122,6 +122,10 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let window = SettingsWindow::new()?;
+    // Windows drops the frame drawn before the window appears, and with partial
+    // rendering whatever never changes would stay blank. Slint draws everything
+    // each time for a window with a notifier.
+    let _ = window.window().set_rendering_notifier(|_, _| {});
     let rows = Rc::new(VecModel::default());
     window.set_rows(ModelRc::from(rows.clone()));
     connect(&window);
