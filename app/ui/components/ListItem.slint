@@ -64,6 +64,8 @@ export component ListItem inherits Rectangle {
                 alignment: start;
 
                 Text {
+                    // Without this, a long path squeezes the name to nothing.
+                    min-width: min(self.preferred-width, root.width * 0.55);
                     text: root.title;
                     font-size: LumosTheme.font-md;
                     font-weight: 500;
