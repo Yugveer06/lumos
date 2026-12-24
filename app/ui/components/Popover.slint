@@ -120,6 +120,7 @@ export component Popover inherits FocusScope {
 
                             // Left side icon (custom image or Lucide action icon)
                             VerticalLayout {
+                                width: 16px;
                                 alignment: center;
 
                                 if item.has-icon: Image {
@@ -134,7 +135,7 @@ export component Popover inherits FocusScope {
                                     height: 14px;
                                 }
 
-                                if (!item.has-icon && (item.id == "copy-action" || item.id == "copy-title" || item.id == "copy-version")): CopyIcon {
+                                if (!item.has-icon && (item.id == "copy" || item.id == "copy-action" || item.id == "copy-title" || item.id == "copy-version")): CopyIcon {
                                     colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
                                     width: 14px;
                                     height: 14px;

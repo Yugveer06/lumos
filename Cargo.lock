@@ -132,6 +132,7 @@ name = "app"
 version = "0.1.4"
 dependencies = [
  "lucide-slint",
+ "lumos-api",
  "lumos-launcher",
  "lumos-platform",
  "lumos-runtime",

@@ -2,6 +2,7 @@
 
 slint::include_modules!();
 
+use api::{ActionTarget, WidgetAction, WidgetDescriptor, WidgetLayout};
 use launcher::LauncherCore;
 use platform::PlatformServices;
 use raw_window_handle::HasWindowHandle;
@@ -29,15 +30,19 @@ thread_local! {
     static ICON_TX: RefCell<Option<Sender<PathBuf>>> = const { RefCell::new(None) };
     static UNFILTERED_POPOVER_ITEMS: RefCell<Vec<PopoverItem>> = const { RefCell::new(Vec::new()) };
     static POPOVER_ACTION_SOURCE: RefCell<Option<PopoverActionSource>> = const { RefCell::new(None) };
+    static ACTIVE_WIDGET: RefCell<Option<WidgetDescriptor>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static TRAY_ICON: RefCell<Option<platform::windows::tray::SystemTrayIcon>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone)]
-struct PopoverActionSource {
-    id: SharedString,
-    icon_key: SharedString,
-    title: SharedString,
+enum PopoverActionSource {
+    Item {
+        id: SharedString,
+        icon_key: SharedString,
+        title: SharedString,
+    },
+    Widget(Vec<WidgetAction>),
 }
 
 struct SingleInstanceGuard {
@@ -492,6 +497,22 @@ fn setup_window_callbacks(
         }
     });
 
+    let core_clone = core.clone();
+    let platform_clone = platform.clone();
+    let window_weak = window.as_weak();
+    let is_visible_clone = is_visible.clone();
+    window.on_widget_activated(move || {
+        let action = ACTIVE_WIDGET.with_borrow(|widget| {
+            widget
+                .as_ref()
+                .map(|descriptor| descriptor.primary_action.clone())
+        });
+        if let (Some(w), Some(action)) = (window_weak.upgrade(), action) {
+            run_action(&core_clone, &platform_clone, &action.target);
+            hide_window(&w, &is_visible_clone);
+        }
+    });
+
     // Escape pressed callback.
     let window_weak = window.as_weak();
     let is_visible_clone = is_visible.clone();
@@ -620,20 +641,38 @@ fn handle_open_lumos_popover(window: &LauncherWindow) {
     window.set_popover_open(true);
 }
 
+fn run_action(
+    core: &Rc<RefCell<LauncherCore>>,
+    platform: &Arc<dyn PlatformServices>,
+    target: &ActionTarget,
+) {
+    let result = match target {
+        ActionTarget::CopyToClipboard(text) => {
+            platform.set_clipboard_text(text).map_err(|e| e.to_string())
+        }
+        ActionTarget::RunCommand(id) => core.borrow().execute_item(id).map_err(|e| e.to_string()),
+        other => Err(format!("unsupported action {other:?}")),
+    };
+    if let Err(e) = result {
+        eprintln!("Action failed: {e}");
+    }
+}
+
 fn handle_open_actions_popover(window: &LauncherWindow) {
-    let selected_idx = window.get_selected_index() as usize;
+    let Ok(selected_idx) = usize::try_from(window.get_selected_index()) else {
+        open_widget_actions_popover(window);
+        return;
+    };
     let results = window.get_results();
     let Some(item) = results.row_data(selected_idx) else {
         return;
     };
 
-    POPOVER_ACTION_SOURCE.with(|cell| {
-        *cell.borrow_mut() = Some(PopoverActionSource {
-            id: item.id.clone(),
-            icon_key: item.icon_key.clone(),
-            title: item.title.clone(),
-        });
-    });
+    POPOVER_ACTION_SOURCE.set(Some(PopoverActionSource::Item {
+        id: item.id.clone(),
+        icon_key: item.icon_key.clone(),
+        title: item.title.clone(),
+    }));
 
     let mut items = vec![
         PopoverItem {
@@ -678,6 +717,37 @@ fn handle_open_actions_popover(window: &LauncherWindow) {
         });
     }
 
+    show_actions_popover(window, item.title.as_str(), items);
+}
+
+fn open_widget_actions_popover(window: &LauncherWindow) {
+    let Some(descriptor) = ACTIVE_WIDGET.with_borrow(Clone::clone) else {
+        return;
+    };
+    let mut actions = vec![descriptor.primary_action];
+    actions.extend(descriptor.actions);
+
+    let items = actions
+        .iter()
+        .map(|action| {
+            let shortcut = action.shortcut.as_deref().unwrap_or_default();
+            PopoverItem {
+                id: SharedString::from(action.id.as_str()),
+                title: SharedString::from(action.title.as_str()),
+                subtitle: SharedString::default(),
+                shortcut: SharedString::from(shortcut),
+                shortcut_keys: parse_shortcut_keys(shortcut),
+                has_icon: false,
+                icon: Image::default(),
+            }
+        })
+        .collect();
+
+    POPOVER_ACTION_SOURCE.set(Some(PopoverActionSource::Widget(actions)));
+    show_actions_popover(window, &descriptor.source_label, items);
+}
+
+fn show_actions_popover(window: &LauncherWindow, subject: &str, items: Vec<PopoverItem>) {
     if let Some(primary) = items.first() {
         window.set_popover_primary_title(primary.title.clone());
         window.set_popover_primary_shortcut(primary.shortcut.clone());
@@ -694,7 +764,7 @@ fn handle_open_actions_popover(window: &LauncherWindow) {
         model.push(pop_item);
     }
 
-    window.set_popover_header_title(SharedString::from(format!("Actions for {}", item.title)));
+    window.set_popover_header_title(SharedString::from(format!("Actions for {subject}")));
     window.set_popover_mode(2);
     window.set_popover_items(ModelRc::new(model));
     window.set_popover_selected_index(0);
@@ -779,27 +849,41 @@ fn handle_popover_action_triggered(
         let Some(source) = POPOVER_ACTION_SOURCE.with(|cell| cell.borrow().clone()) else {
             return;
         };
+        let (id, icon_key, title) = match source {
+            PopoverActionSource::Item {
+                id,
+                icon_key,
+                title,
+            } => (id, icon_key, title),
+            PopoverActionSource::Widget(actions) => {
+                if let Some(action) = actions.iter().find(|action| action.id == action_id) {
+                    run_action(core, platform, &action.target);
+                    hide_window(window, is_visible);
+                }
+                return;
+            }
+        };
         match action_id {
             "open" => {
-                if let Err(e) = core.borrow().execute_item(source.id.as_str()) {
-                    eprintln!("Failed to launch {}: {}", source.title, e);
+                if let Err(e) = core.borrow().execute_item(id.as_str()) {
+                    eprintln!("Failed to launch {title}: {e}");
                 }
                 hide_window(window, is_visible);
             }
             "copy-action" => {
-                if let Err(e) = platform.set_clipboard_text(source.icon_key.as_str()) {
+                if let Err(e) = platform.set_clipboard_text(icon_key.as_str()) {
                     eprintln!("Failed to copy action path: {e}");
                 }
                 hide_window(window, is_visible);
             }
             "copy-title" => {
-                if let Err(e) = platform.set_clipboard_text(source.title.as_str()) {
+                if let Err(e) = platform.set_clipboard_text(title.as_str()) {
                     eprintln!("Failed to copy title: {e}");
                 }
                 hide_window(window, is_visible);
             }
             "open-location" => {
-                let path = std::path::Path::new(source.icon_key.as_str());
+                let path = std::path::Path::new(icon_key.as_str());
                 if path.exists()
                     && let Err(e) = platform.reveal_in_file_manager(path)
                 {
@@ -859,10 +943,15 @@ fn register_activation_hotkey(
 }
 
 fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, query: &str) {
-    let search_results = {
+    let (search_results, widget) = {
         let c = core.borrow();
-        c.query(query, 50)
+        (c.query(query, 50), c.widget_sync(query))
     };
+    let card = widget.as_ref().and_then(widget_card);
+    let has_widget = card.is_some();
+    window.set_has_widget(has_widget);
+    window.set_widget(card.unwrap_or_default());
+    ACTIVE_WIDGET.set(widget.filter(|_| has_widget));
 
     let mut pending_icon_paths = Vec::new();
 
@@ -905,7 +994,7 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
         model.push(item);
     }
     window.set_results(ModelRc::new(model));
-    window.set_selected_index(0);
+    window.set_selected_index(if has_widget { -1 } else { 0 });
 
     // Send pending icon requests to worker thread queue
     if !pending_icon_paths.is_empty() {
@@ -917,6 +1006,26 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
             }
         });
     }
+}
+
+fn widget_card(descriptor: &WidgetDescriptor) -> Option<WidgetCardData> {
+    let WidgetLayout::SplitPanel {
+        left_value,
+        left_label,
+        right_value,
+        right_label,
+    } = &descriptor.layout
+    else {
+        return None;
+    };
+    Some(WidgetCardData {
+        source_label: SharedString::from(descriptor.source_label.as_str()),
+        left_value: SharedString::from(left_value.as_str()),
+        left_label: SharedString::from(left_label.as_str()),
+        right_value: SharedString::from(right_value.as_str()),
+        right_label: SharedString::from(right_label.as_str()),
+        primary_title: SharedString::from(descriptor.primary_action.title.as_str()),
+    })
 }
 
 fn hide_window(window: &LauncherWindow, is_visible: &AtomicBool) {
@@ -936,7 +1045,6 @@ fn hide_window(window: &LauncherWindow, is_visible: &AtomicBool) {
 fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_visible: &AtomicBool) {
     // Reset search state per Raycast behaviour: fresh query on every activation.
     window.set_search_text(SharedString::from(""));
-    window.set_selected_index(0);
     window.set_popover_open(false);
     window.set_popover_search_text(SharedString::from(""));
     update_results(window, core, "");

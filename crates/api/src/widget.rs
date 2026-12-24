@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::icon::IconSource;
+use crate::navigation::ActionTarget;
 
 /// Host-rendered inline card above root results.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +40,7 @@ pub struct WidgetAction {
     pub title: String,
     pub icon: Option<IconSource>,
     pub shortcut: Option<String>,
+    pub target: ActionTarget,
 }
 
 /// Sync = built-in only <1 ms (`evaluate_sync` on UI thread).

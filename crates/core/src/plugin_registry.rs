@@ -243,6 +243,7 @@ mod tests {
                 title: "Copy".into(),
                 icon: None,
                 shortcut: None,
+                target: api::ActionTarget::CopyToClipboard("42".into()),
             },
             actions: Vec::new(),
         }
@@ -274,6 +275,7 @@ mod tests {
                     title: "Open".into(),
                     icon: None,
                     shortcut: None,
+                    target: api::ActionTarget::OpenUrl("https://example.com".into()),
                 },
                 actions: Vec::new(),
             })

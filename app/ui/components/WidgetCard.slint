@@ -1,0 +1,104 @@
+//! Inline answer card shown above the root results.
+import { LumosTheme } from "../tokens.slint";
+
+export struct WidgetCardData {
+    source-label: string,
+    left-value: string,
+    left-label: string,
+    right-value: string,
+    right-label: string,
+    primary-title: string,
+}
+
+component WidgetValue inherits VerticalLayout {
+    in property <string> value;
+    in property <string> label;
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    alignment: center;
+    spacing: LumosTheme.space-1;
+
+    Text {
+        text: root.value;
+        font-size: LumosTheme.font-xl;
+        font-weight: 600;
+        color: LumosTheme.text-primary;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    if root.label != "": Text {
+        text: root.label;
+        font-size: LumosTheme.font-xs;
+        color: LumosTheme.text-secondary;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component WidgetCard inherits VerticalLayout {
+    in property <WidgetCardData> card;
+    in property <bool> selected: false;
+
+    callback clicked();
+    callback activated();
+    callback right-clicked();
+
+    padding-left: LumosTheme.list-padding;
+    padding-right: LumosTheme.list-padding;
+    padding-bottom: LumosTheme.space-1;
+
+    HorizontalLayout {
+        height: 24px;
+        padding-left: LumosTheme.space-4 - LumosTheme.list-padding;
+
+        Text {
+            text: root.card.source-label;
+            font-size: LumosTheme.font-xs;
+            font-weight: 600;
+            color: LumosTheme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        height: 76px;
+        border-radius: LumosTheme.radius-md;
+        background: root.selected
+            ? LumosTheme.surface-selected
+            : (touch.has-hover ? LumosTheme.surface-hover : transparent);
+
+        HorizontalLayout {
+            padding-left: LumosTheme.space-4;
+            padding-right: LumosTheme.space-4;
+            spacing: LumosTheme.space-4;
+
+            WidgetValue {
+                value: root.card.left-value;
+                label: root.card.left-label;
+            }
+
+            Rectangle {
+                width: 1px;
+                background: LumosTheme.border-subtle;
+            }
+
+            WidgetValue {
+                value: root.card.right-value;
+                label: root.card.right-label;
+            }
+        }
+
+        touch := TouchArea {
+            clicked => { root.clicked(); }
+            double-clicked => { root.activated(); }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    root.clicked();
+                    root.right-clicked();
+                }
+            }
+        }
+    }
+}
