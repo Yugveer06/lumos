@@ -2,11 +2,14 @@
 
 slint::include_modules!();
 
+mod exchange_rates;
+
 use api::{ActionTarget, WidgetAction, WidgetDescriptor, WidgetLayout};
-use launcher::{LauncherCore, ListView};
+use launcher::plugins::calculator::ExchangeRates;
+use launcher::{HostServices, LauncherCore, ListView};
 use platform::PlatformServices;
 use raw_window_handle::HasWindowHandle;
-use runtime::LumosRuntime;
+use runtime::{FileStorage, LumosRuntime};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -137,12 +140,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Starting Lumos Command Palette...");
 
     let runtime = Rc::new(LumosRuntime::new());
-    let core = Rc::new(RefCell::new(LauncherCore::new(
-        runtime.clone(),
-        runtime.clone(),
-        runtime.clone(),
-        runtime.clone(),
-    )));
+    let storage = Arc::new(FileStorage::open_default());
+    let rates = Arc::new(ExchangeRates::default());
+    let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
+        applications: runtime.clone(),
+        file_search: runtime.clone(),
+        windows: runtime.clone(),
+        browser: runtime.clone(),
+        clipboard: runtime.clone(),
+        storage: storage.clone(),
+        exchange_rates: rates.clone(),
+    })));
+    exchange_rates::keep_current(rates, storage);
     CORE_STATE.set(Some(core.clone()));
     RUNTIME_STATE.set(Some(runtime.clone()));
 
@@ -514,6 +523,9 @@ fn setup_window_callbacks(
         });
         if let (Some(w), Some(action)) = (window_weak.upgrade(), action) {
             run_action(&core_clone, &platform_clone, &action.target);
+            core_clone
+                .borrow()
+                .widget_action_ran(&w.get_search_text(), &action.id);
             hide_window(&w, &is_visible_clone);
         }
     });
@@ -928,6 +940,8 @@ fn handle_popover_action_triggered(
             PopoverActionSource::Widget(actions) => {
                 if let Some(action) = actions.iter().find(|action| action.id == action_id) {
                     run_action(core, platform, &action.target);
+                    core.borrow()
+                        .widget_action_ran(&window.get_search_text(), &action.id);
                     hide_window(window, is_visible);
                 }
                 return;

@@ -11,9 +11,10 @@
 //! is acceptable; the api traits are `Send`-only for that reason.
 
 use api::{
-    ApiError, BrowserApi, FileInfo, FileSearchApi, LauncherSystemApi, WindowInfo, WindowsApi,
+    ApiError, BrowserApi, ClipboardApi, FileInfo, FileSearchApi, LauncherSystemApi, WindowInfo,
+    WindowsApi,
 };
-pub use api::{AppInfo, ApplicationsApi};
+pub use api::{AppInfo, ApplicationsApi, StorageApi};
 use indexer::{AppCache, FileIndexer};
 use platform::{DiscoveredApp, KnownFolder, PlatformServices, create_platform_services};
 use search::{SearchEngine, SearchItem};
@@ -22,6 +23,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+pub use storage::FileStorage;
+
+mod storage;
 
 /// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
 /// the search engines and app table live behind `RefCell`.
@@ -261,6 +265,14 @@ impl FileSearchApi for LumosRuntime {
         }
         self.platform
             .launch_path(&PathBuf::from(path))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl ClipboardApi for LumosRuntime {
+    fn set_text(&self, text: &str) -> Result<(), ApiError> {
+        self.platform
+            .set_clipboard_text(text)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }

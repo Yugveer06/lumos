@@ -1,14 +1,24 @@
 //! `lumos.calculator` built-in plugin: evaluates root queries as you type.
 
+mod currency;
+mod date_time;
+mod history;
+
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::plugins::plugin_manifest_from_toml;
 use api::{
-    ActionTarget, ApiError, Command, CommandProvider, PluginManifest, WidgetAction,
+    ActionTarget, ApiError, ClipboardApi, Command, CommandProvider, PluginManifest, WidgetAction,
     WidgetDescriptor, WidgetLayout, WidgetProvider,
 };
+pub use currency::ExchangeRates;
+pub use history::History;
 
 pub const MANIFEST_TOML: &str = include_str!("calculator/plugin.toml");
+
+const COPY_ACTION: &str = "copy";
 
 /// Ordinary queries take well under 1 ms. This only cuts off input such as
 /// `9^9^9`, which would otherwise freeze typing.
@@ -24,7 +34,17 @@ pub fn manifest() -> PluginManifest {
     plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded calculator/plugin.toml is invalid")
 }
 
-pub struct CalculatorPlugin;
+pub struct CalculatorPlugin {
+    history: Arc<History>,
+    clipboard: Rc<dyn ClipboardApi>,
+}
+
+impl CalculatorPlugin {
+    #[must_use]
+    pub fn new(history: Arc<History>, clipboard: Rc<dyn ClipboardApi>) -> Self {
+        Self { history, clipboard }
+    }
+}
 
 impl CommandProvider for CalculatorPlugin {
     fn id(&self) -> &'static str {
@@ -42,13 +62,66 @@ impl CommandProvider for CalculatorPlugin {
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
         Err(ApiError::ItemNotFound(command_id.to_string()))
     }
+
+    fn view_items(&self, _command_id: &str, text: &str, max_results: usize) -> Vec<Command> {
+        self.history
+            .matching(text, max_results)
+            .into_iter()
+            .map(|entry| Command {
+                id: entry.expression.clone(),
+                title: readable(&entry.value, is_conversion(&entry.expression)),
+                subtitle: entry.expression,
+                icon: None,
+                keywords: Vec::new(),
+                action: String::new(),
+            })
+            .collect()
+    }
+
+    fn execute_view_item(&self, _command_id: &str, item_id: &str) -> Result<(), ApiError> {
+        let value = self
+            .history
+            .value_of(item_id)
+            .ok_or_else(|| ApiError::ItemNotFound(item_id.to_string()))?;
+        self.clipboard.set_text(&value)
+    }
 }
 
-pub struct CalculatorWidget;
+pub struct CalculatorWidget {
+    history: Arc<History>,
+    exchange_rates: Arc<ExchangeRates>,
+}
+
+impl CalculatorWidget {
+    #[must_use]
+    pub fn new(history: Arc<History>, exchange_rates: Arc<ExchangeRates>) -> Self {
+        Self {
+            history,
+            exchange_rates,
+        }
+    }
+
+    fn answer(&self, query: &str) -> Option<Answer> {
+        currency::evaluate(query, &self.exchange_rates, TIME_LIMIT)
+            .or_else(|| date_time::evaluate(query, &jiff::ZonedDateTime::now()))
+            .or_else(|| evaluate(query, TIME_LIMIT))
+    }
+}
 
 impl WidgetProvider for CalculatorWidget {
     fn evaluate_sync(&self, query: &str) -> Option<WidgetDescriptor> {
-        evaluate(query, TIME_LIMIT).map(|answer| card(query, answer))
+        self.answer(query).map(|answer| card(query, answer))
+    }
+
+    fn action_ran(&self, query: &str, action_id: &str) {
+        if action_id == COPY_ACTION
+            && let Some(answer) = self.answer(query)
+        {
+            self.history.record(history::Entry {
+                expression: query.trim().to_string(),
+                value: answer.value,
+            });
+        }
     }
 }
 
@@ -60,15 +133,10 @@ fn card(query: &str, answer: Answer) -> WidgetDescriptor {
         shortcut: None,
         target: ActionTarget::CopyToClipboard(text),
     };
-    let label = if answer.approximate {
-        "Approximate result"
-    } else {
-        "Result"
-    };
     let expression = query.trim().to_string();
     WidgetDescriptor {
         source_label: "Calculator".to_string(),
-        primary_action: copy("copy", "Copy Answer", answer.value.clone()),
+        primary_action: copy(COPY_ACTION, "Copy Answer", answer.value),
         actions: vec![copy(
             "copy-expression",
             "Copy Expression",
@@ -77,19 +145,27 @@ fn card(query: &str, answer: Answer) -> WidgetDescriptor {
         layout: WidgetLayout::SplitPanel {
             left_value: expression,
             left_label: "Expression".to_string(),
-            right_value: answer.value,
-            right_label: label.to_string(),
+            right_value: answer.display,
+            right_label: answer.label,
         },
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Answer {
+    /// What copying yields, at full precision.
     value: String,
-    approximate: bool,
+    display: String,
+    label: String,
 }
 
 struct Deadline(Instant);
+
+impl Deadline {
+    fn after(limit: Duration) -> Self {
+        Self(Instant::now() + limit)
+    }
+}
 
 impl fend_core::Interrupt for Deadline {
     fn should_interrupt(&self) -> bool {
@@ -109,7 +185,7 @@ fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
     let result = fend_core::evaluate_with_interrupt(
         &expression,
         &mut fend_core::Context::new(),
-        &Deadline(Instant::now() + limit),
+        &Deadline::after(limit),
     )
     .ok()?;
     let output = result.get_main_result();
@@ -117,10 +193,76 @@ fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
         Some(value) => (value, true),
         None => (output, false),
     };
-    (!value.is_empty() && value != query).then(|| Answer {
+    if value.is_empty() || value == query {
+        return None;
+    }
+    let display = readable(value, is_conversion(query));
+    let label = if approximate || display.replace(',', "") != value {
+        "Approximate result"
+    } else {
+        "Result"
+    };
+    Some(Answer {
         value: value.to_string(),
-        approximate,
+        display,
+        label: label.to_string(),
     })
+}
+
+fn is_conversion(expression: &str) -> bool {
+    expression
+        .split_whitespace()
+        .any(|word| ["to", "in", "as"].contains(&word))
+}
+
+/// Shortens a leading decimal number and groups its thousands.
+fn readable(value: &str, is_conversion: bool) -> String {
+    let end = value
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+        .unwrap_or(value.len());
+    let (number, unit) = value.split_at(end);
+    // Anything else directly after the digits is part of a date, time or hex number.
+    if number.is_empty() || !(unit.is_empty() || unit.starts_with(' ')) {
+        return value.to_string();
+    }
+    let Ok(parsed) = number.parse::<f64>() else {
+        return value.to_string();
+    };
+    let magnitude = parsed.abs();
+    let decimals = if is_conversion {
+        if magnitude >= 1000.0 {
+            2
+        } else {
+            4 - magnitude.log10().floor() as i32
+        }
+    } else {
+        6
+    };
+    let decimals = usize::try_from(decimals).unwrap_or(0);
+    let written = number.split_once('.').map_or(0, |(_, digits)| digits.len());
+    if written <= decimals || (!is_conversion && magnitude < 0.001) {
+        return format!("{}{unit}", format_number(number));
+    }
+    let rounded = format!("{parsed:.decimals$}");
+    let rounded = rounded.trim_end_matches('0').trim_end_matches('.');
+    format!("{}{unit}", format_number(rounded))
+}
+
+fn format_number(number: &str) -> String {
+    let (sign, digits) = number
+        .strip_prefix('-')
+        .map_or(("", number), |digits| ("-", digits));
+    let (whole, fraction) = digits
+        .find('.')
+        .map_or((digits, ""), |point| digits.split_at(point));
+    let mut grouped = String::with_capacity(number.len() + whole.len() / 3);
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("{sign}{grouped}{fraction}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,7 +380,9 @@ fn is_times_letter(token: &Token) -> bool {
 /// The engine reads some everyday notation as something else entirely:
 /// `100 + 10%` is 100.1, `100km / 2h` is 50 km·h and `gb` is a gigabit.
 fn rewrite_everyday_notation(tokens: &mut Vec<Token>) {
+    rewrite_two_word_units(tokens);
     rewrite_aliases(tokens);
+    rewrite_shared_names(tokens);
     rewrite_temperatures(tokens);
     group_quantity_divisors(tokens);
     rewrite_trailing_percentage(tokens);
@@ -256,6 +400,17 @@ fn rewrite_aliases(tokens: &mut [Token]) {
     for token in tokens {
         let alias = match token.text.as_str() {
             "x" | "X" => "*",
+            "kph" | "kmh" => "km/h",
+            "ton" => "tonne",
+            "tons" => "tonnes",
+            "mach" => "(340.29 m/s)",
+            "px" => "(1/96 inch)",
+            "mbps" => "Mbps",
+            "gbps" => "Gbps",
+            "kib" => "KiB",
+            "mib" => "MiB",
+            "gib" => "GiB",
+            "tib" => "TiB",
             "kb" => "kB",
             "mb" => "MB",
             "gb" => "GB",
@@ -264,6 +419,52 @@ fn rewrite_aliases(tokens: &mut [Token]) {
             _ => continue,
         };
         token.text = alias.to_string();
+    }
+}
+
+fn rewrite_two_word_units(tokens: &mut Vec<Token>) {
+    let mut index = 0;
+    while index + 2 < tokens.len() {
+        let pair = (tokens[index].text.as_str(), tokens[index + 2].text.as_str());
+        let unit = match pair {
+            ("sq" | "square", "ft" | "feet" | "foot") => "ft^2",
+            ("sq" | "square", "m" | "meters" | "metres" | "meter" | "metre") => "m^2",
+            ("sq" | "square", "km" | "kilometers" | "kilometres") => "km^2",
+            ("sq" | "square", "mi" | "miles" | "mile") => "mi^2",
+            ("sq" | "square", "in" | "inches" | "inch") => "inch^2",
+            ("sq" | "square", "yd" | "yards" | "yard") => "yard^2",
+            ("fl" | "fluid", "oz" | "ounces" | "ounce") => "floz",
+            ("nautical", "miles" | "mile") => "nautical_miles",
+            _ => {
+                index += 1;
+                continue;
+            }
+        };
+        if tokens[index + 1].kind == TokenKind::Space {
+            tokens[index].text = unit.to_string();
+            tokens.drain(index + 1..=index + 2);
+        }
+        index += 1;
+    }
+}
+
+/// `in` is also inches, and `m` after hours means minutes.
+fn rewrite_shared_names(tokens: &mut [Token]) {
+    for index in 0..tokens.len() {
+        let previous = neighbor(tokens, index, -1);
+        let is_last = index + 1 == tokens.len();
+        if is_last
+            && tokens[index].is("in")
+            && previous.is_some_and(|i| ["to", "in", "as"].contains(&tokens[i].text.as_str()))
+        {
+            tokens[index].text = "inches".to_string();
+        } else if tokens[index].is("m")
+            && let Some(number) = previous
+            && tokens[number].kind == TokenKind::Number
+            && neighbor(tokens, number, -1).is_some_and(|i| tokens[i].is("h"))
+        {
+            tokens[index].text = "min".to_string();
+        }
     }
 }
 
@@ -364,6 +565,18 @@ mod tests {
             ("0xff to decimal", "255"),
             ("0b101 + 1", "0b110"),
             ("30km in mi", "18.6411357671 mi"),
+            ("5 mm to in", "0.1968503937 inches"),
+            ("100 sq ft to sq m", "9.290304 m^2"),
+            ("5 fl oz to ml", "147.8676478125 ml"),
+            ("5 nautical miles to km", "9.26 km"),
+            ("1 ton to kg", "1000 kg"),
+            ("1 mach to km/h", "1225.044 km / h"),
+            ("96 px to in", "1 inch"),
+            ("100 mbps to MB/s", "12.5 MB / s"),
+            ("1 gib to mb", "1073.741824 MB"),
+            ("2h 30m to minutes", "150 minutes"),
+            ("6 m to cm", "600 cm"),
+            ("60 mph to kph", "96.56064 km / h"),
             ("2 hours in minutes", "120 minutes"),
             ("5'3\" to cm", "160.02 cm"),
             ("10 km/h to mph", "6.2137119224 mph"),
@@ -396,6 +609,7 @@ mod tests {
             "note",
             "visual studio 2022",
             "7-zip",
+            "5 in",
             "7z",
             "3d",
             "5g",
@@ -417,8 +631,31 @@ mod tests {
     #[test]
     fn marks_rounded_answers_as_approximate() {
         let limit = Duration::from_secs(5);
-        assert!(evaluate("1/3", limit).unwrap().approximate);
-        assert!(!evaluate("1/4", limit).unwrap().approximate);
+        let label = |query| evaluate(query, limit).unwrap().label;
+        assert_eq!(label("1/3"), "Approximate result");
+        assert_eq!(label("1/4"), "Result");
+        assert_eq!(label("1000 * 1000"), "Result");
+        assert_eq!(label("5 kg + 2lb"), "Approximate result");
+    }
+
+    #[test]
+    fn displays_readable_numbers() {
+        for (value, is_conversion, expected) in [
+            ("18.6411357671 mi", true, "18.641 mi"),
+            ("1.609344 km", true, "1.6093 km"),
+            ("2204.6226218488 lbs", true, "2,204.62 lbs"),
+            ("0.3937007874 inches", true, "0.3937 inches"),
+            ("0.0000001 m", true, "0.0000001 m"),
+            ("22 °C", true, "22 °C"),
+            ("33.3333333333", false, "33.333333"),
+            ("-1234567.5", false, "-1,234,567.5"),
+            ("0.0000012345678", false, "0.0000012345678"),
+            ("0x11", false, "0x11"),
+            ("18:30", false, "18:30"),
+            ("Thu, 14 Jan 2027", false, "Thu, 14 Jan 2027"),
+        ] {
+            assert_eq!(readable(value, is_conversion), expected, "{value}");
+        }
     }
 
     #[test]

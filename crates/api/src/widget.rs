@@ -53,4 +53,7 @@ pub trait WidgetProvider: Send + Sync {
     fn evaluate(&self, _query: &str) -> Option<WidgetDescriptor> {
         None
     }
+
+    /// Called after the user ran one of the actions offered for `query`.
+    fn action_ran(&self, _query: &str, _action_id: &str) {}
 }

@@ -71,6 +71,16 @@ pub struct FileInfo {
     pub modified_secs: u64,
 }
 
+pub trait ClipboardApi {
+    fn set_text(&self, text: &str) -> Result<(), ApiError>;
+}
+
+/// Small named documents that survive restarts.
+pub trait StorageApi: Send + Sync {
+    fn load(&self, key: &str) -> Option<String>;
+    fn save(&self, key: &str, text: &str) -> Result<(), ApiError>;
+}
+
 pub trait BrowserApi {
     /// Open `url` in the default browser.
     fn open_url(&self, url: &str) -> Result<(), ApiError>;

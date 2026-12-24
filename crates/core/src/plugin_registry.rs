@@ -121,6 +121,16 @@ impl PluginRegistry {
         None
     }
 
+    /// Tell the provider that answers `query` that one of its actions ran.
+    pub fn widget_action_ran(&self, query: &str, action_id: &str) {
+        let answering = self.widget_providers.iter().find(|widget| {
+            widget.mode == WidgetMode::Sync && widget.provider.evaluate_sync(query).is_some()
+        });
+        if let Some(widget) = answering {
+            widget.provider.action_ran(query, action_id);
+        }
+    }
+
     /// Tier 2: async dispatch on widget thread pool, keyword-gated.
     /// Only called when query contains any indexed keyword at word boundary.
     /// If multiple providers match, first one that returns `Some` wins.

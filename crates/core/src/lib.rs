@@ -6,10 +6,12 @@
 //! layout in the architecture plan §3.
 
 use api::{
-    ApiError, ApplicationsApi, BrowserApi, Command, CommandMode, CommandProvider, FileSearchApi,
-    WindowsApi,
+    ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode, CommandProvider,
+    FileSearchApi, StorageApi, WindowsApi,
 };
+use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use std::rc::Rc;
+use std::sync::Arc;
 
 mod diagnostic;
 mod error;
@@ -39,22 +41,37 @@ impl ListView {
     }
 }
 
+/// Everything the built-in plugins need from the host.
+pub struct HostServices {
+    pub applications: Rc<dyn ApplicationsApi>,
+    pub file_search: Rc<dyn FileSearchApi>,
+    pub windows: Rc<dyn WindowsApi>,
+    pub browser: Rc<dyn BrowserApi>,
+    pub clipboard: Rc<dyn ClipboardApi>,
+    pub storage: Arc<dyn StorageApi>,
+    pub exchange_rates: Arc<ExchangeRates>,
+}
+
 pub struct LauncherCore {
     registry: PluginRegistry,
 }
 
 impl LauncherCore {
-    pub fn new(
-        runtime: Rc<dyn ApplicationsApi>,
-        file_search: Rc<dyn FileSearchApi>,
-        windows: Rc<dyn WindowsApi>,
-        browser: Rc<dyn BrowserApi>,
-    ) -> Self {
+    pub fn new(services: HostServices) -> Self {
+        let HostServices {
+            applications,
+            file_search,
+            windows,
+            browser,
+            clipboard,
+            storage,
+            exchange_rates,
+        } = services;
         let mut registry = PluginRegistry::new();
 
         // Built-in plugins (Phase 3a) — manifests embedded via include_str!().
         let apps_manifest = plugins::applications::manifest();
-        let apps_plugin = plugins::applications::ApplicationsPlugin::new(runtime);
+        let apps_plugin = plugins::applications::ApplicationsPlugin::new(applications);
         registry.register(apps_manifest, Box::new(apps_plugin));
 
         // Results keep registration order, and fuzzy file matches are plentiful
@@ -73,16 +90,17 @@ impl LauncherCore {
             Box::new(plugins::windows::WindowsPlugin::new(windows)),
         );
 
+        let history = Arc::new(History::open(storage));
         let mut core = Self { registry };
         core.register_with_widget(
             plugins::calculator::manifest(),
-            Box::new(plugins::calculator::CalculatorPlugin),
+            Box::new(CalculatorPlugin::new(history.clone(), clipboard)),
             RegisteredWidget {
                 mode: api::WidgetMode::Sync,
                 source: api::PluginSource::Builtin,
                 keywords: Vec::new(),
                 timeout_ms: 0,
-                provider: Box::new(plugins::calculator::CalculatorWidget),
+                provider: Box::new(CalculatorWidget::new(history, exchange_rates)),
             },
         );
         core
@@ -245,6 +263,10 @@ impl LauncherCore {
         self.registry.evaluate_widget_sync(query)
     }
 
+    pub fn widget_action_ran(&self, query: &str, action_id: &str) {
+        self.registry.widget_action_ran(query, action_id);
+    }
+
     /// Tier 2 async widget (keyword-gated, thread pool; Phase 3a synchronous stub).
     #[must_use]
     pub fn widget_async(&self, query: &str) -> Option<api::WidgetDescriptor> {
@@ -273,8 +295,38 @@ fn view_match(title: &str, query: &str) -> Option<ViewMatch> {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use api::{ApiError, ClipboardApi, StorageApi};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    pub struct MemoryStorage(Mutex<HashMap<String, String>>);
+    impl StorageApi for MemoryStorage {
+        fn load(&self, key: &str) -> Option<String> {
+            self.0.lock().unwrap().get(key).cloned()
+        }
+        fn save(&self, key: &str, text: &str) -> Result<(), ApiError> {
+            self.0.lock().unwrap().insert(key.into(), text.into());
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    pub struct MemoryClipboard(pub RefCell<Vec<String>>);
+    impl ClipboardApi for MemoryClipboard {
+        fn set_text(&self, text: &str) -> Result<(), ApiError> {
+            self.0.borrow_mut().push(text.into());
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{MemoryClipboard, MemoryStorage};
     use std::cell::RefCell;
 
     #[derive(Default)]
@@ -305,13 +357,20 @@ mod tests {
         }
     }
 
+    fn services() -> HostServices {
+        HostServices {
+            applications: Rc::new(MockApps),
+            file_search: Rc::new(MockFiles),
+            windows: Rc::new(MockWindows::default()),
+            browser: Rc::new(MockBrowser::default()),
+            clipboard: Rc::new(MemoryClipboard::default()),
+            storage: Arc::new(MemoryStorage::default()),
+            exchange_rates: Arc::default(),
+        }
+    }
+
     fn core() -> LauncherCore {
-        LauncherCore::new(
-            Rc::new(MockApps),
-            Rc::new(MockFiles),
-            Rc::new(MockWindows::default()),
-            Rc::new(MockBrowser::default()),
-        )
+        LauncherCore::new(services())
     }
 
     fn titles(commands: &[Command]) -> Vec<&str> {
@@ -340,12 +399,10 @@ mod tests {
     #[test]
     fn window_page_filters_and_activates_through_its_own_plugin() {
         let windows = Rc::new(MockWindows::default());
-        let core = LauncherCore::new(
-            Rc::new(MockApps),
-            Rc::new(MockFiles),
-            windows.clone(),
-            Rc::new(MockBrowser::default()),
-        );
+        let core = LauncherCore::new(HostServices {
+            windows: windows.clone(),
+            ..services()
+        });
         let id = core.query("switch", 10)[0].id.clone();
         let view = core.list_view(&id).unwrap();
 
@@ -365,12 +422,11 @@ mod tests {
     #[test]
     fn web_search_results_open_in_the_browser() {
         let browser = Rc::new(MockBrowser::default());
-        let core = LauncherCore::new(
-            Rc::new(EmptyApps),
-            Rc::new(MockFiles),
-            Rc::new(MockWindows::default()),
-            browser.clone(),
-        );
+        let core = LauncherCore::new(HostServices {
+            applications: Rc::new(EmptyApps),
+            browser: browser.clone(),
+            ..services()
+        });
         let results = core.query("google rust", 10);
         assert_eq!(titles(&results), ["Google Search", "google rust.txt"]);
         core.execute_item(&results[0].id).unwrap();
@@ -454,6 +510,25 @@ mod tests {
         let core = core();
         assert!(core.widget_sync("note").is_none());
         assert!(core.widget_sync("2+2").is_some());
+    }
+
+    #[test]
+    fn copied_answers_appear_in_calculator_history() {
+        let clipboard = Rc::new(MemoryClipboard::default());
+        let core = LauncherCore::new(HostServices {
+            clipboard: clipboard.clone(),
+            ..services()
+        });
+        core.widget_action_ran("2+2", "copy-expression");
+        core.widget_action_ran("1/3", "copy");
+        core.widget_action_ran("note", "copy");
+
+        let view = core.list_view("lumos.calculator/history").unwrap();
+        let entries = core.query_view(&view, "", 10);
+        assert_eq!(titles(&entries), ["0.333333"]);
+        assert_eq!(entries[0].subtitle, "1/3");
+        core.execute_view_item(&view, &entries[0].id).unwrap();
+        assert_eq!(*clipboard.0.borrow(), ["0.3333333333"]);
     }
 
     #[test]
