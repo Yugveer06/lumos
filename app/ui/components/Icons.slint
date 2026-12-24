@@ -132,3 +132,50 @@ export component ZapIcon inherits Rectangle {
         stroke: root.colorize;
     }
 }
+
+export component ArrowLeftIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 18px;
+    height: 18px;
+
+    IconDisplay {
+        icon: IconSet.ArrowLeft;
+        size: 18px;
+        stroke: root.colorize;
+    }
+}
+
+export component ChevronDownIcon inherits Rectangle {
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: 12px;
+    height: 12px;
+
+    IconDisplay {
+        icon: IconSet.ChevronDown;
+        size: 12px;
+        stroke: root.colorize;
+    }
+}
+
+/// Icon for the names items and actions use; a generic window otherwise.
+export component NamedIcon inherits Rectangle {
+    in property <string> name;
+    in property <length> size: 16px;
+    in-out property <brush> colorize: LumosTheme.icon-default;
+    width: root.size;
+    height: root.size;
+
+    IconDisplay {
+        icon: root.name == "text" ? IconSet.FileText
+            : root.name == "link" || root.name == "open-link" ? IconSet.Link
+            : root.name == "image" ? IconSet.Image
+            : root.name == "files" ? IconSet.Files
+            : root.name == "color" ? IconSet.Palette
+            : root.name == "paste" ? IconSet.ClipboardPaste
+            : root.name == "copy" ? IconSet.Copy
+            : root.name == "delete" || root.name == "clear" ? IconSet.Trash2
+            : IconSet.AppWindow;
+        size: root.size;
+        stroke: root.colorize;
+    }
+}

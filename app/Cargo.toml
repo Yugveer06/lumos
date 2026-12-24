@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 slint.workspace = true
+jiff.workspace = true
 api.workspace = true
 launcher.workspace = true
 runtime.workspace = true

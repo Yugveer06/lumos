@@ -1,0 +1,102 @@
+//! Side pane describing the selected item of a page.
+import { LumosTheme } from "../tokens.slint";
+
+export enum PreviewKind { none, text, image, color }
+
+export struct DetailRow {
+    label: string,
+    value: string,
+}
+
+export struct DetailData {
+    kind: PreviewKind,
+    text: string,
+    image: image,
+    color: color,
+    rows: [DetailRow],
+}
+
+export component DetailPane inherits VerticalLayout {
+    in property <DetailData> detail;
+
+    padding-left: LumosTheme.space-4;
+    padding-right: LumosTheme.space-4;
+    padding-top: LumosTheme.space-3;
+    padding-bottom: LumosTheme.space-2;
+    spacing: LumosTheme.space-2;
+
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 0px;
+        clip: true;
+
+        if root.detail.kind == PreviewKind.text: Flickable {
+            viewport-height: max(self.height, content.preferred-height);
+            content := Text {
+                y: 0px;
+                width: parent.width;
+                text: root.detail.text;
+                font-size: LumosTheme.font-sm;
+                color: LumosTheme.text-primary;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.detail.kind == PreviewKind.image: Image {
+            width: 100%;
+            height: 100%;
+            source: root.detail.image;
+            image-fit: contain;
+        }
+
+        if root.detail.kind == PreviewKind.color: Rectangle {
+            width: min(parent.width, parent.height);
+            height: self.width;
+            border-radius: LumosTheme.radius-xl;
+            border-width: 1px;
+            border-color: LumosTheme.border;
+            background: root.detail.color;
+        }
+    }
+
+    Text {
+        text: "Information";
+        font-size: LumosTheme.font-xs;
+        font-weight: 600;
+        color: LumosTheme.text-muted;
+    }
+
+    VerticalLayout {
+        for row[index] in root.detail.rows: Rectangle {
+            height: 24px;
+
+            if index > 0: Rectangle {
+                y: 0px;
+                height: 1px;
+                background: LumosTheme.border-subtle;
+            }
+
+            HorizontalLayout {
+                spacing: LumosTheme.space-4;
+
+                Text {
+                    text: row.label;
+                    font-size: LumosTheme.font-xs;
+                    color: LumosTheme.text-secondary;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: row.value;
+                    font-size: LumosTheme.font-xs;
+                    font-weight: 500;
+                    color: LumosTheme.text-primary;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

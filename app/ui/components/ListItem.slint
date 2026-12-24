@@ -1,6 +1,6 @@
 //! Lumos UI Result Row — Raycast-style dense result item
 import { LumosTheme } from "../tokens.slint";
-import { AppWindowIcon } from "Icons.slint";
+import { NamedIcon } from "Icons.slint";
 import { Badge } from "Badge.slint";
 import { ShortcutBadge } from "ShortcutBadge.slint";
 
@@ -9,6 +9,7 @@ export component ListItem inherits Rectangle {
     in property <string> subtitle;
     in property <image> icon;
     in property <bool> has-icon: false;
+    in property <string> icon-name;
     in property <bool> selected: false;
 
     callback clicked();
@@ -46,7 +47,8 @@ export component ListItem inherits Rectangle {
                     image-fit: contain;
                 }
 
-                if !root.has-icon: AppWindowIcon {
+                if !root.has-icon: NamedIcon {
+                    name: root.icon-name;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     colorize: root.selected ? LumosTheme.icon-accent : LumosTheme.icon-default;

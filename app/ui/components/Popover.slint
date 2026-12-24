@@ -4,7 +4,7 @@ import { LumosTheme } from "../tokens.slint";
 import { Badge } from "Badge.slint";
 import { ShortcutBadge } from "ShortcutBadge.slint";
 import { Separator } from "Separator.slint";
-import { SearchIcon, CopyIcon, FolderIcon, RefreshCwIcon, PowerIcon, AppWindowIcon } from "Icons.slint";
+import { SearchIcon, NamedIcon, CopyIcon, FolderIcon, RefreshCwIcon, PowerIcon, AppWindowIcon } from "Icons.slint";
 
 export struct PopoverItem {
     id: string,
@@ -84,9 +84,9 @@ export component Popover inherits FocusScope {
 
             if root.header-title != "": Separator {}
 
-            // Action items list container (height carefully computed so no scrollbar appears unless items > 5)
+            // Action items list container (height carefully computed so no scrollbar appears unless items > 6)
             Rectangle {
-                height: min(max(root.items.length, 1) * 34px + 8px, 178px);
+                height: min(max(root.items.length, 1) * 34px + 8px, 212px);
                 background: transparent;
 
                 if root.items.length == 0: VerticalLayout {
@@ -135,7 +135,13 @@ export component Popover inherits FocusScope {
                                     height: 14px;
                                 }
 
-                                if (!item.has-icon && (item.id == "copy" || item.id == "copy-action" || item.id == "copy-title" || item.id == "copy-version")): CopyIcon {
+                                if (!item.has-icon && (item.id == "paste" || item.id == "copy" || item.id == "open-link" || item.id == "delete" || item.id == "clear")): NamedIcon {
+                                    name: item.id;
+                                    size: 14px;
+                                    colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
+                                }
+
+                                if (!item.has-icon && (item.id == "copy-action" || item.id == "copy-title" || item.id == "copy-version")): CopyIcon {
                                     colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;
                                     width: 14px;
                                     height: 14px;

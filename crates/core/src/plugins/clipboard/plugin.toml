@@ -1,0 +1,17 @@
+[plugin]
+id = "lumos.clipboard"
+name = "Clipboard"
+description = "Find and paste what you copied"
+author = "lumos"
+version = "1.0.0"
+icon = "clipboard"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "history"
+title = "Clipboard History"
+description = "Find and paste what you copied"
+mode = "ListView"
+icon = "clipboard"

@@ -63,7 +63,13 @@ impl CommandProvider for CalculatorPlugin {
         Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
-    fn view_items(&self, _command_id: &str, text: &str, max_results: usize) -> Vec<Command> {
+    fn view_items(
+        &self,
+        _command_id: &str,
+        text: &str,
+        _filter: usize,
+        max_results: usize,
+    ) -> Vec<Command> {
         self.history
             .matching(text, max_results)
             .into_iter()
@@ -73,6 +79,7 @@ impl CommandProvider for CalculatorPlugin {
                 subtitle: entry.expression,
                 icon: None,
                 keywords: Vec::new(),
+                section: None,
                 action: String::new(),
             })
             .collect()

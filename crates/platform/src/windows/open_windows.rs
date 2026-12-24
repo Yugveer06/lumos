@@ -90,7 +90,7 @@ fn describe_switchable_window(hwnd: HWND) -> Option<OpenWindowInfo> {
     })
 }
 
-fn process_path(process_id: u32) -> Option<PathBuf> {
+pub(super) fn process_path(process_id: u32) -> Option<PathBuf> {
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
     // SAFETY: The handle is closed before returning and the buffer length is passed in.

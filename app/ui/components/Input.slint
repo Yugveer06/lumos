@@ -1,12 +1,15 @@
 //! Lumos UI Search Input — Raycast-style prominent search bar
 import { LumosTheme } from "../tokens.slint";
-import { SearchIcon } from "Icons.slint";
+import { SearchIcon, ArrowLeftIcon, ChevronDownIcon } from "Icons.slint";
 import { Badge } from "Badge.slint";
 
 export component Input inherits FocusScope {
     in-out property <string> text: "";
     in property <string> placeholder: "Search apps, commands, files...";
     in property <bool> input-enabled: true;
+    in property <bool> has-back: false;
+    // Title of the chosen page filter; empty hides the button.
+    in property <string> filter-title;
 
     callback edited(string);
     callback accepted();
@@ -14,6 +17,9 @@ export component Input inherits FocusScope {
     callback down-pressed();
     callback escape-pressed();
     callback backspace-on-empty();
+    callback back-clicked();
+    callback filter-clicked();
+    callback control-key(string, bool) -> bool;
 
     public function move-cursor-to-end() {
         input.set-selection-offsets(1000000, 1000000);
@@ -57,8 +63,20 @@ export component Input inherits FocusScope {
         // Search magnifying glass icon
         VerticalLayout {
             alignment: center;
-            SearchIcon {
-                colorize: LumosTheme.text-muted;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+
+                if !root.has-back: SearchIcon {
+                    colorize: LumosTheme.text-muted;
+                }
+
+                if root.has-back: ArrowLeftIcon {
+                    colorize: back-touch.has-hover ? LumosTheme.text-primary : LumosTheme.text-muted;
+                    back-touch := TouchArea {
+                        clicked => { root.back-clicked(); }
+                    }
+                }
             }
         }
 
@@ -87,7 +105,9 @@ export component Input inherits FocusScope {
                 width: 100%;
 
                 key-pressed(event) => {
-                    if (event.text == Key.UpArrow) {
+                    if (event.modifiers.control && root.control-key(event.text, event.modifiers.shift)) {
+                        return accept;
+                    } else if (event.text == Key.UpArrow) {
                         root.up-pressed();
                         return accept;
                     } else if (event.text == Key.DownArrow) {
@@ -113,6 +133,41 @@ export component Input inherits FocusScope {
                     if (root.input-enabled) {
                         root.accepted();
                     }
+                }
+            }
+        }
+
+        if root.filter-title != "": VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            Rectangle {
+                height: 26px;
+                width: filter-content.preferred-width;
+                border-radius: LumosTheme.radius-sm;
+                border-width: 1px;
+                border-color: LumosTheme.border;
+                background: filter-touch.has-hover ? LumosTheme.surface-hover : transparent;
+
+                filter-content := HorizontalLayout {
+                    padding-left: LumosTheme.space-2;
+                    padding-right: LumosTheme.space-2;
+                    spacing: LumosTheme.space-2;
+
+                    Text {
+                        text: root.filter-title;
+                        font-size: LumosTheme.font-sm;
+                        color: LumosTheme.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        ChevronDownIcon { }
+                    }
+                }
+
+                filter-touch := TouchArea {
+                    clicked => { root.filter-clicked(); }
                 }
             }
         }

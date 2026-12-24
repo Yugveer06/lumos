@@ -131,6 +131,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 name = "app"
 version = "0.1.4"
 dependencies = [
+ "jiff",
  "lucide-slint",
  "lumos-api",
  "lumos-launcher",
@@ -2664,6 +2665,7 @@ dependencies = [
 name = "lumos-platform"
 version = "0.1.4"
 dependencies = [
+ "png",
  "raw-window-handle",
  "serde",
  "thiserror 2.0.20",

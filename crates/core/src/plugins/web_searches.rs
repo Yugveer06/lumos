@@ -117,6 +117,7 @@ impl api::CommandProvider for WebSearchesPlugin {
                     subtitle: "Web Search".into(),
                     icon: None,
                     keywords: Vec::new(),
+                    section: None,
                     action,
                 })
             })

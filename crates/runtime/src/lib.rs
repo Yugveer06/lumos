@@ -11,12 +11,15 @@
 //! is acceptable; the api traits are `Send`-only for that reason.
 
 use api::{
-    ApiError, BrowserApi, ClipboardApi, FileInfo, FileSearchApi, LauncherSystemApi, WindowInfo,
-    WindowsApi,
+    ApiError, BrowserApi, ClipboardApi, ClipboardContent, ClipboardImage, FileInfo, FileSearchApi,
+    LauncherSystemApi, WindowInfo, WindowsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
 use indexer::{AppCache, FileIndexer};
-use platform::{DiscoveredApp, KnownFolder, PlatformServices, create_platform_services};
+use platform::image::RgbaImage;
+use platform::{
+    ClipboardData, DiscoveredApp, KnownFolder, PlatformServices, create_platform_services,
+};
 use search::{SearchEngine, SearchItem};
 use std::{
     cell::RefCell,
@@ -26,6 +29,10 @@ use std::{
 pub use storage::FileStorage;
 
 mod storage;
+
+/// Twice the preview pane, for high-density screens.
+const MAX_THUMBNAIL_WIDTH: u32 = 760;
+const MAX_THUMBNAIL_HEIGHT: u32 = 360;
 
 /// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
 /// the search engines and app table live behind `RefCell`.
@@ -270,11 +277,60 @@ impl FileSearchApi for LumosRuntime {
 }
 
 impl ClipboardApi for LumosRuntime {
-    fn set_text(&self, text: &str) -> Result<(), ApiError> {
+    fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError> {
+        let data = match content {
+            ClipboardContent::Text(text) => ClipboardData::Text(text.clone()),
+            ClipboardContent::Files(files) => {
+                ClipboardData::Files(files.iter().map(PathBuf::from).collect())
+            }
+            ClipboardContent::Image(image) => {
+                let image = RgbaImage::from_png(&image.png)
+                    .ok_or_else(|| ApiError::Platform("unreadable image".to_string()))?;
+                ClipboardData::Image(image)
+            }
+        };
         self.platform
-            .set_clipboard_text(text)
+            .set_clipboard(&data)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
+}
+
+impl LumosRuntime {
+    /// Calls back on a background thread with everything copied that is not
+    /// private, and the name of the program it came from.
+    pub fn watch_clipboard(
+        &self,
+        on_change: impl Fn(ClipboardContent, Option<String>) + Send + 'static,
+    ) {
+        self.platform.watch_clipboard(Box::new(move |capture| {
+            let source = capture.source.as_deref().and_then(Path::file_stem);
+            let source = source.map(|name| name.to_string_lossy().into_owned());
+            if let Some(content) = to_clipboard_content(capture.data) {
+                on_change(content, source);
+            }
+        }));
+    }
+}
+
+fn to_clipboard_content(data: ClipboardData) -> Option<ClipboardContent> {
+    Some(match data {
+        ClipboardData::Text(text) => ClipboardContent::Text(text),
+        ClipboardData::Files(files) => ClipboardContent::Files(
+            files
+                .iter()
+                .map(|file| file.to_string_lossy().into_owned())
+                .collect(),
+        ),
+        ClipboardData::Image(image) => ClipboardContent::Image(ClipboardImage {
+            png: image.to_png()?.into(),
+            thumbnail: image
+                .fitted(MAX_THUMBNAIL_WIDTH, MAX_THUMBNAIL_HEIGHT)
+                .to_png()?
+                .into(),
+            width: image.width,
+            height: image.height,
+        }),
+    })
 }
 
 impl BrowserApi for LumosRuntime {

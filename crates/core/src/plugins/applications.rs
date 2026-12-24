@@ -46,6 +46,7 @@ impl api::CommandProvider for ApplicationsPlugin {
                 subtitle: app.subtitle,
                 icon: None,
                 keywords: Vec::new(),
+                section: None,
                 action: app.exec_path,
             })
             .collect()

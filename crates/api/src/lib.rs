@@ -1,12 +1,15 @@
 pub mod accessory;
+pub mod clipboard;
 pub mod error;
 pub mod icon;
 pub mod manifest;
 pub mod navigation;
+pub mod page;
 pub mod settings;
 pub mod widget;
 
 pub use accessory::{CommandAccessory, KeyModifier, KeyboardShortcut};
+pub use clipboard::{ClipboardApi, ClipboardContent, ClipboardImage};
 pub use error::ApiError;
 pub use icon::{Icon, IconSource, ImageFormat};
 pub use manifest::{
@@ -14,6 +17,7 @@ pub use manifest::{
     WidgetManifest, WidgetMode,
 };
 pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
+pub use page::{AfterAction, ItemDetail, PageAction, Preview};
 pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
 pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
@@ -41,6 +45,9 @@ pub struct Command {
     pub subtitle: String,
     pub icon: Option<String>,
     pub keywords: Vec<String>,
+    /// Rows of one section must be adjacent; its name heads the first.
+    #[serde(default)]
+    pub section: Option<String>,
     pub action: String,
 }
 
@@ -69,10 +76,6 @@ pub struct FileInfo {
     pub name: String,
     pub size: u64,
     pub modified_secs: u64,
-}
-
-pub trait ClipboardApi {
-    fn set_text(&self, text: &str) -> Result<(), ApiError>;
 }
 
 /// Small named documents that survive restarts.
@@ -117,9 +120,41 @@ pub trait CommandProvider {
         self.execute(command_id)
     }
 
-    /// Items of the page opened by a `ListView` command, filtered by `text`.
-    fn view_items(&self, _command_id: &str, _text: &str, _max_results: usize) -> Vec<Command> {
+    /// Choices that narrow the page of a `ListView` command. The first is the
+    /// default and shows everything.
+    fn page_filters(&self, _command_id: &str) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Items of the page opened by a `ListView` command, narrowed by `text` and
+    /// the position of the chosen [`Self::page_filters`] entry.
+    fn view_items(
+        &self,
+        _command_id: &str,
+        _text: &str,
+        _filter: usize,
+        _max_results: usize,
+    ) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// Content of the side pane for an item; `None` for pages without one.
+    fn view_detail(&self, _command_id: &str, _item_id: &str) -> Option<ItemDetail> {
+        None
+    }
+
+    /// Actions for an item. Without any, Enter runs [`Self::execute_view_item`].
+    fn view_actions(&self, _command_id: &str, _item_id: &str) -> Vec<PageAction> {
+        Vec::new()
+    }
+
+    fn run_view_action(
+        &self,
+        _command_id: &str,
+        _item_id: &str,
+        action_id: &str,
+    ) -> Result<AfterAction, ApiError> {
+        Err(ApiError::ItemNotFound(action_id.to_string()))
     }
 
     /// Run an item returned by [`Self::view_items`].

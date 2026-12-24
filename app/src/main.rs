@@ -3,9 +3,11 @@
 slint::include_modules!();
 
 mod exchange_rates;
+mod page;
 
 use api::{ActionTarget, WidgetAction, WidgetDescriptor, WidgetLayout};
 use launcher::plugins::calculator::ExchangeRates;
+use launcher::plugins::clipboard::ClipboardHistory;
 use launcher::{HostServices, LauncherCore, ListView};
 use platform::PlatformServices;
 use raw_window_handle::HasWindowHandle;
@@ -42,6 +44,7 @@ thread_local! {
 struct OpenPage {
     view: ListView,
     parent_query: SharedString,
+    filter: usize,
 }
 
 #[derive(Clone)]
@@ -52,6 +55,9 @@ enum PopoverActionSource {
         title: SharedString,
     },
     Widget(Vec<WidgetAction>),
+    Page {
+        item_id: SharedString,
+    },
 }
 
 struct SingleInstanceGuard {
@@ -142,6 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Rc::new(LumosRuntime::new());
     let storage = Arc::new(FileStorage::open_default());
     let rates = Arc::new(ExchangeRates::default());
+    let clipboard_history = Arc::new(ClipboardHistory::default());
     let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
         applications: runtime.clone(),
         file_search: runtime.clone(),
@@ -150,7 +157,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clipboard: runtime.clone(),
         storage: storage.clone(),
         exchange_rates: rates.clone(),
+        clipboard_history: clipboard_history.clone(),
     })));
+    runtime.watch_clipboard(move |content, source| {
+        clipboard_history.record(content, source, jiff::ZonedDateTime::now());
+    });
     exchange_rates::keep_current(rates, storage);
     CORE_STATE.set(Some(core.clone()));
     RUNTIME_STATE.set(Some(runtime.clone()));
@@ -499,14 +510,24 @@ fn setup_window_callbacks(
     });
 
     // Item activated callback.
+    page::setup_callbacks(window, core, platform, is_visible);
+
     let core_clone = core.clone();
+    let platform_clone = platform.clone();
     let window_weak = window.as_weak();
     let is_visible_clone = is_visible.clone();
     window.on_item_activated(move |idx| {
         if let Some(w) = window_weak.upgrade() {
             let results = w.get_results();
             if let Some(item) = results.row_data(idx as usize) {
-                activate_item(&w, &core_clone, &is_visible_clone, &item.id, &item.title);
+                activate_item(
+                    &w,
+                    &core_clone,
+                    &platform_clone,
+                    &is_visible_clone,
+                    &item.id,
+                    &item.title,
+                );
             }
         }
     });
@@ -542,14 +563,6 @@ fn setup_window_callbacks(
         }
     });
 
-    let core_clone = core.clone();
-    let window_weak = window.as_weak();
-    window.on_leave_page(move || {
-        if let Some(w) = window_weak.upgrade() {
-            leave_page(&w, &core_clone);
-        }
-    });
-
     // Window drag callback.
     #[cfg(target_os = "windows")]
     let window_weak_drag = window.as_weak();
@@ -571,10 +584,11 @@ fn setup_window_callbacks(
     });
 
     // Open Actions popover callback.
+    let core_clone = core.clone();
     let window_weak = window.as_weak();
     window.on_open_actions_popover(move || {
         if let Some(w) = window_weak.upgrade() {
-            handle_open_actions_popover(&w);
+            handle_open_actions_popover(&w, &core_clone);
         }
     });
 
@@ -673,6 +687,7 @@ fn handle_open_lumos_popover(window: &LauncherWindow) {
 fn activate_item(
     window: &LauncherWindow,
     core: &Rc<RefCell<LauncherCore>>,
+    platform: &Arc<dyn PlatformServices>,
     is_visible: &AtomicBool,
     id: &str,
     title: &str,
@@ -686,11 +701,19 @@ fn activate_item(
             pages.push(OpenPage {
                 view,
                 parent_query: window.get_search_text(),
+                filter: 0,
             });
         });
         window.set_search_text(SharedString::default());
         update_results(window, core, "");
         return;
+    }
+    if let Some(view) = &page {
+        let actions = core.borrow().view_actions(view, id);
+        if let Some(primary) = actions.first() {
+            page::run_action(window, core, platform, is_visible, view, id, &primary.id);
+            return;
+        }
     }
 
     let result = match page {
@@ -740,7 +763,10 @@ fn run_action(
     }
 }
 
-fn handle_open_actions_popover(window: &LauncherWindow) {
+fn handle_open_actions_popover(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>) {
+    if page::open_actions_popover(window, core) {
+        return;
+    }
     let Ok(selected_idx) = usize::try_from(window.get_selected_index()) else {
         open_widget_actions_popover(window);
         return;
@@ -927,6 +953,8 @@ fn handle_popover_action_triggered(
             }
             _ => {}
         }
+    } else if mode == page::FILTER_POPOVER {
+        page::choose_filter(window, core, action_id);
     } else if mode == 2 {
         let Some(source) = POPOVER_ACTION_SOURCE.with(|cell| cell.borrow().clone()) else {
             return;
@@ -937,6 +965,14 @@ fn handle_popover_action_triggered(
                 icon_key,
                 title,
             } => (id, icon_key, title),
+            PopoverActionSource::Page { item_id } => {
+                if let Some(view) = current_page() {
+                    page::run_action(
+                        window, core, platform, is_visible, &view, &item_id, action_id,
+                    );
+                }
+                return;
+            }
             PopoverActionSource::Widget(actions) => {
                 if let Some(action) = actions.iter().find(|action| action.id == action_id) {
                     run_action(core, platform, &action.target);
@@ -949,7 +985,7 @@ fn handle_popover_action_triggered(
         };
         match action_id {
             "open" => {
-                activate_item(window, core, is_visible, &id, &title);
+                activate_item(window, core, platform, is_visible, &id, &title);
             }
             "copy-action" => {
                 if let Err(e) = platform.set_clipboard_text(icon_key.as_str()) {
@@ -1023,11 +1059,16 @@ fn register_activation_hotkey(
     }
 }
 
+const MAX_PAGE_ITEMS: usize = 200;
+
 fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, query: &str) {
     let (search_results, widget) = {
         let c = core.borrow();
         match current_page() {
-            Some(view) => (c.query_view(&view, query, 50), None),
+            Some(view) => {
+                let filter = page::current_filter();
+                (c.query_view(&view, query, filter, MAX_PAGE_ITEMS), None)
+            }
             None => (c.query(query, 50), c.widget_sync(query)),
         }
     };
@@ -1039,7 +1080,7 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
 
     let mut pending_icon_paths = Vec::new();
 
-    let slint_items: Vec<ResultItem> = ICON_CACHE.with(|cache_cell| {
+    let mut slint_items: Vec<ResultItem> = ICON_CACHE.with(|cache_cell| {
         let mut cache = cache_cell.borrow_mut();
         search_results
             .into_iter()
@@ -1068,17 +1109,22 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
                     icon_key: SharedString::from(cmd.action.as_str()),
                     icon,
                     has_icon,
+                    icon_name: cmd.icon.unwrap_or_default().into(),
+                    section: cmd.section.unwrap_or_default().into(),
+                    top: 0.0,
                 }
             })
             .collect()
     });
 
+    page::lay_out_sections(window, &mut slint_items);
     let model = VecModel::default();
     for item in slint_items {
         model.push(item);
     }
     window.set_results(ModelRc::new(model));
     window.set_selected_index(if has_widget { -1 } else { 0 });
+    page::refresh(window, core);
 
     // Send pending icon requests to worker thread queue
     if !pending_icon_paths.is_empty() {

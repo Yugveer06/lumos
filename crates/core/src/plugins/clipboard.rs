@@ -1,0 +1,432 @@
+//! `lumos.clipboard` built-in plugin: a page with everything copied recently.
+
+mod history;
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::plugins::plugin_manifest_from_toml;
+use api::{
+    AfterAction, ApiError, BrowserApi, ClipboardApi, ClipboardContent, Command, CommandProvider,
+    ItemDetail, MetadataItem, PageAction, PluginManifest, Preview,
+};
+pub use history::ClipboardHistory;
+use history::{Entry, Kind};
+use jiff::ZonedDateTime;
+use jiff::civil::Date;
+
+pub const MANIFEST_TOML: &str = include_str!("clipboard/plugin.toml");
+
+const FILTERS: [&str; 6] = ["All Types", "Text", "Links", "Images", "Files", "Colors"];
+const MAX_TITLE_CHARS: usize = 120;
+const MAX_PREVIEW_CHARS: usize = 5000;
+
+/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
+#[must_use]
+pub fn manifest() -> PluginManifest {
+    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded clipboard/plugin.toml is invalid")
+}
+
+pub struct ClipboardPlugin {
+    history: Arc<ClipboardHistory>,
+    clipboard: Rc<dyn ClipboardApi>,
+    browser: Rc<dyn BrowserApi>,
+}
+
+impl ClipboardPlugin {
+    #[must_use]
+    pub fn new(
+        history: Arc<ClipboardHistory>,
+        clipboard: Rc<dyn ClipboardApi>,
+        browser: Rc<dyn BrowserApi>,
+    ) -> Self {
+        Self {
+            history,
+            clipboard,
+            browser,
+        }
+    }
+
+    fn entry(&self, item_id: &str) -> Option<Entry> {
+        self.history.get(item_id.parse().ok()?)
+    }
+}
+
+impl CommandProvider for ClipboardPlugin {
+    fn id(&self) -> &'static str {
+        "lumos.clipboard"
+    }
+
+    fn name(&self) -> &'static str {
+        "Clipboard"
+    }
+
+    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
+        Vec::new()
+    }
+
+    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        Err(ApiError::ItemNotFound(command_id.to_string()))
+    }
+
+    fn page_filters(&self, _command_id: &str) -> Vec<String> {
+        FILTERS.map(String::from).into()
+    }
+
+    fn view_items(
+        &self,
+        _command_id: &str,
+        text: &str,
+        filter: usize,
+        max_results: usize,
+    ) -> Vec<Command> {
+        let today = ZonedDateTime::now().date();
+        let accepts = |kind: Kind| match filter {
+            1 => kind == Kind::Text,
+            2 => kind == Kind::Link,
+            3 => kind == Kind::Image,
+            4 => kind == Kind::Files,
+            5 => matches!(kind, Kind::Color(_)),
+            _ => true,
+        };
+        self.history
+            .matching(text, accepts, max_results)
+            .into_iter()
+            .map(|entry| Command {
+                id: entry.id.to_string(),
+                title: title(&entry.content),
+                subtitle: String::new(),
+                icon: Some(icon(entry.kind).to_string()),
+                keywords: Vec::new(),
+                section: Some(day_name(entry.copied_at.date(), today)),
+                action: String::new(),
+            })
+            .collect()
+    }
+
+    fn view_detail(&self, _command_id: &str, item_id: &str) -> Option<ItemDetail> {
+        let entry = self.entry(item_id)?;
+        Some(detail(&entry, ZonedDateTime::now().date()))
+    }
+
+    fn view_actions(&self, _command_id: &str, item_id: &str) -> Vec<PageAction> {
+        let Some(entry) = self.entry(item_id) else {
+            return Vec::new();
+        };
+        let action = |id: &str, title: &str, shortcut: &str| PageAction {
+            id: id.to_string(),
+            title: title.to_string(),
+            shortcut: shortcut.to_string(),
+        };
+        let mut actions = vec![
+            action("paste", "Paste", "Enter"),
+            action("copy", "Copy to Clipboard", "Ctrl Enter"),
+        ];
+        if entry.kind == Kind::Link {
+            actions.push(action("open-link", "Open in Browser", "Ctrl O"));
+        }
+        actions.push(action("delete", "Delete Entry", "Ctrl X"));
+        actions.push(action("clear", "Clear History", ""));
+        actions
+    }
+
+    fn run_view_action(
+        &self,
+        _command_id: &str,
+        item_id: &str,
+        action_id: &str,
+    ) -> Result<AfterAction, ApiError> {
+        let not_found = || ApiError::ItemNotFound(item_id.to_string());
+        let entry = self.entry(item_id).ok_or_else(not_found)?;
+        match action_id {
+            "paste" => {
+                self.clipboard.set_content(&entry.content)?;
+                Ok(AfterAction::Paste)
+            }
+            "copy" => {
+                self.clipboard.set_content(&entry.content)?;
+                Ok(AfterAction::Close)
+            }
+            "open-link" => {
+                let ClipboardContent::Text(link) = &entry.content else {
+                    return Err(not_found());
+                };
+                self.browser.open_url(link.trim())?;
+                Ok(AfterAction::Close)
+            }
+            "delete" => {
+                self.history.remove(entry.id);
+                Ok(AfterAction::Reload)
+            }
+            "clear" => {
+                self.history.clear();
+                Ok(AfterAction::Reload)
+            }
+            _ => Err(ApiError::ItemNotFound(action_id.to_string())),
+        }
+    }
+}
+
+fn icon(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "text",
+        Kind::Link => "link",
+        Kind::Color(_) => "color",
+        Kind::Image => "image",
+        Kind::Files => "files",
+    }
+}
+
+fn title(content: &ClipboardContent) -> String {
+    match content {
+        ClipboardContent::Text(text) => {
+            let line = text.lines().map(str::trim).find(|line| !line.is_empty());
+            line.unwrap_or_default()
+                .chars()
+                .take(MAX_TITLE_CHARS)
+                .collect()
+        }
+        ClipboardContent::Image(image) => format!("Image ({} × {})", image.width, image.height),
+        ClipboardContent::Files(files) => match files.as_slice() {
+            [file] => file_name(file).to_string(),
+            _ => format!("{} files", files.len()),
+        },
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn day_name(date: Date, today: Date) -> String {
+    match (today - date).get_days() {
+        0 => "Today".to_string(),
+        1 => "Yesterday".to_string(),
+        _ => date.strftime("%a, %-d %b").to_string(),
+    }
+}
+
+fn detail(entry: &Entry, today: Date) -> ItemDetail {
+    let mut metadata = Vec::new();
+    let mut add = |label: &str, value: String| {
+        metadata.push(MetadataItem {
+            label: label.to_string(),
+            value,
+        });
+    };
+    if let Some(source) = &entry.source {
+        add("Source", source.clone());
+    }
+    let type_name = match entry.kind {
+        Kind::Text => "Text",
+        Kind::Link => "Link",
+        Kind::Color(_) => "Color",
+        Kind::Image => "Image",
+        Kind::Files => "Files",
+    };
+    add("Type", type_name.to_string());
+    let preview = match &entry.content {
+        ClipboardContent::Text(text) => {
+            if entry.kind == Kind::Text {
+                add("Characters", text.chars().count().to_string());
+                add("Words", text.split_whitespace().count().to_string());
+            }
+            match entry.kind {
+                Kind::Color(color) => Preview::Color(color),
+                _ => Preview::Text(text.chars().take(MAX_PREVIEW_CHARS).collect()),
+            }
+        }
+        ClipboardContent::Image(image) => {
+            add("Dimensions", format!("{} × {}", image.width, image.height));
+            add("Size", readable_size(image.png.len()));
+            Preview::Png(image.thumbnail.clone())
+        }
+        ClipboardContent::Files(files) => {
+            add("Count", files.len().to_string());
+            Preview::Text(files.join("\n"))
+        }
+    };
+    let day = day_name(entry.copied_at.date(), today);
+    add(
+        "Copied",
+        format!("{day} at {}", entry.copied_at.strftime("%H:%M")),
+    );
+    ItemDetail { preview, metadata }
+}
+
+fn readable_size(bytes: usize) -> String {
+    if bytes < 1024 * 1024 {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else {
+        let tenths = bytes * 10 / (1024 * 1024);
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::MemoryClipboard;
+    use api::ClipboardImage;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Browser(RefCell<Vec<String>>);
+    impl BrowserApi for Browser {
+        fn open_url(&self, url: &str) -> Result<(), ApiError> {
+            self.0.borrow_mut().push(url.to_string());
+            Ok(())
+        }
+    }
+
+    struct Page {
+        plugin: ClipboardPlugin,
+        clipboard: Rc<MemoryClipboard>,
+        browser: Rc<Browser>,
+    }
+
+    fn page(contents: &[ClipboardContent]) -> Page {
+        let history = Arc::new(ClipboardHistory::default());
+        for content in contents {
+            let source = Some("Editor".to_string());
+            history.record(content.clone(), source, ZonedDateTime::now());
+        }
+        let clipboard = Rc::new(MemoryClipboard::default());
+        let browser = Rc::new(Browser::default());
+        Page {
+            plugin: ClipboardPlugin::new(history, clipboard.clone(), browser.clone()),
+            clipboard,
+            browser,
+        }
+    }
+
+    fn samples() -> Vec<ClipboardContent> {
+        vec![
+            ClipboardContent::Text("\n  first line\nsecond".into()),
+            ClipboardContent::Text("https://example.com ".into()),
+            ClipboardContent::Image(ClipboardImage {
+                png: vec![1; 1025].into(),
+                thumbnail: vec![2].into(),
+                width: 640,
+                height: 480,
+            }),
+            ClipboardContent::Files(vec!["C:\\a\\report.pdf".into()]),
+            ClipboardContent::Text("#ff8800".into()),
+        ]
+    }
+
+    impl Page {
+        fn titles(&self, filter: usize) -> Vec<String> {
+            let items = self.plugin.view_items("history", "", filter, 50);
+            items.into_iter().map(|item| item.title).collect()
+        }
+
+        fn only_id(&self, filter: usize) -> String {
+            let items = self.plugin.view_items("history", "", filter, 50);
+            assert_eq!(items.len(), 1);
+            items[0].id.clone()
+        }
+
+        fn metadata(&self, filter: usize) -> Vec<String> {
+            let detail = self.plugin.view_detail("history", &self.only_id(filter));
+            let metadata = detail.unwrap().metadata;
+            let rows = metadata.iter().filter(|row| row.label != "Copied");
+            rows.map(|row| format!("{}={}", row.label, row.value))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn each_filter_shows_its_type() {
+        let page = page(&samples());
+        let expected = [
+            "first line",
+            "https://example.com",
+            "Image (640 × 480)",
+            "report.pdf",
+            "#ff8800",
+        ];
+        assert_eq!(page.titles(0).len(), expected.len());
+        for (index, title) in expected.iter().enumerate() {
+            assert_eq!(page.titles(index + 1), [*title]);
+        }
+        assert_eq!(FILTERS.len(), expected.len() + 1);
+    }
+
+    #[test]
+    fn details_describe_the_entry() {
+        let page = page(&samples());
+        assert_eq!(
+            page.metadata(1),
+            ["Source=Editor", "Type=Text", "Characters=20", "Words=3"]
+        );
+        assert_eq!(page.metadata(2), ["Source=Editor", "Type=Link"]);
+        assert_eq!(
+            page.metadata(3),
+            [
+                "Source=Editor",
+                "Type=Image",
+                "Dimensions=640 × 480",
+                "Size=2 KB"
+            ]
+        );
+        let color = page.plugin.view_detail("history", &page.only_id(5));
+        assert_eq!(color.unwrap().preview, Preview::Color(0x00FF_8800));
+    }
+
+    #[test]
+    fn paste_and_copy_restore_the_original_content() {
+        let samples = samples();
+        let page = page(&samples);
+        for (index, content) in samples.iter().enumerate() {
+            let id = page.only_id(index + 1);
+            let run = |action| page.plugin.run_view_action("history", &id, action).unwrap();
+            assert_eq!(run("paste"), AfterAction::Paste);
+            assert_eq!(run("copy"), AfterAction::Close);
+            let written = page.clipboard.0.take();
+            assert_eq!(written, [content.clone(), content.clone()]);
+        }
+    }
+
+    #[test]
+    fn only_links_open_in_the_browser() {
+        let page = page(&samples());
+        let offers_open = |filter| {
+            let actions = page.plugin.view_actions("history", &page.only_id(filter));
+            assert_eq!(actions[0].id, "paste");
+            actions.iter().any(|action| action.id == "open-link")
+        };
+        assert!(offers_open(2));
+        assert!(!offers_open(1));
+        let link = page.only_id(2);
+        page.plugin
+            .run_view_action("history", &link, "open-link")
+            .unwrap();
+        assert_eq!(*page.browser.0.borrow(), ["https://example.com"]);
+    }
+
+    #[test]
+    fn deleting_keeps_the_rest_and_clearing_empties_the_page() {
+        let page = page(&samples());
+        let id = page.only_id(1);
+        let run = |id: &str, action| page.plugin.run_view_action("history", id, action);
+        assert_eq!(run(&id, "delete").unwrap(), AfterAction::Reload);
+        assert!(page.titles(1).is_empty());
+        assert_eq!(page.titles(0).len(), 4);
+        assert!(run(&id, "paste").is_err());
+        assert_eq!(run(&page.only_id(2), "clear").unwrap(), AfterAction::Reload);
+        assert!(page.titles(0).is_empty());
+    }
+
+    #[test]
+    fn names_days_relative_to_today() {
+        let today: Date = "2026-12-24".parse().unwrap();
+        for (date, name) in [
+            ("2026-12-24", "Today"),
+            ("2026-12-23", "Yesterday"),
+            ("2026-12-21", "Mon, 21 Dec"),
+        ] {
+            assert_eq!(day_name(date.parse().unwrap(), today), name);
+        }
+    }
+}

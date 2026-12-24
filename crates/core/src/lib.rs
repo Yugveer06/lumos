@@ -6,10 +6,11 @@
 //! layout in the architecture plan §3.
 
 use api::{
-    ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode, CommandProvider,
-    FileSearchApi, StorageApi, WindowsApi,
+    AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
+    CommandProvider, FileSearchApi, ItemDetail, PageAction, StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
+use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -50,6 +51,7 @@ pub struct HostServices {
     pub clipboard: Rc<dyn ClipboardApi>,
     pub storage: Arc<dyn StorageApi>,
     pub exchange_rates: Arc<ExchangeRates>,
+    pub clipboard_history: Arc<ClipboardHistory>,
 }
 
 pub struct LauncherCore {
@@ -66,6 +68,7 @@ impl LauncherCore {
             clipboard,
             storage,
             exchange_rates,
+            clipboard_history,
         } = services;
         let mut registry = PluginRegistry::new();
 
@@ -76,6 +79,15 @@ impl LauncherCore {
 
         // Results keep registration order, and fuzzy file matches are plentiful
         // enough to bury anything registered after them.
+        registry.register(
+            plugins::clipboard::manifest(),
+            Box::new(ClipboardPlugin::new(
+                clipboard_history,
+                clipboard.clone(),
+                browser.clone(),
+            )),
+        );
+
         let web_manifest = plugins::web_searches::manifest();
         let web_plugin =
             plugins::web_searches::WebSearchesPlugin::new(move |url| browser.open_url(url));
@@ -145,6 +157,7 @@ impl LauncherCore {
                     subtitle: "Command".to_string(),
                     icon: None,
                     keywords: Vec::new(),
+                    section: None,
                     action: String::new(),
                 },
             );
@@ -175,9 +188,15 @@ impl LauncherCore {
     }
 
     #[must_use]
-    pub fn query_view(&self, view: &ListView, text: &str, max_results: usize) -> Vec<Command> {
+    pub fn query_view(
+        &self,
+        view: &ListView,
+        text: &str,
+        filter: usize,
+        max_results: usize,
+    ) -> Vec<Command> {
         self.view_provider(view).map_or_else(Vec::new, |provider| {
-            provider.view_items(&view.command_id, text, max_results)
+            provider.view_items(&view.command_id, text, filter, max_results)
         })
     }
 
@@ -185,6 +204,37 @@ impl LauncherCore {
         self.view_provider(view)
             .ok_or_else(|| CoreError::ItemNotFound(item_id.to_string()))?
             .execute_view_item(&view.command_id, item_id)
+            .map_err(|e| CoreError::Provider(e.to_string()))
+    }
+
+    #[must_use]
+    pub fn page_filters(&self, view: &ListView) -> Vec<String> {
+        self.view_provider(view)
+            .map_or_else(Vec::new, |provider| provider.page_filters(&view.command_id))
+    }
+
+    #[must_use]
+    pub fn view_detail(&self, view: &ListView, item_id: &str) -> Option<ItemDetail> {
+        self.view_provider(view)?
+            .view_detail(&view.command_id, item_id)
+    }
+
+    #[must_use]
+    pub fn view_actions(&self, view: &ListView, item_id: &str) -> Vec<PageAction> {
+        self.view_provider(view).map_or_else(Vec::new, |provider| {
+            provider.view_actions(&view.command_id, item_id)
+        })
+    }
+
+    pub fn run_view_action(
+        &self,
+        view: &ListView,
+        item_id: &str,
+        action_id: &str,
+    ) -> Result<AfterAction, CoreError> {
+        self.view_provider(view)
+            .ok_or_else(|| CoreError::ItemNotFound(item_id.to_string()))?
+            .run_view_action(&view.command_id, item_id, action_id)
             .map_err(|e| CoreError::Provider(e.to_string()))
     }
 
@@ -296,7 +346,7 @@ fn view_match(title: &str, query: &str) -> Option<ViewMatch> {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use api::{ApiError, ClipboardApi, StorageApi};
+    use api::{ApiError, ClipboardApi, ClipboardContent, StorageApi};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -314,10 +364,10 @@ pub(crate) mod test_support {
     }
 
     #[derive(Default)]
-    pub struct MemoryClipboard(pub RefCell<Vec<String>>);
+    pub struct MemoryClipboard(pub RefCell<Vec<ClipboardContent>>);
     impl ClipboardApi for MemoryClipboard {
-        fn set_text(&self, text: &str) -> Result<(), ApiError> {
-            self.0.borrow_mut().push(text.into());
+        fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError> {
+            self.0.borrow_mut().push(content.clone());
             Ok(())
         }
     }
@@ -366,6 +416,7 @@ mod tests {
             clipboard: Rc::new(MemoryClipboard::default()),
             storage: Arc::new(MemoryStorage::default()),
             exchange_rates: Arc::default(),
+            clipboard_history: Arc::default(),
         }
     }
 
@@ -407,11 +458,11 @@ mod tests {
         let view = core.list_view(&id).unwrap();
 
         assert_eq!(
-            titles(&core.query_view(&view, "", 10)),
+            titles(&core.query_view(&view, "", 0, 10)),
             ["Inbox", "Notes on Rust"]
         );
-        assert_eq!(titles(&core.query_view(&view, "", 1)), ["Inbox"]);
-        let found = core.query_view(&view, "rust EDITOR", 10);
+        assert_eq!(titles(&core.query_view(&view, "", 0, 1)), ["Inbox"]);
+        let found = core.query_view(&view, "rust EDITOR", 0, 10);
         assert_eq!(titles(&found), ["Notes on Rust"]);
 
         core.execute_view_item(&view, &found[0].id).unwrap();
@@ -524,11 +575,14 @@ mod tests {
         core.widget_action_ran("note", "copy");
 
         let view = core.list_view("lumos.calculator/history").unwrap();
-        let entries = core.query_view(&view, "", 10);
+        let entries = core.query_view(&view, "", 0, 10);
         assert_eq!(titles(&entries), ["0.333333"]);
         assert_eq!(entries[0].subtitle, "1/3");
         core.execute_view_item(&view, &entries[0].id).unwrap();
-        assert_eq!(*clipboard.0.borrow(), ["0.3333333333"]);
+        assert_eq!(
+            *clipboard.0.borrow(),
+            [api::ClipboardContent::Text("0.3333333333".into())]
+        );
     }
 
     #[test]

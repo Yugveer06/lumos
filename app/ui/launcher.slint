@@ -7,6 +7,7 @@ import { Card } from "components/Card.slint";
 import { Badge } from "components/Badge.slint";
 import { ShortcutBadge } from "components/ShortcutBadge.slint";
 import { Separator } from "components/Separator.slint";
+import { DetailPane, DetailData, PreviewKind } from "components/DetailPane.slint";
 import { ZapIcon } from "components/Icons.slint";
 import { Popover, PopoverItem } from "components/Popover.slint";
 import { WidgetCard, WidgetCardData } from "components/WidgetCard.slint";
@@ -19,6 +20,11 @@ export struct ResultItem {
     icon-key: string,
     icon: image,
     has-icon: bool,
+    icon-name: string,
+    // Set on the first row of a section.
+    section: string,
+    // Offset of the row, including its section heading, in the list.
+    top: length,
 }
 
 export component LauncherWindow inherits Window {
@@ -39,6 +45,13 @@ export component LauncherWindow inherits Window {
     // Title of the open page; empty at the root.
     in property <string> page-title: "";
     in property <[ResultItem]> results: [];
+    in property <length> results-height;
+    in property <bool> has-sections: false;
+    in property <bool> has-detail: false;
+    in property <DetailData> detail;
+    in property <string> filter-title: "";
+    // Title of the action Enter runs; empty for the generic one.
+    in property <string> primary-title: "";
     // -1 selects the widget card, which sits above the first result.
     in-out property <int> selected-index: 0;
     in property <bool> has-widget: false;
@@ -46,7 +59,7 @@ export component LauncherWindow inherits Window {
 
     // Popover state
     in-out property <bool> popover-open: false;
-    in-out property <int> popover-mode: 0; // 1 = Lumos, 2 = Item Actions
+    in-out property <int> popover-mode: 0; // 1 = Lumos, 2 = Item Actions, 3 = Page Filter
     in property <string> popover-header-title: "";
     in property <[PopoverItem]> popover-items: [];
     in-out property <int> popover-selected-index: 0;
@@ -64,6 +77,9 @@ export component LauncherWindow inherits Window {
     callback widget-activated();
     callback escape-pressed();
     callback leave-page();
+    callback open-filter-popover();
+    callback selection-changed();
+    callback control-key(string, bool) -> bool;
     callback drag-window();
 
     callback open-lumos-popover();
@@ -71,11 +87,14 @@ export component LauncherWindow inherits Window {
     callback popover-action-triggered(int, string);
     callback popover-search-changed(int, string);
 
-    private property <length> row-height: LumosTheme.row-height;
+    out property <length> row-height: LumosTheme.row-height;
+    out property <length> section-height: LumosTheme.section-height;
 
     public function move-cursor-to-end() {
         main-input.move-cursor-to-end();
     }
+
+    changed selected-index => { root.selection-changed(); }
 
     function move-selection(delta: int) {
         root.selected-index = clamp(
@@ -94,17 +113,18 @@ export component LauncherWindow inherits Window {
     }
 
     function keep-selected-visible() {
-        if (root.selected-index <= 0) {
+        if (root.selected-index <= 0 || root.selected-index >= root.results.length) {
             list.viewport-y = 0px;
             return;
         }
-        if (list.viewport-height <= list.visible-height) {
+        if (root.results-height <= list.visible-height) {
             list.viewport-y = 0px;
             return;
         }
-        let max-scroll = list.viewport-height - list.visible-height;
-        let sel-top = root.selected-index * root.row-height;
-        let sel-bottom = sel-top + root.row-height;
+        let max-scroll = root.results-height - list.visible-height;
+        let item = root.results[root.selected-index];
+        let sel-top = item.top;
+        let sel-bottom = sel-top + (item.section == "" ? 0px : root.section-height) + root.row-height;
         let current-scroll = -list.viewport-y;
         if (sel-top < current-scroll) {
             list.viewport-y = -sel-top;
@@ -191,6 +211,12 @@ export component LauncherWindow inherits Window {
                     text <=> root.search-text;
                     placeholder: root.page-title == "" ? "Search apps, commands, files..." : root.page-title + "...";
                     input-enabled: !root.popover-open;
+                    has-back: root.page-title != "";
+                    filter-title: root.filter-title;
+
+                    back-clicked => { root.leave-page(); }
+                    filter-clicked => { root.open-filter-popover(); }
+                    control-key(text, shift) => { root.control-key(text, shift) }
 
                     up-pressed => {
                         root.move-selection(-1);
@@ -252,7 +278,7 @@ export component LauncherWindow inherits Window {
                 }
 
                 // Section header (Suggestions / Commands)
-                if root.results.length > 0: Rectangle {
+                if root.results.length > 0 && !root.has-sections: Rectangle {
                     height: 24px;
                     background: transparent;
 
@@ -291,34 +317,65 @@ export component LauncherWindow inherits Window {
                         enabled: !root.popover-open;
                         x: LumosTheme.list-padding;
                         y: LumosTheme.space-1;
-                        width: parent.width - 2 * LumosTheme.list-padding;
+                        width: (root.has-detail ? parent.width * 0.4 : parent.width) - 2 * LumosTheme.list-padding;
                         height: parent.height - 2 * LumosTheme.space-1;
 
-                        for item[index] in root.results: ListItem {
-                            title: item.title;
-                            subtitle: item.subtitle;
-                            icon: item.icon;
-                            has-icon: item.has-icon;
-                            selected: index == root.selected-index;
-
-                            clicked => {
-                                if (!root.popover-open) {
-                                    root.selected-index = index;
-                                }
+                        for item[index] in root.results: VerticalLayout {
+                            if item.section != "": Text {
+                                x: LumosTheme.space-3;
+                                height: root.section-height;
+                                text: item.section;
+                                font-size: LumosTheme.font-xs;
+                                font-weight: 600;
+                                color: LumosTheme.text-muted;
+                                vertical-alignment: center;
                             }
 
-                            double-clicked => {
-                                if (!root.popover-open) {
-                                    root.item-activated(index);
-                                }
-                            }
+                            ListItem {
+                                title: item.title;
+                                subtitle: item.subtitle;
+                                icon: item.icon;
+                                has-icon: item.has-icon;
+                                icon-name: item.icon-name;
+                                selected: index == root.selected-index;
 
-                            right-clicked => {
-                                if (!root.popover-open) {
-                                    root.selected-index = index;
-                                    root.open-actions-popover();
+                                clicked => {
+                                    if (!root.popover-open) {
+                                        root.selected-index = index;
+                                    }
+                                }
+
+                                double-clicked => {
+                                    if (!root.popover-open) {
+                                        root.item-activated(index);
+                                    }
+                                }
+
+                                right-clicked => {
+                                    if (!root.popover-open) {
+                                        root.selected-index = index;
+                                        root.open-actions-popover();
+                                    }
                                 }
                             }
+                        }
+                    }
+
+                    if root.has-detail: Rectangle {
+                        x: parent.width * 0.4;
+                        width: parent.width * 0.6;
+                        height: 100%;
+
+                        Rectangle {
+                            x: 0px;
+                            width: 1px;
+                            background: LumosTheme.border-subtle;
+                        }
+
+                        DetailPane {
+                            width: 100%;
+                            height: 100%;
+                            detail: root.detail;
                         }
                     }
                 }
@@ -358,7 +415,7 @@ export component LauncherWindow inherits Window {
                                     VerticalLayout {
                                         alignment: center;
                                         Text {
-                                            text: "Lumos";
+                                            text: root.page-title == "" ? "Lumos" : root.page-title;
                                             font-size: LumosTheme.font-xs;
                                             font-weight: 500;
                                             color: LumosTheme.text-primary;
@@ -404,7 +461,7 @@ export component LauncherWindow inherits Window {
                                             Text {
                                                 text: root.popover-open && root.popover-mode == 2 && root.popover-primary-title != ""
                                                     ? root.popover-primary-title
-                                                    : (root.selected-index == -1 ? root.widget.primary-title : "Open Command");
+                                                    : (root.selected-index == -1 ? root.widget.primary-title : root.primary-title != "" ? root.primary-title : "Open Command");
                                                 font-size: LumosTheme.font-xs;
                                                 font-weight: 500;
                                                 color: LumosTheme.text-primary;
@@ -503,12 +560,15 @@ export component LauncherWindow inherits Window {
                 x: root.popover-mode == 1
                     ? LumosTheme.list-padding
                     : (parent.width - self.width - LumosTheme.list-padding);
-                y: parent.height - self.height - LumosTheme.footer-height - LumosTheme.space-1;
+                y: root.popover-mode == 3
+                    ? main-input.y + main-input.height
+                    : parent.height - self.height - LumosTheme.footer-height - LumosTheme.space-1;
 
                 header-title: root.popover-header-title;
                 items: root.popover-items;
                 selected-index: root.popover-selected-index;
                 search-text: root.popover-search-text;
+                placeholder: root.popover-mode == 3 ? "Filter by type..." : "Search for actions...";
 
                 action-triggered(id, idx) => {
                     root.popover-action-triggered(root.popover-mode, id);

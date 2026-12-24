@@ -41,7 +41,13 @@ impl CommandProvider for WindowsPlugin {
         Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
-    fn view_items(&self, _command_id: &str, text: &str, max_results: usize) -> Vec<Command> {
+    fn view_items(
+        &self,
+        _command_id: &str,
+        text: &str,
+        _filter: usize,
+        max_results: usize,
+    ) -> Vec<Command> {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         self.windows
             .list_windows()
@@ -58,6 +64,7 @@ impl CommandProvider for WindowsPlugin {
                 subtitle: window.app_name,
                 icon: None,
                 keywords: Vec::new(),
+                section: None,
                 action: window.exec_path,
             })
             .collect()

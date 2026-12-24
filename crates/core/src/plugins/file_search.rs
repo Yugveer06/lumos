@@ -45,12 +45,19 @@ impl api::CommandProvider for FileSearchPlugin {
                 subtitle: file.path.clone(),
                 icon: None,
                 keywords: Vec::new(),
+                section: None,
                 action: file.path,
             })
             .collect()
     }
 
-    fn view_items(&self, _command_id: &str, text: &str, max_results: usize) -> Vec<Command> {
+    fn view_items(
+        &self,
+        _command_id: &str,
+        text: &str,
+        _filter: usize,
+        max_results: usize,
+    ) -> Vec<Command> {
         self.query(text, max_results)
     }
 

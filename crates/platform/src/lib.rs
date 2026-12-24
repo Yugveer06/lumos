@@ -4,6 +4,7 @@
 pub mod windows;
 
 mod error;
+pub mod image;
 pub use error::PlatformError;
 
 use raw_window_handle::RawWindowHandle;
@@ -43,6 +44,20 @@ pub enum WindowBackdrop {
     Mica,
     /// Solid opaque background (system/theme surface fallback).
     Solid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardData {
+    Text(String),
+    Image(image::RgbaImage),
+    Files(Vec<PathBuf>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ClipboardCapture {
+    pub data: ClipboardData,
+    /// Executable of the program that copied it.
+    pub source: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,7 +140,15 @@ pub trait PlatformServices: Send + Sync {
 
     /// Clipboard history monitoring & management
     fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError>;
-    fn set_clipboard_text(&self, text: &str) -> Result<(), PlatformError>;
+    fn set_clipboard(&self, data: &ClipboardData) -> Result<(), PlatformError>;
+    fn set_clipboard_text(&self, text: &str) -> Result<(), PlatformError> {
+        self.set_clipboard(&ClipboardData::Text(text.to_string()))
+    }
+    /// Calls back on a background thread whenever another program or Lumos
+    /// copies something that is not marked private.
+    fn watch_clipboard(&self, on_change: Box<dyn Fn(ClipboardCapture) + Send>);
+    /// Pastes into whichever program takes focus after Lumos hides.
+    fn paste_into_active_app(&self);
 
     /// Window Manager integration
     /// Windows a user would expect in Alt+Tab, front to back, without our own.
@@ -186,9 +209,11 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError> {
                 Ok(None)
             }
-            fn set_clipboard_text(&self, _text: &str) -> Result<(), PlatformError> {
+            fn set_clipboard(&self, _data: &ClipboardData) -> Result<(), PlatformError> {
                 Ok(())
             }
+            fn watch_clipboard(&self, _on_change: Box<dyn Fn(ClipboardCapture) + Send>) {}
+            fn paste_into_active_app(&self) {}
             fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError> {
                 Ok(Vec::new())
             }
