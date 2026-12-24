@@ -141,6 +141,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime.clone(),
         runtime.clone(),
         runtime.clone(),
+        runtime.clone(),
     )));
     CORE_STATE.set(Some(core.clone()));
     RUNTIME_STATE.set(Some(runtime.clone()));
@@ -716,6 +717,9 @@ fn run_action(
         ActionTarget::CopyToClipboard(text) => {
             platform.set_clipboard_text(text).map_err(|e| e.to_string())
         }
+        ActionTarget::OpenUrl(url) => platform
+            .launch_path(std::path::Path::new(url))
+            .map_err(|e| e.to_string()),
         ActionTarget::RunCommand(id) => core.borrow().execute_item(id).map_err(|e| e.to_string()),
         other => Err(format!("unsupported action {other:?}")),
     };

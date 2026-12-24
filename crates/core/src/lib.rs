@@ -6,7 +6,8 @@
 //! layout in the architecture plan §3.
 
 use api::{
-    ApiError, ApplicationsApi, Command, CommandMode, CommandProvider, FileSearchApi, WindowsApi,
+    ApiError, ApplicationsApi, BrowserApi, Command, CommandMode, CommandProvider, FileSearchApi,
+    WindowsApi,
 };
 use std::rc::Rc;
 
@@ -47,6 +48,7 @@ impl LauncherCore {
         runtime: Rc<dyn ApplicationsApi>,
         file_search: Rc<dyn FileSearchApi>,
         windows: Rc<dyn WindowsApi>,
+        browser: Rc<dyn BrowserApi>,
     ) -> Self {
         let mut registry = PluginRegistry::new();
 
@@ -59,15 +61,9 @@ impl LauncherCore {
         let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search);
         registry.register(file_manifest, Box::new(file_plugin));
 
-        // Web searches — fallback commands; launcher currently no-ops on execute
-        // (Phase 3b will wire platform BrowserApi / `launch_path`).
         let web_manifest = plugins::web_searches::manifest();
-        let web_plugin = plugins::web_searches::WebSearchesPlugin::new(|url| {
-            // Phase 3a stub: in real host, `platform.reveal`/`launch_path` opens URL.
-            // Keep clippy clean by touching `url`.
-            let _ = url;
-            Ok(())
-        });
+        let web_plugin =
+            plugins::web_searches::WebSearchesPlugin::new(move |url| browser.open_url(url));
         registry.register(web_manifest, Box::new(web_plugin));
 
         registry.register(
@@ -298,11 +294,21 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct MockBrowser(RefCell<Vec<String>>);
+    impl BrowserApi for MockBrowser {
+        fn open_url(&self, url: &str) -> Result<(), ApiError> {
+            self.0.borrow_mut().push(url.to_string());
+            Ok(())
+        }
+    }
+
     fn core() -> LauncherCore {
         LauncherCore::new(
             Rc::new(MockApps),
             Rc::new(MockFiles),
             Rc::new(MockWindows::default()),
+            Rc::new(MockBrowser::default()),
         )
     }
 
@@ -332,7 +338,12 @@ mod tests {
     #[test]
     fn window_page_filters_and_activates_through_its_own_plugin() {
         let windows = Rc::new(MockWindows::default());
-        let core = LauncherCore::new(Rc::new(MockApps), Rc::new(MockFiles), windows.clone());
+        let core = LauncherCore::new(
+            Rc::new(MockApps),
+            Rc::new(MockFiles),
+            windows.clone(),
+            Rc::new(MockBrowser::default()),
+        );
         let id = core.query("switch", 10)[0].id.clone();
         let view = core.list_view(&id).unwrap();
 
@@ -347,6 +358,37 @@ mod tests {
         core.execute_view_item(&view, &found[0].id).unwrap();
         assert_eq!(*windows.0.borrow(), [9]);
         assert!(core.execute_view_item(&view, "not a window").is_err());
+    }
+
+    #[test]
+    fn web_search_results_open_in_the_browser() {
+        let browser = Rc::new(MockBrowser::default());
+        let core = LauncherCore::new(
+            Rc::new(EmptyApps),
+            Rc::new(MockFiles),
+            Rc::new(MockWindows::default()),
+            browser.clone(),
+        );
+        let results = core.query("google", 10);
+        assert_eq!(titles(&results), ["Google Search"]);
+        core.execute_item(&results[0].id).unwrap();
+        assert_eq!(
+            *browser.0.borrow(),
+            ["https://www.google.com/search?q=google"]
+        );
+    }
+
+    struct EmptyApps;
+    impl ApplicationsApi for EmptyApps {
+        fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
+            Ok(Vec::new())
+        }
+        fn search_apps(&self, _: &str, _: usize) -> Result<Vec<api::AppInfo>, ApiError> {
+            Ok(Vec::new())
+        }
+        fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
+            Err(ApiError::ItemNotFound(app_id.to_string()))
+        }
     }
 
     #[test]

@@ -71,6 +71,11 @@ pub struct FileInfo {
     pub modified_secs: u64,
 }
 
+pub trait BrowserApi {
+    /// Open `url` in the default browser.
+    fn open_url(&self, url: &str) -> Result<(), ApiError>;
+}
+
 /// Open top-level windows of other applications.
 pub trait WindowsApi {
     /// Most recently used first.

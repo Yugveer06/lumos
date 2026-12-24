@@ -10,12 +10,18 @@
 //! Phase 1 is single-threaded (UI thread), so `RefCell` interior mutability
 //! is acceptable; the api traits are `Send`-only for that reason.
 
-use api::{ApiError, FileInfo, FileSearchApi, LauncherSystemApi, WindowInfo, WindowsApi};
+use api::{
+    ApiError, BrowserApi, FileInfo, FileSearchApi, LauncherSystemApi, WindowInfo, WindowsApi,
+};
 pub use api::{AppInfo, ApplicationsApi};
 use indexer::{AppCache, FileIndexer};
 use platform::{DiscoveredApp, KnownFolder, PlatformServices, create_platform_services};
 use search::{SearchEngine, SearchItem};
-use std::{cell::RefCell, path::PathBuf, sync::Arc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
 /// the search engines and app table live behind `RefCell`.
@@ -255,6 +261,14 @@ impl FileSearchApi for LumosRuntime {
         }
         self.platform
             .launch_path(&PathBuf::from(path))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl BrowserApi for LumosRuntime {
+    fn open_url(&self, url: &str) -> Result<(), ApiError> {
+        self.platform
+            .launch_path(Path::new(url))
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }

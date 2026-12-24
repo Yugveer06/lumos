@@ -1,5 +1,6 @@
 //! `lumos.file-search` built-in plugin.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use crate::plugins::plugin_manifest_from_toml;
@@ -54,6 +55,9 @@ impl api::CommandProvider for FileSearchPlugin {
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        if !Path::new(command_id).is_absolute() {
+            return Err(ApiError::ItemNotFound(command_id.to_string()));
+        }
         self.runtime.open_file(command_id)
     }
 }
