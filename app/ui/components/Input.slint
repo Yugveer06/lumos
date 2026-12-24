@@ -71,7 +71,7 @@ export component Input inherits FocusScope {
             }
 
             input := TextInput {
-                text: root.text;
+                text <=> root.text;
                 font-size: LumosTheme.font-lg;
                 font-weight: 400;
                 color: LumosTheme.text-primary;
@@ -97,7 +97,6 @@ export component Input inherits FocusScope {
 
                 edited => {
                     if (root.input-enabled) {
-                        root.text = self.text;
                         root.edited(self.text);
                     }
                 }

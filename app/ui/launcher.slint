@@ -161,7 +161,7 @@ export component LauncherWindow inherits Window {
 
                 // Search input
                 main-input := Input {
-                    text: root.search-text;
+                    text <=> root.search-text;
                     placeholder: "Search apps, commands, files...";
                     input-enabled: !root.popover-open;
 
@@ -189,7 +189,6 @@ export component LauncherWindow inherits Window {
 
                     edited(t) => {
                         if (!root.popover-open) {
-                            root.search-text = t;
                             root.query-changed(t);
                             root.keep-selected-visible();
                         }
