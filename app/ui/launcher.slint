@@ -7,6 +7,7 @@ import { Card } from "components/Card.slint";
 import { Badge } from "components/Badge.slint";
 import { ShortcutBadge } from "components/ShortcutBadge.slint";
 import { Separator } from "components/Separator.slint";
+import { ZapIcon } from "components/Icons.slint";
 import { Popover, PopoverItem } from "components/Popover.slint";
 import { WidgetCard, WidgetCardData } from "components/WidgetCard.slint";
 
@@ -339,11 +340,8 @@ export component LauncherWindow inherits Window {
 
                                     VerticalLayout {
                                         alignment: center;
-                                        Text {
-                                            text: "⚡";
-                                            font-size: LumosTheme.font-xs;
-                                            color: LumosTheme.accent;
-                                            vertical-alignment: center;
+                                        ZapIcon {
+                                            colorize: LumosTheme.accent;
                                         }
                                     }
                                     VerticalLayout {
