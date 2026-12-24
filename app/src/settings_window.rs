@@ -566,8 +566,10 @@ impl State {
             .value(settings.hotkey(&command.id))
             .checked(settings.is_command_enabled(&command.id));
             row.view.alias = settings.alias(&command.id).into();
-            row.view.has_hotkey =
-                matches!(command.mode, CommandMode::ListView | CommandMode::FormView);
+            row.view.has_hotkey = matches!(
+                command.mode,
+                CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
+            );
             rows.push(row);
         }
 
@@ -905,6 +907,7 @@ fn is_configurable(command: &CommandManifest) -> bool {
     matches!(
         command.mode,
         CommandMode::ListView
+            | CommandMode::GridView
             | CommandMode::FormView
             | CommandMode::NoView
             | CommandMode::WebSearch
@@ -929,6 +932,7 @@ fn icon_name(manifest: &PluginManifest) -> String {
         "lumos.applications" => "app",
         "lumos.calculator" => "calculator",
         "lumos.clipboard" => "clipboard",
+        "lumos.emoji" => "emoji",
         "lumos.file-search" => "text-file",
         "lumos.quicklinks" => "link",
         "lumos.snippets" => "snippet",

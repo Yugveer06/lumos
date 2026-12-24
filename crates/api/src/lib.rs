@@ -47,6 +47,7 @@ pub struct Command {
     /// One or two words for what it is, such as `App`.
     #[serde(default)]
     pub kind: String,
+    /// Name of an icon. On a `GridView` page, the text the tile shows.
     pub icon: Option<String>,
     pub keywords: Vec<String>,
     /// Rows of one section must be adjacent; its name heads the first.
@@ -174,13 +175,13 @@ pub trait CommandProvider {
         self.execute(command_id)
     }
 
-    /// Choices that narrow the page of a `ListView` command. The first is the
+    /// Choices that narrow the page of a `ListView` or `GridView` command. The first is the
     /// default and shows everything.
     fn page_filters(&self, _command_id: &str) -> Vec<String> {
         Vec::new()
     }
 
-    /// Items of the page opened by a `ListView` command, narrowed by `text` and
+    /// Items of the page opened by such a command, narrowed by `text` and
     /// the position of the chosen [`Self::page_filters`] entry.
     fn view_items(
         &self,

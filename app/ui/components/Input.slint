@@ -15,6 +15,9 @@ export component SearchBar inherits Rectangle {
     callback accepted();
     // Rows to go, and whether to continue at the other end.
     callback moved(int, bool);
+    // Tiles to go, where there is anything to the side.
+    callback moved-across(int);
+    in property <bool> has-tiles: false;
     callback escaped();
     callback backspace-on-empty();
     callback mark-clicked();
@@ -88,6 +91,12 @@ export component SearchBar inherits Rectangle {
                     } else if (event.text == Key.DownArrow) {
                         root.moved(1, true);
                         return accept;
+                    } else if (root.has-tiles && event.text == Key.LeftArrow && !event.modifiers.control && !event.modifiers.shift) {
+                        root.moved-across(-1);
+                        return accept;
+                    } else if (root.has-tiles && event.text == Key.RightArrow && !event.modifiers.control && !event.modifiers.shift) {
+                        root.moved-across(1);
+                        return accept;
                     } else if (event.text == Key.PageUp) {
                         root.moved(-8, false);
                         return accept;
@@ -106,10 +115,10 @@ export component SearchBar inherits Rectangle {
                     } else if (event.text == Key.Backspace && self.text == "") {
                         root.backspace-on-empty();
                         return accept;
-                    } else if (event.text == Key.Tab && root.tabs.length > 0) {
+                    } else if (event.text == Key.Tab && !event.modifiers.shift && root.tabs.length > 0) {
                         root.tab-chosen(mod(root.tab + 1, root.tabs.length));
                         return accept;
-                    } else if (event.text == Key.Backtab && root.tabs.length > 0) {
+                    } else if ((event.text == Key.Tab || event.text == Key.Backtab) && root.tabs.length > 0) {
                         root.tab-chosen(mod(root.tab + root.tabs.length - 1, root.tabs.length));
                         return accept;
                     }

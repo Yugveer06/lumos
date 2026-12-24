@@ -1,6 +1,7 @@
 //! The root search and the pages opened from it: what they show, and what
 //! happens to the selected item.
 
+use crate::grid;
 use crate::page::{self, FormTarget};
 use crate::{
     Action, CORE_STATE, Detail, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest, LARGE_ICON_SIZE,
@@ -96,6 +97,8 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
         }
     });
     results.on_open_actions(on(Palette::open_actions_menu));
+    results.on_neighbor(grid::neighbor);
+    results.on_page(grid::page);
     window.on_open_lumos_menu(on(|_, window| open_lumos_menu(window)));
     window.on_selection_changed(on(|palette, window| {
         refresh_selected(window, &palette.core);
@@ -216,7 +219,12 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     let (commands, tabs) = {
         let core = core.borrow();
         if let Some(view) = current_page() {
-            let commands = core.query_view(&view, query, filter, MAX_PAGE_ITEMS);
+            let max_items = if view.is_grid {
+                usize::MAX
+            } else {
+                MAX_PAGE_ITEMS
+            };
+            let commands = core.query_view(&view, query, filter, max_items);
             WIDGET.set(None);
             (commands, core.page_filters(&view))
         } else {
@@ -244,10 +252,20 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
         .into_iter()
         .map(|command| result_item(command, &query))
         .collect();
-    lay_out(window, &mut items);
+    let is_grid = is_grid_open();
+    results.set_is_grid(is_grid);
+    if is_grid {
+        grid::lay_out(window, &items);
+    } else {
+        lay_out(window, &mut items);
+    }
     results.set_items(ModelRc::new(VecModel::from(items)));
     results.set_selected(0);
     refresh_selected(window, core);
+}
+
+fn is_grid_open() -> bool {
+    current_page().is_some_and(|view| view.is_grid)
 }
 
 fn show_empty_hint(window: &LauncherWindow, query: &str) {
@@ -395,6 +413,8 @@ fn selected_item(window: &LauncherWindow) -> Option<ResultItem> {
 /// Brings everything that depends on the selected item up to date.
 pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
     let results = window.global::<Results>();
+    let selected = usize::try_from(results.get_selected()).unwrap_or(0);
+    results.set_selected_row(grid::row_of(selected) as i32);
     let Some(item) = selected_item(window) else {
         results.set_actions(ModelRc::default());
         return;

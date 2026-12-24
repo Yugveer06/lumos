@@ -3,7 +3,7 @@ import { LumosTheme, LayoutKind } from "tokens.slint";
 export { LumosTheme, LayoutKind }
 export { SettingsWindow } from "settings.slint";
 import { SearchBar } from "components/Input.slint";
-import { Results, SideView, BestMatch, Columns } from "components/Results.slint";
+import { Results, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
 export { Results }
 import { FormPage, FormInput } from "components/FormPage.slint";
 import { Popover } from "components/Popover.slint";
@@ -136,13 +136,20 @@ export component LauncherWindow inherits Window {
                     root.notice = "";
                     let last = max(Results.items.length - 1, 0);
                     let target = Results.selected + delta;
-                    if (wraps && target < 0) {
+                    if (Results.is-grid && abs(delta) <= 8) {
+                        Results.selected = Results.neighbor(Results.selected, 0, wraps ? delta : Results.page(delta / 8));
+                    } else if (wraps && target < 0) {
                         Results.selected = last;
                     } else if (wraps && target > last) {
                         Results.selected = 0;
                     } else {
                         Results.selected = clamp(target, 0, last);
                     }
+                }
+                has-tiles: Results.is-grid && !root.form-open;
+                moved-across(delta) => {
+                    root.notice = "";
+                    Results.selected = Results.neighbor(Results.selected, delta, 0);
                 }
                 escaped => { root.escape(); }
                 backspace-on-empty => { root.leave-page(); }
@@ -203,9 +210,10 @@ export component LauncherWindow inherits Window {
                         }
                     }
 
-                    if !root.form-open && LumosTheme.layout == LayoutKind.side-view: SideView { }
-                    if !root.form-open && LumosTheme.layout == LayoutKind.best-match: BestMatch { }
-                    if !root.form-open && LumosTheme.layout == LayoutKind.columns: Columns { }
+                    if !root.form-open && Results.is-grid: Grid { }
+                    if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.side-view: SideView { }
+                    if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.best-match: BestMatch { }
+                    if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.columns: Columns { }
                 }
             }
 
@@ -266,7 +274,7 @@ export component LauncherWindow inherits Window {
         if root.has-menu: Popover {
             x: root.menu == MenuKind.lumos ? 8px : parent.width - self.width - 8px;
             y: root.menu == MenuKind.lumos ? 42px - self.lift
-                : self.lift + parent.height - self.height - (LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 38px : 78px));
+                : self.lift + parent.height - self.height - (Results.is-grid ? 38px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 38px : 78px));
             placeholder: "Find an action";
             actions: root.menu-actions;
             selected <=> root.menu-selected;

@@ -38,12 +38,13 @@ pub use settings::PluginSettings;
 const PARTIAL_COMMAND_POSITION: usize = 3;
 const MAX_RECENT: usize = 8;
 
-/// A page opened by a `ListView` or `FormView` command.
+/// A page opened by a `ListView`, `GridView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListView {
     plugin_id: String,
     command_id: String,
     pub title: String,
+    pub is_grid: bool,
 }
 
 /// Which results the root search shows.
@@ -130,6 +131,14 @@ impl LauncherCore {
             clipboard.clone(),
         );
         registry.register(snippets_manifest, Box::new(snippets_plugin));
+
+        let emoji_manifest = plugins::emoji::manifest();
+        let emoji_plugin = plugins::emoji::EmojiPlugin::new(
+            storage.clone(),
+            PluginSettings::new(settings.clone(), &emoji_manifest),
+            clipboard.clone(),
+        );
+        registry.register(emoji_manifest, Box::new(emoji_plugin));
 
         // Built-in plugins (Phase 3a) — manifests embedded via include_str!().
         let apps_manifest = plugins::applications::manifest();
@@ -288,6 +297,7 @@ impl LauncherCore {
                 plugin_id: id.clone(),
                 command_id: page.id.clone(),
                 title: page.title.clone(),
+                is_grid: false,
             };
             Some((view, key.to_string()))
         })
@@ -367,9 +377,10 @@ impl LauncherCore {
                     plugin_id: plugin.manifest.id.clone(),
                     command_id: command.id.clone(),
                     title: command.title.clone(),
+                    is_grid: command.mode == CommandMode::GridView,
                 };
                 let activation = match command.mode {
-                    CommandMode::ListView => Activation::Page(view()),
+                    CommandMode::ListView | CommandMode::GridView => Activation::Page(view()),
                     CommandMode::FormView => Activation::Form(view()),
                     CommandMode::NoView => Activation::Run,
                     _ => return None,

@@ -50,7 +50,27 @@ export struct Detail {
     facts: [Fact],
 }
 
+export struct GridTile {
+    text: string,
+    font: string,
+}
+
+export struct GridRow {
+    // Offset of the row, including its section heading.
+    top: length,
+    // Position of the first tile among all items.
+    first: int,
+    // Set on the first row of a section.
+    section: string,
+    section-size: int,
+    tiles: [GridTile],
+}
+
 export global Results {
+    // Items are tiles in rows instead of a list.
+    in property <bool> is-grid;
+    in property <[GridRow]> grid-rows;
+    in property <int> selected-row;
     in property <[ResultItem]> items;
     in property <length> height;
     in-out property <int> selected;
@@ -63,6 +83,10 @@ export global Results {
     callback activate(int);
     callback run-action(string);
     callback open-actions();
+    // The tile so many tiles across or rows down from one.
+    pure callback neighbor(int, int, int) -> int;
+    // Rows in a page, up or down.
+    pure callback page(int) -> int;
 }
 
 component ItemIcon inherits Rectangle {
@@ -477,6 +501,152 @@ export component SideView inherits Rectangle {
     }
 }
 
+component ActionBar inherits Rectangle {
+    // Shown before the actions, which then move to the end.
+    in property <string> title;
+    height: 32px;
+    background: LumosTheme.layer;
+    Line { y: 0px; }
+
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 16px;
+        if root.title != "": Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.title;
+            color: LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        for action[index] in Results.actions: HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 7px;
+            Text {
+                text: action.title;
+                font-size: LumosTheme.small;
+                color: LumosTheme.text-secondary;
+                vertical-alignment: center;
+                TouchArea { clicked => { Results.run-action(action.id); } }
+            }
+            Keys { keys: action.keys; }
+        }
+        if root.title == "": Rectangle { }
+    }
+}
+
+// Tiles look the same in every layout.
+export component Grid inherits Rectangle {
+    in property <int> columns: 10;
+    property <length> tile-width: (list.width - (root.columns - 1) * LumosTheme.tile-gap) / root.columns;
+    property <length> step: root.tile-width + LumosTheme.tile-gap;
+    property <GridRow> current: Results.grid-rows[Results.selected-row];
+
+    property <int> selected-row: Results.selected-row;
+    property <[GridRow]> rows: Results.grid-rows;
+    changed selected-row => { root.show-selected(); }
+    changed rows => { root.show-selected(); }
+
+    function show-selected() {
+        let hidden = max(0px, Results.height - list.visible-height);
+        let top = root.current.top;
+        let bottom = top + (root.current.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.tile-height + LumosTheme.tile-gap;
+        if (top < -list.viewport-y) {
+            list.viewport-y = -top;
+        } else if (bottom > list.visible-height - list.viewport-y) {
+            list.viewport-y = list.visible-height - bottom;
+        }
+        list.viewport-y = max(list.viewport-y, -hidden);
+    }
+
+    if Results.items.length == 0: Nothing { }
+
+    list := ScrollView {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: parent.height - 32px;
+        enabled: Results.interactive;
+        viewport-width: self.width;
+        viewport-height: max(self.visible-height, Results.height);
+
+        for row in Results.grid-rows: Rectangle {
+            property <length> heading: row.section == "" ? 0px : LumosTheme.section-height;
+            x: 0px;
+            y: row.top;
+            width: list.width;
+            height: self.heading + LumosTheme.tile-height;
+
+            if self.y + self.height > -list.viewport-y && self.y < list.visible-height - list.viewport-y: Rectangle {
+                if row.section != "": HorizontalLayout {
+                    x: 1px;
+                    y: 0px;
+                    height: LumosTheme.section-height;
+                    alignment: start;
+                    spacing: 7px;
+                    Caption { text: row.section; }
+                    Caption {
+                        text: row.section-size;
+                        font-weight: 400;
+                        color: LumosTheme.text-muted;
+                    }
+                }
+                for tile[column] in row.tiles: Rectangle {
+                    x: column * root.step;
+                    y: heading;
+                    width: root.tile-width;
+                    height: LumosTheme.tile-height;
+                    border-radius: LumosTheme.radius;
+                    background: touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+
+                    Text {
+                        text: tile.text;
+                        font-family: tile.font;
+                        font-size: 26px;
+                        color: LumosTheme.text;
+                    }
+
+                    touch := TouchArea {
+                        clicked => {
+                            if (Results.interactive) {
+                                Results.activate(row.first + column);
+                            }
+                        }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && Results.interactive) {
+                                Results.selected = row.first + column;
+                                Results.open-actions();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // One highlight that slides from tile to tile.
+        if Results.items.length > 0: Rectangle {
+            x: (Results.selected - root.current.first) * root.step;
+            y: root.current.top + (root.current.section == "" ? 0px : LumosTheme.section-height);
+            width: root.tile-width;
+            height: LumosTheme.tile-height;
+            border-radius: LumosTheme.radius;
+            border-width: 1.5px;
+            border-color: LumosTheme.selection-edge;
+            background: LumosTheme.selection;
+            animate x, y {
+                duration: LumosTheme.quick;
+                easing: ease-out;
+            }
+        }
+    }
+
+    ActionBar {
+        y: parent.height - self.height;
+        title: Results.items.length > 0 ? Results.detail.title : "";
+    }
+}
+
 export component BestMatch inherits Rectangle {
     property <ResultItem> best: Results.items[0];
     property <bool> is-answer: Results.selected == 0 && Results.detail.hero == HeroKind.answer;
@@ -560,30 +730,7 @@ export component BestMatch inherits Rectangle {
         shows-subtitle: true;
     }
 
-    Rectangle {
-        y: parent.height - 32px;
-        height: 32px;
-        background: LumosTheme.layer;
-        Line { y: 0px; }
-
-        HorizontalLayout {
-            padding-left: 13px;
-            padding-right: 13px;
-            spacing: 16px;
-            for action[index] in Results.actions: HorizontalLayout {
-                spacing: 7px;
-                Text {
-                    text: action.title;
-                    font-size: LumosTheme.small;
-                    color: LumosTheme.text-secondary;
-                    vertical-alignment: center;
-                    TouchArea { clicked => { Results.run-action(action.id); } }
-                }
-                Keys { keys: action.keys; }
-            }
-            Rectangle { }
-        }
-    }
+    ActionBar { y: parent.height - self.height; }
 }
 
 export component Columns inherits Rectangle {

@@ -11,6 +11,7 @@ export component KindIcon inherits Image {
     image-fit: contain;
     source: root.name == "link" ? @image-url("../../assets/icons/link.svg")
         : root.name == "snippet" ? @image-url("../../assets/icons/snippet.svg")
+        : root.name == "emoji" ? @image-url("../../assets/icons/emoji.svg")
         : root.name == "command" ? @image-url("../../assets/icons/command.svg")
         : root.name == "calculator" ? @image-url("../../assets/icons/calculator.svg")
         : root.name == "clipboard" ? @image-url("../../assets/icons/clipboard.svg")
