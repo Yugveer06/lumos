@@ -22,6 +22,7 @@ pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
 mod settings;
+mod stored;
 
 pub use diagnostic::{DiagnosticProvider, DiagnosticStat};
 pub use error::CoreError;
@@ -83,7 +84,7 @@ impl LauncherCore {
         } = services;
         let mut registry = PluginRegistry::new();
 
-        // First, because only the name or alias of a quicklink finds it here.
+        // First, because only the name or alias of these finds them here.
         let quicklinks_manifest = plugins::quicklinks::manifest();
         let quicklinks_plugin = plugins::quicklinks::QuicklinksPlugin::new(
             storage.clone(),
@@ -92,6 +93,14 @@ impl LauncherCore {
             browser.clone(),
         );
         registry.register(quicklinks_manifest, Box::new(quicklinks_plugin));
+
+        let snippets_manifest = plugins::snippets::manifest();
+        let snippets_plugin = plugins::snippets::SnippetsPlugin::new(
+            storage.clone(),
+            PluginSettings::new(settings.clone(), &snippets_manifest),
+            clipboard.clone(),
+        );
+        registry.register(snippets_manifest, Box::new(snippets_plugin));
 
         // Built-in plugins (Phase 3a) — manifests embedded via include_str!().
         let apps_manifest = plugins::applications::manifest();
@@ -360,10 +369,10 @@ impl LauncherCore {
             .map(|plugin| plugin.provider.as_ref())
     }
 
-    pub fn execute_item(&self, id: &str) -> Result<(), CoreError> {
+    pub fn execute_item(&self, id: &str) -> Result<AfterAction, CoreError> {
         for plugin in self.registry.plugins() {
-            match plugin.provider.execute(id) {
-                Ok(()) => return Ok(()),
+            match plugin.provider.run(id) {
+                Ok(after) => return Ok(after),
                 Err(ApiError::ItemNotFound(_)) => {}
                 Err(e) => return Err(CoreError::Provider(e.to_string())),
             }
@@ -864,7 +873,7 @@ mod tests {
         let entries = core.query_view(&view, "", 0, 10);
         assert_eq!(titles(&entries), ["0.333333"]);
         assert_eq!(entries[0].subtitle, "1/3");
-        core.execute_view_item(&view, &entries[0].id).unwrap();
+        core.run_view_action(&view, &entries[0].id, "copy").unwrap();
         assert_eq!(
             *clipboard.0.borrow(),
             [api::ClipboardContent::Text("0.3333333333".into())]

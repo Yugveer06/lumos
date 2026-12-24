@@ -9,6 +9,8 @@ pub mod calculator;
 pub mod clipboard;
 pub mod file_search;
 pub mod quicklinks;
+pub mod snippets;
 pub mod system;
+mod user_items;
 pub mod web_searches;
 pub mod windows;

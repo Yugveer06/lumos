@@ -23,7 +23,7 @@ has_reset = true
 key = "max_entries"
 type = "Select"
 label = "History Size"
-description = "The oldest entries are removed first. History is cleared when Lumos closes"
+description = "The oldest entries are removed first. History is cleared when Lumos closes, except pinned entries"
 default = "200"
 options = [
   { value = "50", label = "50 Entries" },

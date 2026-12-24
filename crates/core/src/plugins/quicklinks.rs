@@ -1,19 +1,20 @@
 //! `lumos.quicklinks` built-in plugin: links, folders and files opened by name.
 
-mod store;
 mod target;
 
 use crate::placeholder::{PlaceholderContext, PlaceholderResolver};
 use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::user_items::{
+    ItemKind, UserItem, UserItems, action, alias_field, field, rejected,
+};
 use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, BrowserApi, ClipboardApi, Command, CommandProvider, Form, FormError,
-    FormField, PageAction, PluginManifest, SettingsFieldType, StorageApi,
+    PageAction, PluginManifest, StorageApi,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use store::{Quicklink, Store};
 
 pub const MANIFEST_TOML: &str = include_str!("quicklinks/plugin.toml");
 
@@ -28,8 +29,7 @@ pub fn manifest() -> PluginManifest {
 }
 
 pub struct QuicklinksPlugin {
-    store: Store,
-    settings: PluginSettings,
+    items: UserItems,
     clipboard: Rc<dyn ClipboardApi>,
     browser: Rc<dyn BrowserApi>,
 }
@@ -42,20 +42,23 @@ impl QuicklinksPlugin {
         clipboard: Rc<dyn ClipboardApi>,
         browser: Rc<dyn BrowserApi>,
     ) -> Self {
+        let kind = ItemKind {
+            plugin_id: ID,
+            storage_key: "quicklinks",
+            words_token: "query",
+        };
         Self {
-            store: Store::open(storage),
-            settings,
+            items: UserItems::open(kind, storage, settings),
             clipboard,
             browser,
         }
     }
 
-    fn open(&self, quicklink: &Quicklink, query: &str) -> Result<(), ApiError> {
-        let tokens = PlaceholderResolver::tokens(&quicklink.link);
-        let copied = tokens.iter().any(|token| token == "clipboard");
+    fn open(&self, quicklink: &UserItem, query: &str) -> Result<(), ApiError> {
+        let copied = quicklink.has_token("clipboard");
         let copied = copied.then(|| self.clipboard.text()).flatten();
         let value = |text: &str| {
-            if target::is_path(&quicklink.link) {
+            if target::is_path(&quicklink.text) {
                 text.trim().to_string()
             } else {
                 PlaceholderResolver::percent_encode_query(text.trim())
@@ -67,40 +70,24 @@ impl QuicklinksPlugin {
             ..PlaceholderContext::default()
         };
         self.browser
-            .open_url(&PlaceholderResolver::resolve(&quicklink.link, &context))
+            .open_url(&PlaceholderResolver::resolve(&quicklink.text, &context))
     }
 
-    /// Checks everything before anything is stored.
-    fn save(&self, id: Option<u64>, values: &HashMap<String, String>) -> Result<String, FormError> {
-        let value = |field: &str| values.get(field).map_or("", |value| value.trim());
-        let reject = |field: &str, message: String| FormError {
-            field_id: field.to_string(),
-            message,
+    fn command(&self, quicklink: &UserItem) -> Command {
+        let hint = if self.items.takes_words(quicklink) {
+            "Quicklink · Type your text after the name"
+        } else {
+            "Quicklink"
         };
-        let (name, alias) = (value("name"), value("alias"));
-        if name.is_empty() {
-            return Err(reject("name", "Enter a name".to_string()));
+        Command {
+            id: quicklink.key(),
+            title: quicklink.name.clone(),
+            subtitle: hint.to_string(),
+            icon: Some("link".to_string()),
+            keywords: Vec::new(),
+            section: None,
+            action: target::shown(&quicklink.text),
         }
-        let link = target::parse(value("link")).map_err(|message| reject("link", message))?;
-        for other in self.store.all() {
-            if Some(other.id) == id {
-                continue;
-            }
-            if same(&other.name, name) {
-                let message = "Another quicklink has this name".to_string();
-                return Err(reject("name", message));
-            }
-            if !alias.is_empty() && same(&self.settings.alias(&other.key()), alias) {
-                let message = format!("{} already uses this alias", other.name);
-                return Err(reject("alias", message));
-            }
-        }
-        let saved = self
-            .store
-            .save(id, name, &link)
-            .map_err(|e| reject("name", format!("Could not save it: {e}")))?;
-        self.settings.set_alias(&saved.key(), alias);
-        Ok(name.to_string())
     }
 }
 
@@ -115,52 +102,31 @@ impl CommandProvider for QuicklinksPlugin {
 
     /// Quicklinks addressed by name or alias, with the words to fill in.
     fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
-        let text = text.trim();
-        let mut found: Vec<(usize, Command)> = self
-            .store
-            .all()
-            .into_iter()
-            .filter(|quicklink| {
-                takes_query(quicklink) && self.settings.is_command_enabled(&quicklink.key())
+        let found = self.items.addressed(text, max_results).into_iter();
+        found
+            .map(|(quicklink, id, words)| Command {
+                id,
+                subtitle: format!("Quicklink with \"{words}\""),
+                ..self.command(&quicklink)
             })
-            .filter_map(|quicklink| {
-                let alias = self.settings.alias(&quicklink.key());
-                let (length, words) = words_after(text, &quicklink.name)
-                    .map(|words| (quicklink.name.len(), words))
-                    .or_else(|| Some((alias.len(), words_after(text, &alias)?)))?;
-                let command = Command {
-                    id: format!("{ID}/{}/{words}", quicklink.id),
-                    subtitle: format!("Quicklink with \"{words}\""),
-                    ..command(&quicklink)
-                };
-                Some((length, command))
-            })
-            .collect();
-        found.sort_by_key(|(length, _)| std::cmp::Reverse(*length));
-        found.truncate(max_results);
-        found.into_iter().map(|(_, command)| command).collect()
+            .collect()
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        let not_found = || ApiError::ItemNotFound(command_id.to_string());
-        let item = command_id
-            .strip_prefix(ID)
-            .and_then(|rest| rest.strip_prefix('/'))
-            .ok_or_else(not_found)?;
-        let (id, query) = item.split_once('/').unwrap_or((item, ""));
-        self.open(&self.store.find(id).ok_or_else(not_found)?, query)
+        let (quicklink, words) = self.items.parse_id(command_id)?;
+        self.open(&quicklink, words)
     }
 
     fn user_commands(&self) -> Vec<Command> {
-        let all = self.store.all();
-        all.iter().map(command).collect()
+        let all = self.items.all();
+        all.iter()
+            .map(|quicklink| self.command(quicklink))
+            .collect()
     }
 
     fn takes_query(&self, command_id: &str) -> bool {
-        self.store
-            .find(command_id)
-            .as_ref()
-            .is_some_and(takes_query)
+        let quicklink = self.items.find(command_id);
+        quicklink.is_some_and(|quicklink| self.items.takes_words(&quicklink))
     }
 
     fn view_items(
@@ -170,8 +136,7 @@ impl CommandProvider for QuicklinksPlugin {
         _filter: usize,
         max_results: usize,
     ) -> Vec<Command> {
-        let quicklinks = self.store.all();
-        if quicklinks.is_empty() {
+        if self.items.all().is_empty() {
             return vec![Command {
                 id: NEW_ITEM.to_string(),
                 title: "Create Quicklink".to_string(),
@@ -182,28 +147,17 @@ impl CommandProvider for QuicklinksPlugin {
                 action: String::new(),
             }];
         }
-        let text = text.trim().to_lowercase();
-        quicklinks
+        let found = self.items.matching(text, max_results);
+        found
             .iter()
-            .filter(|quicklink| {
-                quicklink.name.to_lowercase().contains(&text)
-                    || quicklink.link.to_lowercase().contains(&text)
-                    || self.settings.alias(&quicklink.key()).to_lowercase() == text
-            })
-            .take(max_results)
             .map(|quicklink| Command {
-                subtitle: quicklink.link.clone(),
-                ..command(quicklink)
+                subtitle: quicklink.text.clone(),
+                ..self.command(quicklink)
             })
             .collect()
     }
 
     fn view_actions(&self, _command_id: &str, item_id: &str) -> Vec<PageAction> {
-        let action = |id: &str, title: &str, shortcut: &str| PageAction {
-            id: id.to_string(),
-            title: title.to_string(),
-            shortcut: shortcut.to_string(),
-        };
         if item_id == NEW_ITEM {
             return vec![action("create", "Create Quicklink", "Enter")];
         }
@@ -226,9 +180,9 @@ impl CommandProvider for QuicklinksPlugin {
             return Ok(AfterAction::Create);
         }
         let not_found = || ApiError::ItemNotFound(item_id.to_string());
-        let quicklink = self.store.find(item_id).ok_or_else(not_found)?;
+        let quicklink = self.items.find(item_id).ok_or_else(not_found)?;
         match action_id {
-            "open" if takes_query(&quicklink) => {
+            "open" if self.items.takes_words(&quicklink) => {
                 Ok(AfterAction::Search(format!("{} ", quicklink.name)))
             }
             "open" => {
@@ -237,12 +191,11 @@ impl CommandProvider for QuicklinksPlugin {
             }
             "edit" => Ok(AfterAction::Edit),
             "copy" => {
-                self.clipboard.set_text(&quicklink.link)?;
+                self.clipboard.set_text(&quicklink.text)?;
                 Ok(AfterAction::Close)
             }
             "delete" => {
-                self.store.remove(quicklink.id)?;
-                self.settings.forget_command(&quicklink.key());
+                self.items.remove(&quicklink)?;
                 Ok(AfterAction::Reload)
             }
             _ => Err(ApiError::ItemNotFound(action_id.to_string())),
@@ -250,14 +203,11 @@ impl CommandProvider for QuicklinksPlugin {
     }
 
     fn form(&self, _command_id: &str, item_id: Option<&str>) -> Option<Form> {
-        let quicklink = match item_id {
-            Some(id) => Some(self.store.find(id)?),
-            None => None,
-        };
-        let (title, name, link, alias) = match quicklink {
-            Some(quicklink) => {
-                let alias = self.settings.alias(&quicklink.key());
-                ("Edit Quicklink", quicklink.name, quicklink.link, alias)
+        let (title, name, link, alias) = match item_id {
+            Some(id) => {
+                let quicklink = self.items.find(id)?;
+                let alias = self.items.alias(&quicklink);
+                ("Edit Quicklink", quicklink.name, quicklink.text, alias)
             }
             None => (
                 "Create Quicklink",
@@ -266,15 +216,6 @@ impl CommandProvider for QuicklinksPlugin {
                 String::new(),
             ),
         };
-        let field =
-            |id: &str, label: &str, placeholder: &str, description: &str, value| FormField {
-                id: id.to_string(),
-                label: label.to_string(),
-                placeholder: Some(placeholder.to_string()),
-                description: (!description.is_empty()).then(|| description.to_string()),
-                value,
-                field_type: SettingsFieldType::String,
-            };
         Some(Form {
             title: title.to_string(),
             submit_title: "Save Quicklink".to_string(),
@@ -288,13 +229,7 @@ impl CommandProvider for QuicklinksPlugin {
                      {Clipboard}, {Date} and {Time} work too",
                     link,
                 ),
-                field(
-                    "alias",
-                    "Alias",
-                    "gh",
-                    "Optional short word that finds it",
-                    alias,
-                ),
+                alias_field("gh", alias),
             ],
         })
     }
@@ -305,45 +240,11 @@ impl CommandProvider for QuicklinksPlugin {
         item_id: Option<&str>,
         values: &HashMap<String, String>,
     ) -> Result<String, FormError> {
-        let id = item_id
-            .and_then(|id| self.store.find(id))
-            .map(|quicklink| quicklink.id);
-        self.save(id, values)
+        self.items.save(item_id, values, || {
+            let link = values.get("link").map_or("", String::as_str);
+            target::parse(link).map_err(|message| rejected("link", &message))
+        })
     }
-}
-
-fn command(quicklink: &Quicklink) -> Command {
-    let hint = if takes_query(quicklink) {
-        "Quicklink · Type your text after the name"
-    } else {
-        "Quicklink"
-    };
-    Command {
-        id: quicklink.key(),
-        title: quicklink.name.clone(),
-        subtitle: hint.to_string(),
-        icon: Some("link".to_string()),
-        keywords: Vec::new(),
-        section: None,
-        action: target::shown(&quicklink.link),
-    }
-}
-
-fn takes_query(quicklink: &Quicklink) -> bool {
-    let tokens = PlaceholderResolver::tokens(&quicklink.link);
-    tokens.iter().any(|token| token == "query")
-}
-
-fn same(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
-}
-
-/// The words following `name` in `text`, if there are any.
-fn words_after<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    let (start, rest) = text.split_at_checked(name.len())?;
-    let words = rest.trim_start();
-    let is_separate = words.len() < rest.len();
-    (!name.is_empty() && is_separate && !words.is_empty() && same(start, name)).then_some(words)
 }
 
 fn copied_link(clipboard: &dyn ClipboardApi) -> String {
@@ -508,7 +409,8 @@ mod tests {
         f.save(None, "Docs", "https://docs.rs", "d").unwrap();
         f.save(None, "Wiki", "https://wiki.example/{Query}", "w")
             .unwrap();
-        f.plugin.settings.set_hotkey("1", "Ctrl+Alt+D");
+        let settings = PluginSettings::new(f.settings.clone(), &manifest());
+        settings.set_hotkey("1", "Ctrl+Alt+D");
         assert_eq!(f.run("1", "edit"), AfterAction::Edit);
         let form = f.plugin.form("search", Some("1")).unwrap();
         let values: Vec<_> = form.fields.into_iter().map(|field| field.value).collect();
@@ -518,7 +420,7 @@ mod tests {
         assert_eq!(f.names(""), ["Rust Docs", "Wiki"]);
         assert_eq!(f.names("docs.rs/STD"), ["Rust Docs"]);
         assert_eq!(f.names("w"), ["Wiki"]);
-        assert_eq!(f.plugin.settings.hotkey("1"), "Ctrl+Alt+D");
+        assert_eq!(settings.hotkey("1"), "Ctrl+Alt+D");
 
         assert_eq!(f.run("2", "open"), AfterAction::Search("Wiki ".into()));
         assert_eq!(f.run("1", "delete"), AfterAction::Reload);

@@ -8,6 +8,7 @@ export struct FormInput {
     description: string,
     error: string,
     value: string,
+    is-multiline: bool,
 }
 
 export component FormPage inherits VerticalLayout {
@@ -42,7 +43,7 @@ export component FormPage inherits VerticalLayout {
             spacing: LumosTheme.space-1;
 
             Rectangle {
-                height: 32px;
+                height: input.is-multiline ? 116px : 32px;
                 border-radius: LumosTheme.radius-sm;
                 border-width: 1px;
                 border-color: input.error != "" ? #ff8080 : (edit.has-focus ? LumosTheme.accent : LumosTheme.border);
@@ -51,6 +52,7 @@ export component FormPage inherits VerticalLayout {
 
                 if edit.text == "": Text {
                     x: 10px;
+                    y: input.is-multiline ? 8px : (parent.height - self.height) / 2;
                     width: parent.width - 20px;
                     text: input.placeholder;
                     font-size: LumosTheme.font-md;
@@ -58,33 +60,58 @@ export component FormPage inherits VerticalLayout {
                     overflow: elide;
                 }
 
-                edit := TextInput {
+                scroll := Flickable {
                     x: 10px;
+                    y: input.is-multiline ? 8px : 0px;
                     width: parent.width - 20px;
-                    height: 100%;
-                    enabled: root.enabled;
-                    single-line: true;
-                    font-size: LumosTheme.font-md;
-                    color: LumosTheme.text-primary;
-                    vertical-alignment: center;
-                    init => {
-                        self.text = input.value;
-                        if (index == 0) {
-                            self.focus();
-                            self.set-selection-offsets(1000000, 1000000);
+                    height: parent.height - 2 * self.y;
+                    viewport-width: self.width;
+                    viewport-height: edit.height;
+                    interactive: false;
+
+                    edit := TextInput {
+                        x: 0px;
+                        width: scroll.width;
+                        height: max(scroll.height, self.preferred-height);
+                        enabled: root.enabled;
+                        single-line: !input.is-multiline;
+                        wrap: input.is-multiline ? word-wrap : no-wrap;
+                        font-size: LumosTheme.font-md;
+                        color: LumosTheme.text-primary;
+                        vertical-alignment: input.is-multiline ? top : center;
+                        init => {
+                            self.text = input.value;
+                            if (index == 0) {
+                                self.focus();
+                                self.set-selection-offsets(1000000, 1000000);
+                            }
+                        }
+                        // A closing menu leaves nothing focused.
+                        changed enabled => {
+                            if (self.enabled && index == 0) {
+                                self.focus();
+                            }
+                        }
+                        edited => {
+                            input.value = self.text;
+                            input.error = "";
+                        }
+                        accepted => { root.submitted(); }
+                        key-pressed(event) => {
+                            if (event.modifiers.control && event.text == Key.Return) {
+                                root.submitted();
+                                return accept;
+                            }
+                            reject
+                        }
+                        cursor-position-changed(position) => {
+                            if (position.y + scroll.viewport-y < 0px) {
+                                scroll.viewport-y = -position.y;
+                            } else if (position.y + 18px + scroll.viewport-y > scroll.height) {
+                                scroll.viewport-y = scroll.height - position.y - 18px;
+                            }
                         }
                     }
-                    // A closing menu leaves nothing focused.
-                    changed enabled => {
-                        if (self.enabled && index == 0) {
-                            self.focus();
-                        }
-                    }
-                    edited => {
-                        input.value = self.text;
-                        input.error = "";
-                    }
-                    accepted => { root.submitted(); }
                 }
             }
 

@@ -50,6 +50,8 @@ export component LauncherWindow inherits Window {
     // The page is a form instead of a list.
     in property <bool> form-open: false;
     in property <[FormInput]> form-inputs: [];
+    // Enter starts a new line in one of the inputs.
+    in property <bool> form-has-text: false;
     in property <length> results-height;
     in property <bool> has-sections: false;
     in property <bool> has-detail: false;
@@ -507,7 +509,7 @@ export component LauncherWindow inherits Window {
                                                     : "Enter";
                                                 keys: root.popover-open && root.popover-mode == 2 && root.popover-primary-shortcut-keys.length > 0
                                                     ? root.popover-primary-shortcut-keys
-                                                    : ["Enter"];
+                                                    : (root.form-open && root.form-has-text ? ["Ctrl", "Enter"] : ["Enter"]);
                                             }
                                         }
                                     }

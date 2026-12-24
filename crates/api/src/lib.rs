@@ -122,6 +122,11 @@ pub trait CommandProvider {
     fn query(&self, text: &str, max_results: usize) -> Vec<Command>;
     fn execute(&self, command_id: &str) -> Result<(), ApiError>;
 
+    /// Runs a command chosen in the root search or by its shortcut.
+    fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
+        self.execute(command_id).map(|()| AfterAction::Close)
+    }
+
     /// Commands the user made, each with its own switch, alias and shortcut.
     /// The host finds them by title; their ids are unique within the plugin.
     fn user_commands(&self) -> Vec<Command> {

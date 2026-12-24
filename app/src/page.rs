@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `popover-mode` of the filter menu.
 pub const FILTER_POPOVER: i32 = 3;
@@ -101,6 +101,7 @@ pub fn open_form(window: &LauncherWindow, core: &Core, view: ListView, item_id: 
             description: field.description.unwrap_or_default().into(),
             error: SharedString::default(),
             value: field.value.into(),
+            is_multiline: field.is_multiline,
         })
         .collect();
     OPEN_PAGES.with_borrow_mut(|pages| {
@@ -113,6 +114,7 @@ pub fn open_form(window: &LauncherWindow, core: &Core, view: ListView, item_id: 
     });
     window.set_search_text(SharedString::default());
     window.set_page_title(form.title.into());
+    window.set_form_has_text(inputs.iter().any(|input| input.is_multiline));
     window.set_form_inputs(ModelRc::new(VecModel::from(inputs)));
     window.set_form_open(true);
     update_results(window, core, "");
@@ -258,6 +260,22 @@ fn detail_data(detail: ItemDetail) -> DetailData {
     data
 }
 
+pub fn close_and_paste(
+    window: &LauncherWindow,
+    platform: &Arc<dyn PlatformServices>,
+    is_visible: &AtomicBool,
+    after: &AfterAction,
+) {
+    if is_visible.load(Ordering::SeqCst) {
+        hide_window(window, is_visible);
+    }
+    match after {
+        AfterAction::Paste => platform.paste_into_active_app(),
+        AfterAction::PasteText(text) => platform.paste_text(text),
+        _ => {}
+    }
+}
+
 pub fn run_action(
     window: &LauncherWindow,
     core: &Core,
@@ -269,10 +287,8 @@ pub fn run_action(
 ) {
     let outcome = core.borrow().run_view_action(view, item_id, action_id);
     match outcome {
-        Ok(AfterAction::Close) => hide_window(window, is_visible),
-        Ok(AfterAction::Paste) => {
-            hide_window(window, is_visible);
-            platform.paste_into_active_app();
+        Ok(after @ (AfterAction::Close | AfterAction::Paste | AfterAction::PasteText(_))) => {
+            close_and_paste(window, platform, is_visible, &after);
         }
         Ok(AfterAction::Reload) => {
             let selected = window.get_selected_index();

@@ -5,6 +5,17 @@ use jiff::ZonedDateTime;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const TEXT_NAMES: [&str; 6] = ["clipboard", "date", "time", "datetime", "uuid", "argument"];
+const TRANSFORMS: [&str; 4] = ["uppercase", "lowercase", "trim", "percent-encode"];
+
+/// What happens to braces that hold no placeholder.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Braces {
+    /// `{{` stands for one brace, and unknown names vanish.
+    Escaped,
+    Verbatim,
+}
+
 /// Context whose fields fill `{Token}` placeholders.
 #[derive(Debug, Clone, Default)]
 pub struct PlaceholderContext {
@@ -41,21 +52,41 @@ impl PlaceholderResolver {
     /// `uppercase`, `lowercase`, `trim`, `percent-encode`. Chained left to right.
     #[must_use]
     pub fn resolve(template: &str, ctx: &PlaceholderContext) -> String {
-        Self::substitute(template, |token| Self::resolve_token(token, ctx))
+        Self::substitute(template, Braces::Escaped, |token| {
+            Some(Self::resolve_token(token, ctx))
+        })
+    }
+
+    /// Like [`Self::resolve`], but keeps `{{`, `}}` and braces around anything
+    /// else as they are, because texts can contain code.
+    #[must_use]
+    pub fn resolve_text(text: &str, ctx: &PlaceholderContext) -> String {
+        Self::substitute(text, Braces::Verbatim, |token| {
+            let mut parts = token.split('|').map(|part| part.trim().to_lowercase());
+            let is_known = parts
+                .next()
+                .is_some_and(|name| TEXT_NAMES.contains(&name.as_str()))
+                && parts.all(|transform| TRANSFORMS.contains(&transform.as_str()));
+            is_known.then(|| Self::resolve_token(token, ctx))
+        })
     }
 
     /// What stands between each pair of braces, in lower case.
     #[must_use]
     pub fn tokens(template: &str) -> Vec<String> {
         let mut tokens = Vec::new();
-        Self::substitute(template, |token| {
+        Self::substitute(template, Braces::Escaped, |token| {
             tokens.push(token.trim().to_lowercase());
-            String::new()
+            None
         });
         tokens
     }
 
-    fn substitute(template: &str, mut resolve: impl FnMut(&str) -> String) -> String {
+    fn substitute(
+        template: &str,
+        braces: Braces,
+        mut resolve: impl FnMut(&str) -> Option<String>,
+    ) -> String {
         let mut out = String::with_capacity(template.len());
         let mut chars = template.chars().peekable();
         while let Some(ch) = chars.next() {
@@ -63,7 +94,7 @@ impl PlaceholderResolver {
                 if chars.peek() == Some(&'{') {
                     // Escaped `{{` -> emit single `{`
                     chars.next();
-                    out.push('{');
+                    out.push_str(if braces == Braces::Escaped { "{" } else { "{{" });
                     continue;
                 }
                 let mut token = String::new();
@@ -83,7 +114,12 @@ impl PlaceholderResolver {
                     chars.next();
                 }
                 if closed {
-                    out.push_str(&resolve(&token));
+                    match resolve(&token) {
+                        Some(value) => out.push_str(&value),
+                        None => {
+                            let _ = write!(out, "{{{token}}}");
+                        }
+                    }
                 } else {
                     out.push('{');
                     out.push_str(&token);
@@ -91,7 +127,7 @@ impl PlaceholderResolver {
             } else if ch == '}' && chars.peek() == Some(&'}') {
                 // Escaped `}}` -> emit single `}`
                 chars.next();
-                out.push('}');
+                out.push_str(if braces == Braces::Escaped { "}" } else { "}}" });
             } else {
                 out.push(ch);
             }
@@ -248,6 +284,22 @@ mod tests {
             PlaceholderResolver::tokens("{{a}} {Query} { b { Date | trim } {c"),
             ["query", "date | trim"]
         );
+    }
+
+    #[test]
+    fn text_keeps_braces_that_hold_no_placeholder() {
+        let ctx = PlaceholderContext {
+            date: Some("today".into()),
+            ..Default::default()
+        };
+        for (text, resolved) in [
+            ("fn a() { b(); }", "fn a() { b(); }"),
+            ("{{ name }} {{Date}}", "{{ name }} {{Date}}"),
+            ("{Date|shout} {Query} {} {", "{Date|shout} {Query} {} {"),
+            ("{ x: { y: {date | UPPERCASE} } }", "{ x: { y: TODAY } }"),
+        ] {
+            assert_eq!(PlaceholderResolver::resolve_text(text, &ctx), resolved);
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! `lumos.clipboard` built-in plugin: a page with everything copied recently.
 
 mod history;
+mod pinned;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -139,7 +140,11 @@ impl CommandProvider for ClipboardPlugin {
                 subtitle: String::new(),
                 icon: Some(icon(entry.kind).to_string()),
                 keywords: Vec::new(),
-                section: Some(day_name(entry.copied_at.date(), today)),
+                section: Some(if entry.is_pinned {
+                    "Pinned".to_string()
+                } else {
+                    day_name(entry.copied_at.date(), today)
+                }),
                 action: String::new(),
             })
             .collect()
@@ -166,6 +171,11 @@ impl CommandProvider for ClipboardPlugin {
         if entry.kind == Kind::Link {
             actions.push(action("open-link", "Open in Browser", "Ctrl O"));
         }
+        actions.push(if entry.is_pinned {
+            action("unpin", "Unpin Entry", "Ctrl P")
+        } else {
+            action("pin", "Pin Entry", "Ctrl P")
+        });
         actions.push(action("delete", "Delete Entry", "Ctrl X"));
         actions.push(action("clear", "Clear History", ""));
         actions
@@ -195,8 +205,12 @@ impl CommandProvider for ClipboardPlugin {
                 self.browser.open_url(link.trim())?;
                 Ok(AfterAction::Close)
             }
+            "pin" | "unpin" => {
+                self.history.set_pinned(entry.id, action_id == "pin")?;
+                Ok(AfterAction::Reload)
+            }
             "delete" => {
-                self.history.remove(entry.id);
+                self.history.remove(entry.id)?;
                 Ok(AfterAction::Reload)
             }
             "clear" => {
@@ -457,6 +471,27 @@ mod tests {
         assert!(run(&id, "paste").is_err());
         assert_eq!(run(&page.only_id(2), "clear").unwrap(), AfterAction::Reload);
         assert!(page.titles(0).is_empty());
+    }
+
+    #[test]
+    fn pinning_moves_an_entry_to_its_own_section() {
+        let page = page(&samples());
+        let id = page.only_id(1);
+        let offers = |action: &str| {
+            let actions = page.plugin.view_actions("history", &id);
+            actions.iter().any(|offered| offered.id == action)
+        };
+        assert!(offers("pin") && !offers("unpin"));
+        page.plugin.run_view_action("history", &id, "pin").unwrap();
+        assert!(offers("unpin") && !offers("pin"));
+        let items = page.plugin.view_items("history", "", 0, 50);
+        assert_eq!(items[0].id, id);
+        assert_eq!(items[0].section.as_deref(), Some("Pinned"));
+        assert_eq!(items[1].section.as_deref(), Some("Today"));
+        page.plugin
+            .run_view_action("history", &id, "unpin")
+            .unwrap();
+        assert_ne!(page.plugin.view_items("history", "", 0, 50)[0].id, id);
     }
 
     #[test]

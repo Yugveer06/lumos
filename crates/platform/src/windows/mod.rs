@@ -186,6 +186,10 @@ impl PlatformServices for WindowsPlatformServices {
         clipboard::paste_into_active_app();
     }
 
+    fn paste_text(&self, text: &str) {
+        clipboard::paste_text(text.to_string());
+    }
+
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError> {
         open_windows::list()
     }

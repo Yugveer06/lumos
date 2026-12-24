@@ -6,19 +6,21 @@ use crate::{ClipboardCapture, ClipboardData, PlatformError};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats,
+    GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_V,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -34,6 +36,13 @@ const DROP_HEADER: [u32; 5] = [20, 0, 0, 0, 1];
 
 /// Programs write several formats in a row, each announcing a change.
 const SETTLE_TIME: Duration = Duration::from_millis(50);
+
+/// How long a program may take to read what was pasted into it.
+const PASTE_TIME: Duration = Duration::from_millis(500);
+
+const EXCLUDED_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
+/// Marks contents that were only put back, so they are not recorded again.
+const RESTORED_FORMAT: &str = "Lumos Restored";
 
 struct OpenedClipboard;
 
@@ -147,13 +156,14 @@ fn store(_clipboard: &OpenedClipboard, format: u32, bytes: &[u8]) -> Result<(), 
     Ok(())
 }
 
-/// Password managers mark secrets with these formats.
+/// Password managers mark secrets with some of these formats.
 fn is_private(clipboard: &OpenedClipboard) -> bool {
     let is_present = |name: &str| {
         // SAFETY: Plain query.
         unsafe { IsClipboardFormatAvailable(registered_format(name)) != 0 }
     };
-    is_present("ExcludeClipboardContentFromMonitorProcessing")
+    is_present(EXCLUDED_FORMAT)
+        || is_present(RESTORED_FORMAT)
         || is_present("Clipboard Viewer Ignore")
         || bytes(clipboard, registered_format("CanIncludeInClipboardHistory"))
             .is_some_and(|flag| flag.iter().all(|byte| *byte == 0))
@@ -271,44 +281,122 @@ fn process_of(window: HWND) -> u32 {
     process_id
 }
 
+/// Every format of the clipboard except those that are not plain memory, which
+/// Windows derives from the others.
+fn snapshot(clipboard: &OpenedClipboard) -> Vec<(u32, Vec<u8>)> {
+    let mut contents = Vec::new();
+    let mut format = 0;
+    loop {
+        // SAFETY: The clipboard is open.
+        format = unsafe { EnumClipboardFormats(format) };
+        if format == 0 {
+            return contents;
+        }
+        let is_handle = matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF);
+        if !is_handle
+            && let Some(bytes) = bytes(clipboard, format)
+            && !bytes.is_empty()
+        {
+            contents.push((format, bytes));
+        }
+    }
+}
+
 /// Sends Ctrl+V once focus has returned to another program.
 pub fn paste_into_active_app() {
     std::thread::spawn(|| {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        // SAFETY: Plain queries.
-        let own_process = unsafe { GetCurrentProcessId() };
-        loop {
-            // SAFETY: Plain query.
-            let window = unsafe { GetForegroundWindow() };
-            if !window.is_null() && process_of(window) != own_process {
-                break;
-            }
-            if Instant::now() >= deadline {
-                eprintln!("Nothing to paste into: no other window took focus");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        if wait_for_target() {
+            send_paste();
         }
-        std::thread::sleep(Duration::from_millis(30));
-        let key = |key: u16, flags: u32| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: key,
-                    wScan: 0,
-                    dwFlags: flags,
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        };
-        let keys = [
-            key(VK_CONTROL, 0),
-            key(VK_V, 0),
-            key(VK_V, KEYEVENTF_KEYUP),
-            key(VK_CONTROL, KEYEVENTF_KEYUP),
-        ];
-        // SAFETY: The array and element size match.
-        unsafe { SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32) };
     });
+}
+
+pub fn paste_text(text: String) {
+    // The next text must not mistake this one for the user's clipboard.
+    static PASTING: Mutex<()> = Mutex::new(());
+    std::thread::spawn(move || {
+        let _pasting = PASTING.lock().unwrap_or_else(PoisonError::into_inner);
+        if !wait_for_target() {
+            return;
+        }
+        match swap_and_paste(&text) {
+            Ok(()) => {}
+            Err(e) => eprintln!("Failed to paste text: {e}"),
+        }
+    });
+}
+
+fn swap_and_paste(text: &str) -> Result<(), PlatformError> {
+    let marker = |name: &str| (registered_format(name), vec![1]);
+    let clipboard = OpenedClipboard::open()?;
+    let mut previous = snapshot(&clipboard);
+    let text = (CF_UNICODETEXT, le_bytes(&wide(OsStr::new(text))));
+    replace(&clipboard, &[text, marker(EXCLUDED_FORMAT)])?;
+    drop(clipboard);
+    // SAFETY: Plain query.
+    let pasted = unsafe { GetClipboardSequenceNumber() };
+    send_paste();
+    std::thread::sleep(PASTE_TIME);
+
+    let clipboard = OpenedClipboard::open()?;
+    // SAFETY: Plain query.
+    if unsafe { GetClipboardSequenceNumber() } != pasted {
+        return Ok(());
+    }
+    previous.push(marker(RESTORED_FORMAT));
+    replace(&clipboard, &previous)
+}
+
+/// Whether another program has focus and can receive a paste.
+fn wait_for_target() -> bool {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    // SAFETY: Plain queries.
+    let own_process = unsafe { GetCurrentProcessId() };
+    loop {
+        // SAFETY: Plain query.
+        let window = unsafe { GetForegroundWindow() };
+        if !window.is_null() && process_of(window) != own_process {
+            break;
+        }
+        if Instant::now() >= deadline {
+            eprintln!("Nothing to paste into: no other window took focus");
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    true
+}
+
+fn send_paste() {
+    const MODIFIERS: [u16; 5] = [VK_MENU, VK_SHIFT, VK_CONTROL, VK_LWIN, VK_RWIN];
+    // SAFETY: Plain query; the sign bit means the key is down.
+    let is_held = |key: &u16| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0;
+    // A shortcut's own keys would turn Ctrl+V into something else.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while MODIFIERS.iter().any(is_held) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let key = |key: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let held = MODIFIERS.into_iter().filter(is_held);
+    let mut keys: Vec<INPUT> = held.map(|held| key(held, KEYEVENTF_KEYUP)).collect();
+    keys.extend([
+        key(VK_CONTROL, 0),
+        key(VK_V, 0),
+        key(VK_V, KEYEVENTF_KEYUP),
+        key(VK_CONTROL, KEYEVENTF_KEYUP),
+    ]);
+    // SAFETY: The array and element size match.
+    unsafe { SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32) };
 }

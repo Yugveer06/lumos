@@ -135,7 +135,7 @@ export component Popover inherits FocusScope {
                                     height: 14px;
                                 }
 
-                                if (!item.has-icon && (item.id == "settings" || item.id == "paste" || item.id == "copy" || item.id == "open-link" || item.id == "delete" || item.id == "clear")): NamedIcon {
+                                if (!item.has-icon && (item.id == "settings" || item.id == "paste" || item.id == "copy" || item.id == "open-link" || item.id == "copy-expression" || item.id == "edit" || item.id == "create" || item.id == "pin" || item.id == "unpin" || item.id == "delete" || item.id == "clear")): NamedIcon {
                                     name: item.id;
                                     size: 14px;
                                     colorize: index == root.selected-index ? LumosTheme.text-primary : LumosTheme.icon-default;

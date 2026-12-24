@@ -154,6 +154,9 @@ pub trait PlatformServices: Send + Sync {
 
     /// Pastes into whichever program takes focus after Lumos hides.
     fn paste_into_active_app(&self);
+    /// Like [`Self::paste_into_active_app`], but with this text, and puts back
+    /// what was in the clipboard.
+    fn paste_text(&self, text: &str);
 
     /// Window Manager integration
     /// Windows a user would expect in Alt+Tab, front to back, without our own.
@@ -219,6 +222,7 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             }
             fn watch_clipboard(&self, _on_change: Box<dyn Fn(ClipboardCapture) + Send>) {}
             fn paste_into_active_app(&self) {}
+            fn paste_text(&self, _text: &str) {}
             fn launches_at_login(&self) -> bool {
                 false
             }

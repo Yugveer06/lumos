@@ -1,9 +1,10 @@
-//! Copied contents, newest first. Kept in memory only: the clipboard carries
-//! passwords and private messages that must not end up on disk.
+//! Copied contents, newest first. Only what the user pins is written to disk:
+//! the clipboard carries passwords and private messages.
 
-use api::ClipboardContent;
+use super::pinned;
+use api::{ApiError, ClipboardContent, StorageApi};
 use jiff::ZonedDateTime;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub(super) const DEFAULT_MAX_ENTRIES: usize = 200;
 const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
@@ -24,6 +25,7 @@ pub struct Entry {
     pub kind: Kind,
     pub source: Option<String>,
     pub copied_at: ZonedDateTime,
+    pub is_pinned: bool,
 }
 
 #[derive(Default)]
@@ -33,11 +35,28 @@ struct Entries {
 }
 
 #[derive(Default)]
-pub struct ClipboardHistory(Mutex<Entries>);
+pub struct ClipboardHistory {
+    entries: Mutex<Entries>,
+    storage: Option<Arc<dyn StorageApi>>,
+}
 
 impl ClipboardHistory {
+    /// Starts with the entries that were pinned earlier.
+    #[must_use]
+    pub fn open(storage: Arc<dyn StorageApi>) -> Self {
+        let newest_first = pinned::load(storage.as_ref());
+        let last_id = newest_first.iter().map(|entry| entry.id).max();
+        Self {
+            entries: Mutex::new(Entries {
+                newest_first,
+                last_id: last_id.unwrap_or(0),
+            }),
+            storage: Some(storage),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Entries> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Copying something again moves it to the top.
@@ -53,6 +72,12 @@ impl ClipboardHistory {
             return;
         }
         let mut entries = self.lock();
+        let mut list = entries.newest_first.iter_mut();
+        if let Some(entry) = list.find(|entry| entry.is_pinned && entry.content == content) {
+            entry.source = source;
+            entry.copied_at = copied_at;
+            return;
+        }
         entries.last_id += 1;
         let id = entries.last_id;
         let list = &mut entries.newest_first;
@@ -65,21 +90,28 @@ impl ClipboardHistory {
                 content,
                 source,
                 copied_at,
+                is_pinned: false,
             },
         );
-        list.truncate(max_entries);
-        let mut total = 0;
+        let (mut count, mut total) = (0, 0);
         list.retain(|entry| {
+            if entry.is_pinned {
+                return true;
+            }
+            count += 1;
             total += byte_size(&entry.content);
-            total <= MAX_TOTAL_BYTES
+            count <= max_entries && total <= MAX_TOTAL_BYTES
         });
     }
 
+    /// Pinned entries come first.
     pub fn matching(&self, text: &str, filter: impl Fn(Kind) -> bool, max: usize) -> Vec<Entry> {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
-        self.lock()
-            .newest_first
-            .iter()
+        let entries = self.lock();
+        let list = &entries.newest_first;
+        let pinned = list.iter().filter(|entry| entry.is_pinned);
+        pinned
+            .chain(list.iter().filter(|entry| !entry.is_pinned))
             .filter(|entry| filter(entry.kind) && contains_all(entry, &words))
             .take(max)
             .cloned()
@@ -91,12 +123,40 @@ impl ClipboardHistory {
         entries.newest_first.iter().find(|e| e.id == id).cloned()
     }
 
-    pub fn remove(&self, id: u64) {
-        self.lock().newest_first.retain(|entry| entry.id != id);
+    pub fn set_pinned(&self, id: u64, is_pinned: bool) -> Result<(), ApiError> {
+        self.change(|list| {
+            if let Some(entry) = list.iter_mut().find(|entry| entry.id == id) {
+                entry.is_pinned = is_pinned;
+            }
+        })
     }
 
+    pub fn remove(&self, id: u64) -> Result<(), ApiError> {
+        self.change(|list| list.retain(|entry| entry.id != id))
+    }
+
+    /// Removes everything that is not pinned.
     pub fn clear(&self) {
-        self.lock().newest_first.clear();
+        self.lock().newest_first.retain(|entry| entry.is_pinned);
+    }
+
+    /// Changes nothing if the pinned entries cannot be saved.
+    fn change(&self, change: impl FnOnce(&mut Vec<Entry>)) -> Result<(), ApiError> {
+        let mut entries = self.lock();
+        let mut changed = entries.newest_first.clone();
+        change(&mut changed);
+        let pinned_ids = |list: &[Entry]| -> Vec<u64> {
+            let pinned = list.iter().filter(|entry| entry.is_pinned);
+            pinned.map(|entry| entry.id).collect()
+        };
+        if let Some(storage) = &self.storage
+            && pinned_ids(&changed) != pinned_ids(&entries.newest_first)
+        {
+            let pinned = changed.iter().filter(|entry| entry.is_pinned);
+            pinned::save(storage.as_ref(), pinned)?;
+        }
+        entries.newest_first = changed;
+        Ok(())
     }
 }
 
@@ -132,7 +192,7 @@ fn byte_size(content: &ClipboardContent) -> usize {
     }
 }
 
-fn kind_of(content: &ClipboardContent) -> Kind {
+pub(super) fn kind_of(content: &ClipboardContent) -> Kind {
     match content {
         ClipboardContent::Image(_) => Kind::Image,
         ClipboardContent::Files(_) => Kind::Files,
@@ -176,6 +236,7 @@ fn hex_color(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::MemoryStorage;
     use api::ClipboardImage;
 
     fn text(text: &str) -> ClipboardContent {
@@ -253,11 +314,58 @@ mod tests {
         record(&history, text("keep"));
         record(&history, text("secret"));
         let id = history.matching("secret", |_| true, 1)[0].id;
-        history.remove(id);
+        history.remove(id).unwrap();
         assert!(history.get(id).is_none());
         assert_eq!(contents(&history, ""), [text("keep")]);
         history.clear();
         assert!(contents(&history, "").is_empty());
+    }
+
+    #[test]
+    fn pinned_entries_stay_and_survive_reopening() {
+        let storage = Arc::new(MemoryStorage::default());
+        let history = ClipboardHistory::open(storage.clone());
+        let pins = [
+            text("address"),
+            ClipboardContent::Files(vec!["C:\\a".into()]),
+            image(3),
+        ];
+        for content in &pins {
+            record(&history, content.clone());
+            history
+                .set_pinned(
+                    history
+                        .matching("", |_| true, 9)
+                        .iter()
+                        .find(|e| !e.is_pinned)
+                        .unwrap()
+                        .id,
+                    true,
+                )
+                .unwrap();
+        }
+        for number in 0..=DEFAULT_MAX_ENTRIES {
+            record(&history, text(&number.to_string()));
+        }
+        record(&history, pins[0].clone());
+        let kept = contents(&history, "");
+        assert_eq!(kept.len(), DEFAULT_MAX_ENTRIES + pins.len());
+        let newest_first = [pins[2].clone(), pins[1].clone(), pins[0].clone()];
+        assert_eq!(kept[..3], newest_first);
+
+        history.clear();
+        assert_eq!(contents(&history, ""), newest_first);
+        let reopened = ClipboardHistory::open(storage.clone());
+        assert_eq!(contents(&reopened, ""), newest_first);
+        record(&reopened, text("new"));
+        let entries = reopened.matching("", |_| true, 9);
+        assert!(entries[..3].iter().all(|entry| entry.id != entries[3].id));
+
+        let id = |index: usize| entries[index].id;
+        reopened.set_pinned(id(0), false).unwrap();
+        reopened.remove(id(1)).unwrap();
+        let reopened = ClipboardHistory::open(storage);
+        assert_eq!(contents(&reopened, ""), pins[..1]);
     }
 
     #[test]

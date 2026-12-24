@@ -62,6 +62,8 @@ pub struct FormField {
     pub description: Option<String>,
     #[serde(default)]
     pub value: String,
+    #[serde(default)]
+    pub is_multiline: bool,
     #[serde(rename = "type")]
     pub field_type: crate::settings::SettingsFieldType,
 }

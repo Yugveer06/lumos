@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::user_items::action;
 use api::{
-    ActionTarget, ApiError, ClipboardApi, Command, CommandProvider, PluginManifest, WidgetAction,
-    WidgetDescriptor, WidgetLayout, WidgetProvider,
+    ActionTarget, AfterAction, ApiError, ClipboardApi, Command, CommandProvider, PageAction,
+    PluginManifest, WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider,
 };
 pub use currency::ExchangeRates;
 pub use history::History;
@@ -85,12 +86,42 @@ impl CommandProvider for CalculatorPlugin {
             .collect()
     }
 
-    fn execute_view_item(&self, _command_id: &str, item_id: &str) -> Result<(), ApiError> {
-        let value = self
-            .history
-            .value_of(item_id)
-            .ok_or_else(|| ApiError::ItemNotFound(item_id.to_string()))?;
-        self.clipboard.set_text(&value)
+    fn view_actions(&self, _command_id: &str, _item_id: &str) -> Vec<PageAction> {
+        vec![
+            action("copy", "Copy Answer", "Enter"),
+            action("copy-expression", "Copy Expression", "Ctrl Enter"),
+            action("delete", "Delete Entry", "Ctrl X"),
+            action("clear", "Clear History", ""),
+        ]
+    }
+
+    fn run_view_action(
+        &self,
+        _command_id: &str,
+        item_id: &str,
+        action_id: &str,
+    ) -> Result<AfterAction, ApiError> {
+        match action_id {
+            "copy" => {
+                let value = self.history.value_of(item_id);
+                let value = value.ok_or_else(|| ApiError::ItemNotFound(item_id.to_string()))?;
+                self.clipboard.set_text(&value)?;
+                Ok(AfterAction::Close)
+            }
+            "copy-expression" => {
+                self.clipboard.set_text(item_id)?;
+                Ok(AfterAction::Close)
+            }
+            "delete" => {
+                self.history.remove(item_id)?;
+                Ok(AfterAction::Reload)
+            }
+            "clear" => {
+                self.history.clear()?;
+                Ok(AfterAction::Reload)
+            }
+            _ => Err(ApiError::ItemNotFound(action_id.to_string())),
+        }
     }
 }
 

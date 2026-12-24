@@ -1,6 +1,6 @@
 //! Answers the user copied, newest first.
 
-use api::StorageApi;
+use api::{ApiError, StorageApi};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -39,9 +39,25 @@ impl History {
         entries.retain(|existing| existing.expression != entry.expression);
         entries.insert(0, entry);
         entries.truncate(MAX_ENTRIES);
-        if let Ok(text) = serde_json::to_string(&*entries) {
-            let _ = self.storage.save(STORAGE_KEY, &text);
-        }
+        // Losing an answer from the history must not get in the way of copying it.
+        let _ = self.save(&entries);
+    }
+
+    pub fn remove(&self, expression: &str) -> Result<(), ApiError> {
+        let mut entries = self.lock();
+        entries.retain(|entry| entry.expression != expression);
+        self.save(&entries)
+    }
+
+    pub fn clear(&self) -> Result<(), ApiError> {
+        let mut entries = self.lock();
+        entries.clear();
+        self.save(&entries)
+    }
+
+    fn save(&self, entries: &[Entry]) -> Result<(), ApiError> {
+        let text = serde_json::to_string(entries).map_err(|e| ApiError::Platform(e.to_string()))?;
+        self.storage.save(STORAGE_KEY, &text)
     }
 
     pub fn matching(&self, text: &str, max_results: usize) -> Vec<Entry> {
@@ -90,6 +106,21 @@ mod tests {
         assert_eq!(reopened.matching("", 10), expected);
         assert_eq!(reopened.matching("EUR", 10), expected[..1]);
         assert_eq!(reopened.value_of("2+2").as_deref(), Some("4"));
+    }
+
+    #[test]
+    fn removes_one_or_all_for_good() {
+        let storage = Arc::new(MemoryStorage::default());
+        let history = History::open(storage.clone());
+        for number in ["1", "2", "3"] {
+            history.record(entry(number, number));
+        }
+        history.remove("2").unwrap();
+        let expected = [entry("3", "3"), entry("1", "1")];
+        assert_eq!(history.matching("", 10), expected);
+        assert_eq!(History::open(storage.clone()).matching("", 10), expected);
+        history.clear().unwrap();
+        assert!(History::open(storage).matching("", 10).is_empty());
     }
 
     #[test]

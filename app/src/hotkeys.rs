@@ -1,7 +1,8 @@
 //! Global shortcuts: one opens the palette, others open a command's page.
 
 use crate::{
-    CORE_STATE, LauncherWindow, activate_item, close_pages, current_page, hide_window, show_window,
+    CORE_STATE, LauncherWindow, activate_item, close_pages, current_page, hide_window, page,
+    show_window,
 };
 use api::SettingsApi;
 use launcher::{Activation, LauncherCore};
@@ -186,11 +187,10 @@ fn open(
         return;
     }
     if let Some((id, Activation::Run)) = &activation {
-        if was_visible {
-            hide_window(window, is_visible);
-        }
-        if let Err(e) = core.borrow().execute_item(id) {
-            eprintln!("Failed to run {id}: {e}");
+        let ran = core.borrow().execute_item(id);
+        match ran {
+            Ok(after) => page::close_and_paste(window, platform, is_visible, &after),
+            Err(e) => eprintln!("Failed to run {id}: {e}"),
         }
         return;
     }

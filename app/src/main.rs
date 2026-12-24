@@ -7,7 +7,7 @@ mod hotkeys;
 mod page;
 mod settings_window;
 
-use api::{ActionTarget, SettingsApi, WidgetAction, WidgetDescriptor, WidgetLayout};
+use api::{ActionTarget, AfterAction, SettingsApi, WidgetAction, WidgetDescriptor, WidgetLayout};
 use hotkeys::Hotkeys;
 use launcher::plugins::calculator::ExchangeRates;
 use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
@@ -154,7 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Rc::new(LumosRuntime::new());
     let storage = Arc::new(FileStorage::open_default());
     let rates = Arc::new(ExchangeRates::default());
-    let clipboard_history = Arc::new(ClipboardHistory::default());
+    let clipboard_history = Arc::new(ClipboardHistory::open(storage.clone()));
     let settings: Arc<dyn SettingsApi> = Arc::new(SettingsFile::open_default());
     let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
         applications: runtime.clone(),
@@ -821,13 +821,17 @@ fn activate_item(
     }
 
     let result = match page {
-        Some(view) => core.borrow().execute_view_item(&view, id),
+        Some(view) => {
+            let ran = core.borrow().execute_view_item(&view, id);
+            ran.map(|()| AfterAction::Close)
+        }
         None => core.borrow().execute_item(id),
     };
-    if let Err(e) = result {
+    let after = result.unwrap_or_else(|e| {
         eprintln!("Failed to run {title}: {e}");
-    }
-    hide_window(window, is_visible);
+        AfterAction::Close
+    });
+    page::close_and_paste(window, platform, is_visible, &after);
 }
 
 fn open_page(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, view: ListView) {
@@ -909,7 +913,10 @@ fn run_action(
         ActionTarget::OpenUrl(url) => platform
             .launch_path(std::path::Path::new(url))
             .map_err(|e| e.to_string()),
-        ActionTarget::RunCommand(id) => core.borrow().execute_item(id).map_err(|e| e.to_string()),
+        ActionTarget::RunCommand(id) => {
+            let ran = core.borrow().execute_item(id);
+            ran.map(drop).map_err(|e| e.to_string())
+        }
         other => Err(format!("unsupported action {other:?}")),
     };
     if let Err(e) = result {

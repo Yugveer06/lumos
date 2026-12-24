@@ -18,6 +18,8 @@ pub enum AfterAction {
     Close,
     /// Close, then paste the clipboard into the program that had focus.
     Paste,
+    /// Close, then paste this text and leave the clipboard as it was.
+    PasteText(String),
     /// Keep the page open and reload it.
     Reload,
     /// Open the form of the item.
