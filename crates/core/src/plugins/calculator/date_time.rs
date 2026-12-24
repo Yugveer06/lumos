@@ -14,75 +14,91 @@ const FILLERS: &[&str] = &["the", "are", "there", "is", "was", "will", "be", "it
 /// Far beyond any real plan, and still counted instantly.
 const MAX_WORKDAYS: u32 = 10_000;
 
-/// Names the time-zone database does not contain as a city.
-const PLACES: &[(&str, &str)] = &[
+/// Short names, and those that mean something else to most people than the
+/// largest place called so.
+const SHORT_NAMES: &[(&str, &str)] = &[
     ("utc", "UTC"),
     ("gmt", "UTC"),
     ("est", "America/New_York"),
     ("edt", "America/New_York"),
     ("et", "America/New_York"),
     ("nyc", "America/New_York"),
-    ("boston", "America/New_York"),
     ("washington", "America/New_York"),
-    ("miami", "America/New_York"),
-    ("atlanta", "America/New_York"),
+    ("us", "America/New_York"),
+    ("usa", "America/New_York"),
+    ("america", "America/New_York"),
     ("cst", "America/Chicago"),
     ("ct", "America/Chicago"),
-    ("texas", "America/Chicago"),
-    ("austin", "America/Chicago"),
-    ("dallas", "America/Chicago"),
-    ("houston", "America/Chicago"),
     ("mst", "America/Denver"),
     ("pst", "America/Los_Angeles"),
     ("pdt", "America/Los_Angeles"),
     ("pt", "America/Los_Angeles"),
     ("la", "America/Los_Angeles"),
     ("sf", "America/Los_Angeles"),
-    ("california", "America/Los_Angeles"),
-    ("san francisco", "America/Los_Angeles"),
-    ("seattle", "America/Los_Angeles"),
-    ("las vegas", "America/Los_Angeles"),
     ("uk", "Europe/London"),
-    ("england", "Europe/London"),
+    ("britain", "Europe/London"),
     ("bst", "Europe/London"),
     ("cet", "Europe/Berlin"),
     ("cest", "Europe/Berlin"),
-    ("germany", "Europe/Berlin"),
-    ("munich", "Europe/Berlin"),
-    ("frankfurt", "Europe/Berlin"),
-    ("hamburg", "Europe/Berlin"),
-    ("france", "Europe/Paris"),
-    ("spain", "Europe/Madrid"),
-    ("barcelona", "Europe/Madrid"),
-    ("italy", "Europe/Rome"),
-    ("milan", "Europe/Rome"),
     ("netherlands", "Europe/Amsterdam"),
-    ("geneva", "Europe/Zurich"),
-    ("switzerland", "Europe/Zurich"),
-    ("poland", "Europe/Warsaw"),
+    ("holland", "Europe/Amsterdam"),
+    ("czech republic", "Europe/Prague"),
+    ("kiev", "Europe/Kyiv"),
     ("ist", "Asia/Kolkata"),
-    ("india", "Asia/Kolkata"),
-    ("delhi", "Asia/Kolkata"),
-    ("new delhi", "Asia/Kolkata"),
-    ("mumbai", "Asia/Kolkata"),
-    ("bangalore", "Asia/Kolkata"),
-    ("bengaluru", "Asia/Kolkata"),
-    ("chennai", "Asia/Kolkata"),
-    ("hyderabad", "Asia/Kolkata"),
-    ("pune", "Asia/Kolkata"),
-    ("pakistan", "Asia/Karachi"),
     ("uae", "Asia/Dubai"),
-    ("abu dhabi", "Asia/Dubai"),
     ("jst", "Asia/Tokyo"),
-    ("japan", "Asia/Tokyo"),
-    ("osaka", "Asia/Tokyo"),
     ("kst", "Asia/Seoul"),
     ("korea", "Asia/Seoul"),
-    ("china", "Asia/Shanghai"),
-    ("beijing", "Asia/Shanghai"),
-    ("shenzhen", "Asia/Shanghai"),
     ("aest", "Australia/Sydney"),
-    ("new zealand", "Pacific/Auckland"),
+];
+
+/// A time zone per line, and the countries, regions and cities in it.
+const PLACES: &str = include_str!("places.tsv");
+
+/// Places too, but `nice time` or `reading time` asks for something else.
+const EVERYDAY_WORDS: &[&str] = &[
+    "acre",
+    "bath",
+    "batman",
+    "buffalo",
+    "bush",
+    "commonwealth",
+    "delta",
+    "derby",
+    "enterprise",
+    "genes",
+    "hitachi",
+    "hub",
+    "independence",
+    "logos",
+    "male",
+    "man",
+    "mary",
+    "metro",
+    "mobile",
+    "nice",
+    "normal",
+    "oral",
+    "orange",
+    "para",
+    "paradise",
+    "pest",
+    "reading",
+    "real",
+    "reunion",
+    "roles",
+    "sale",
+    "samba",
+    "san",
+    "split",
+    "springs",
+    "surprise",
+    "tours",
+    "toyota",
+    "tunes",
+    "van",
+    "vista",
+    "york",
 ];
 
 pub fn evaluate(query: &str, now: &ZonedDateTime) -> Option<Answer> {
@@ -116,36 +132,39 @@ fn answer(value: String, label: String) -> Answer {
 }
 
 fn time_in_place(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
-    let convert = |moment: &ZonedDateTime, place: &[&str]| {
-        let there = moment.with_time_zone(time_zone(place)?);
-        let day = named_day(there.date(), now.date());
-        Some(answer(
+    let shown = |there: &ZonedDateTime| {
+        let zone = there.offset();
+        answer(
             there.strftime("%H:%M").to_string(),
-            format!("{} ({day})", there.strftime("%Z")),
-        ))
+            format!("{}, {}", named_day(there.date(), now.date()), offset(zone)),
+        )
     };
+    let convert = |moment: &ZonedDateTime, place: &[&str]| {
+        Some(shown(&moment.with_time_zone(time_zone(place)?)))
+    };
+    let is_clear = |place: &[&str]| !matches!(place, [word] if EVERYDAY_WORDS.contains(word));
     let words = words
         .strip_prefix(&["what"])
         .filter(|rest| rest.first() == Some(&"time"))
         .unwrap_or(words);
-    if let ["time" | "now", "in" | "at", place @ ..] | ["time", place @ ..] = words {
+    if let ["time" | "now", "in" | "at", place @ ..] = words {
         return convert(now, place);
+    }
+    if let ["time" | "now", place @ ..] = words {
+        return is_clear(place).then(|| convert(now, place))?;
     }
     let is_time = words.last() == Some(&"time");
     let words = words.strip_suffix(&["time"]).unwrap_or(words);
     if let Some((time, origin)) = leading_time(words)
+        && is_clear(origin)
         && let Some(zone) = time_zone(origin)
     {
         let day = now.with_time_zone(zone.clone()).date();
         let there = day.to_datetime(time).to_zoned_datetime(zone).ok()?;
-        let here = there.with_time_zone(now.time_zone().clone());
-        return Some(answer(
-            here.strftime("%H:%M").to_string(),
-            format!("Your time ({})", named_day(here.date(), now.date())),
-        ));
+        return Some(shown(&there.with_time_zone(now.time_zone().clone())));
     }
     let Some(keyword) = words.iter().rposition(|word| matches!(*word, "in" | "to")) else {
-        return is_time.then(|| convert(now, words))?;
+        return (is_time && is_clear(words)).then(|| convert(now, words))?;
     };
     let (source, destination) = (&words[..keyword], &words[keyword + 1..]);
     let (time, origin) = leading_time(source)?;
@@ -162,11 +181,23 @@ fn time_in_place(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
 }
 
 fn named_day(date: Date, today: Date) -> String {
-    match (date - today).get_days() {
-        0 => "today".to_string(),
-        1 => "tomorrow".to_string(),
-        -1 => "yesterday".to_string(),
-        _ => date.strftime("%a, %-d %b").to_string(),
+    let name = match (date - today).get_days() {
+        0 => "Today",
+        1 => "Tomorrow",
+        -1 => "Yesterday",
+        _ => return date.strftime("%a, %-d %b").to_string(),
+    };
+    format!("{name}, {}", date.strftime("%-d %b"))
+}
+
+/// `GMT+5:30`, as it is written everywhere, unlike names such as `IST`.
+fn offset(offset: jiff::tz::Offset) -> String {
+    let minutes = offset.seconds() / 60;
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let (hours, minutes) = (minutes.abs() / 60, minutes.abs() % 60);
+    match minutes {
+        0 => format!("GMT{sign}{hours}"),
+        _ => format!("GMT{sign}{hours}:{minutes:02}"),
     }
 }
 
@@ -267,7 +298,14 @@ fn time_zone(words: &[&str]) -> Option<TimeZone> {
         return None;
     }
     let place = words.join(" ");
-    if let Some((_, zone)) = PLACES.iter().find(|(name, _)| *name == place) {
+    if let Some((_, zone)) = SHORT_NAMES.iter().find(|(name, _)| *name == place) {
+        return TimeZone::get(zone).ok();
+    }
+    let known = PLACES.lines().skip(1).find_map(|line| {
+        let (zone, names) = line.split_once('\t')?;
+        names.split('|').any(|name| name == place).then_some(zone)
+    });
+    if let Some(zone) = known {
         return TimeZone::get(zone).ok();
     }
     let city = place.replace(' ', "_");
@@ -956,18 +994,33 @@ mod tests {
     #[test]
     fn converts_times_between_places() {
         check(&[
-            ("time in tokyo", "18:30", "JST (today)"),
-            ("Time in New York?", "04:30", "EST (today)"),
-            ("india time", "15:00", "IST (today)"),
-            ("5pm to tokyo", "01:00", "JST (tomorrow)"),
-            ("5 pm london in berlin", "18:00", "CET (today)"),
-            ("17:45 ist to pst", "04:15", "PST (today)"),
-            ("12am utc in new delhi", "05:30", "IST (today)"),
-            ("what time is it in tokyo?", "18:30", "JST (today)"),
-            ("time tokyo", "18:30", "JST (today)"),
-            ("5pm to tokyo time", "01:00", "JST (tomorrow)"),
-            ("5pm est", "23:00", "Your time (today)"),
-            ("9 am tokyo time", "01:00", "Your time (today)"),
+            ("time in tokyo", "18:30", "Today, 24 Dec, GMT+9"),
+            ("Time in New York?", "04:30", "Today, 24 Dec, GMT-5"),
+            ("india time", "15:00", "Today, 24 Dec, GMT+5:30"),
+            ("5pm to tokyo", "01:00", "Tomorrow, 25 Dec, GMT+9"),
+            ("5 pm london in berlin", "18:00", "Today, 24 Dec, GMT+1"),
+            ("17:45 ist to pst", "04:15", "Today, 24 Dec, GMT-8"),
+            ("12am utc in new delhi", "05:30", "Today, 24 Dec, GMT+5:30"),
+            ("what time is it in tokyo?", "18:30", "Today, 24 Dec, GMT+9"),
+            ("time tokyo", "18:30", "Today, 24 Dec, GMT+9"),
+            ("5pm to tokyo time", "01:00", "Tomorrow, 25 Dec, GMT+9"),
+            ("5pm est", "23:00", "Today, 24 Dec, GMT+1"),
+            ("9 am tokyo time", "01:00", "Today, 24 Dec, GMT+1"),
+            ("now in india", "15:00", "Today, 24 Dec, GMT+5:30"),
+            ("now in london", "09:30", "Today, 24 Dec, GMT+0"),
+            ("now in delaware", "04:30", "Today, 24 Dec, GMT-5"),
+            ("now in Ludhiana", "15:00", "Today, 24 Dec, GMT+5:30"),
+            ("time in ontario", "04:30", "Today, 24 Dec, GMT-5"),
+            ("time in cologne", "10:30", "Today, 24 Dec, GMT+1"),
+            ("time in köln", "10:30", "Today, 24 Dec, GMT+1"),
+            ("now in nice", "10:30", "Today, 24 Dec, GMT+1"),
+            ("texas time", "03:30", "Today, 24 Dec, GMT-6"),
+            (
+                "5pm delaware in delhi",
+                "03:30",
+                "Tomorrow, 25 Dec, GMT+5:30",
+            ),
+            ("9pm to hawaii", "10:00", "Today, 24 Dec, GMT-10"),
             ("time difference tokyo", "8 h", "JST is ahead of CET"),
             (
                 "time difference between new york and delhi",
@@ -975,6 +1028,17 @@ mod tests {
                 "EST is behind IST",
             ),
         ]);
+    }
+
+    #[test]
+    fn every_listed_zone_exists() {
+        for line in PLACES.lines().skip(1) {
+            let zone = line.split('\t').next().unwrap();
+            assert!(TimeZone::get(zone).is_ok(), "{zone}");
+        }
+        for (name, zone) in SHORT_NAMES {
+            assert!(TimeZone::get(zone).is_ok(), "{name}");
+        }
     }
 
     #[test]
@@ -1138,6 +1202,11 @@ mod tests {
             "when harry met sally",
             "date",
             "time machine",
+            "nice time",
+            "reading time",
+            "real time",
+            "now playing",
+            "now in",
             "time",
             "real time strategy",
             "week",
