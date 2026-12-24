@@ -417,11 +417,30 @@ impl State {
             .value(settings.hotkey(&command.id))
             .checked(settings.is_command_enabled(&command.id));
             row.view.alias = settings.alias(&command.id).into();
-            row.view.has_hotkey = command.mode == CommandMode::ListView;
+            row.view.has_hotkey =
+                matches!(command.mode, CommandMode::ListView | CommandMode::FormView);
             rows.push(row);
         }
 
         let core = self.host.core.borrow();
+        let made = core.user_commands(&manifest.id);
+        if !made.is_empty() {
+            rows.push(Row::heading(&format!("Your {}", manifest.name)));
+        }
+        for command in made {
+            let mut row = Row::new(
+                Target::Command(command.id.clone()),
+                SettingKind::Command,
+                &command.title,
+                &command.action,
+            )
+            .value(settings.hotkey(&command.id))
+            .checked(settings.is_command_enabled(&command.id));
+            row.view.alias = settings.alias(&command.id).into();
+            row.view.has_hotkey = true;
+            rows.push(row);
+        }
+
         let mut plugins = core.registry().plugins().iter();
         let plugin = plugins.find(|plugin| plugin.manifest.id == manifest.id);
         let statistics = plugin.map_or_else(Vec::new, |plugin| plugin.provider.statistics());
@@ -714,7 +733,10 @@ fn parse(field_type: &SettingsFieldType, text: &str) -> Result<Value, String> {
 fn is_configurable(command: &CommandManifest) -> bool {
     matches!(
         command.mode,
-        CommandMode::ListView | CommandMode::NoView | CommandMode::WebSearch
+        CommandMode::ListView
+            | CommandMode::FormView
+            | CommandMode::NoView
+            | CommandMode::WebSearch
     )
 }
 

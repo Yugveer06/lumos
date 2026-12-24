@@ -109,6 +109,13 @@ impl PluginSettings {
         self.set_command_entry(HOTKEYS, command_id, hotkey);
     }
 
+    /// Restores the defaults of a command that no longer exists.
+    pub fn forget_command(&self, command_id: &str) {
+        self.set_command_enabled(command_id, true);
+        self.set_alias(command_id, "");
+        self.set_hotkey(command_id, "");
+    }
+
     fn command_entry(&self, table: &str, command_id: &str) -> String {
         let table = self.store.value(&self.plugin_id, table);
         let entry = table.as_ref().and_then(|table| table.get(command_id));

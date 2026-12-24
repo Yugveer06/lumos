@@ -285,6 +285,10 @@ impl FileSearchApi for LumosRuntime {
 }
 
 impl ClipboardApi for LumosRuntime {
+    fn text(&self) -> Option<String> {
+        self.platform.get_clipboard_text().ok().flatten()
+    }
+
     fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError> {
         let data = match content {
             ClipboardContent::Text(text) => ClipboardData::Text(text.clone()),

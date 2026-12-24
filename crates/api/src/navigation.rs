@@ -59,6 +59,9 @@ pub struct FormField {
     pub id: String,
     pub label: String,
     pub placeholder: Option<String>,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub value: String,
     #[serde(rename = "type")]
     pub field_type: crate::settings::SettingsFieldType,
 }

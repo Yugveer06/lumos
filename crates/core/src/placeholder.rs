@@ -1,6 +1,7 @@
 //! Placeholder substitution for web searches, quicklinks, snippets.
 //! Single resolver per `docs/plugin-system.md §9`.
 
+use jiff::ZonedDateTime;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,6 +41,21 @@ impl PlaceholderResolver {
     /// `uppercase`, `lowercase`, `trim`, `percent-encode`. Chained left to right.
     #[must_use]
     pub fn resolve(template: &str, ctx: &PlaceholderContext) -> String {
+        Self::substitute(template, |token| Self::resolve_token(token, ctx))
+    }
+
+    /// What stands between each pair of braces, in lower case.
+    #[must_use]
+    pub fn tokens(template: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        Self::substitute(template, |token| {
+            tokens.push(token.trim().to_lowercase());
+            String::new()
+        });
+        tokens
+    }
+
+    fn substitute(template: &str, mut resolve: impl FnMut(&str) -> String) -> String {
         let mut out = String::with_capacity(template.len());
         let mut chars = template.chars().peekable();
         while let Some(ch) = chars.next() {
@@ -67,7 +83,7 @@ impl PlaceholderResolver {
                     chars.next();
                 }
                 if closed {
-                    out.push_str(&Self::resolve_token(&token, ctx));
+                    out.push_str(&resolve(&token));
                 } else {
                     out.push('{');
                     out.push_str(&token);
@@ -133,68 +149,19 @@ impl PlaceholderResolver {
         match lower.as_str() {
             "query" => ctx.query.clone().unwrap_or_default(),
             "clipboard" => ctx.clipboard.clone().unwrap_or_default(),
-            "date" => ctx.date.clone().unwrap_or_else(Self::current_date),
-            "time" => ctx.time.clone().unwrap_or_else(Self::current_time),
-            "datetime" => ctx.datetime.clone().unwrap_or_else(Self::current_datetime),
+            "date" => ctx.date.clone().unwrap_or_else(|| Self::now("%Y-%m-%d")),
+            "time" => ctx.time.clone().unwrap_or_else(|| Self::now("%H:%M:%S")),
+            "datetime" => ctx
+                .datetime
+                .clone()
+                .unwrap_or_else(|| Self::now("%Y-%m-%dT%H:%M:%S")),
             "uuid" => ctx.uuid.clone().unwrap_or_else(Self::generate_uuid),
             _ => String::new(),
         }
     }
 
-    fn current_date() -> String {
-        // UTC fallback (std has no TZ API); callers that need local dates
-        // should provide `ctx.date`. Single clock sample keeps date and time
-        // consistent even across a midnight boundary.
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        Self::date_from_secs(now)
-    }
-
-    fn current_time() -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        Self::time_from_secs(now)
-    }
-
-    fn current_datetime() -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        format!(
-            "{}T{}",
-            Self::date_from_secs(now),
-            Self::time_from_secs(now)
-        )
-    }
-
-    fn date_from_secs(secs: u64) -> String {
-        let (y, m, d) = Self::civil_from_days((secs / 86_400) as i64);
-        format!("{y:04}-{m:02}-{d:02}")
-    }
-
-    fn time_from_secs(secs: u64) -> String {
-        let secs_of_day = secs % 86_400;
-        let h = secs_of_day / 3600;
-        let m = (secs_of_day % 3600) / 60;
-        let s = secs_of_day % 60;
-        format!("{h:02}:{m:02}:{s:02}")
-    }
-
-    /// Convert days since Unix epoch to a proleptic Gregorian `(year, month, day)`.
-    /// Howard Hinnant's `civil_from_days` algorithm — no external dependency.
-    fn civil_from_days(z: i64) -> (i64, u32, u32) {
-        let z = z + 719_468;
-        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-        let doe = z - era * 146_097; // [0, 146096]
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-        let mp = (5 * doy + 2) / 153; // [0, 11]
-        let d = (doy - (153 * mp + 2) / 5 + 1) as u32; // [1, 31]
-        let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32; // [1, 12]
-        (if m <= 2 { y + 1 } else { y }, m, d)
+    fn now(format: &str) -> String {
+        ZonedDateTime::now().strftime(format).to_string()
     }
 
     fn generate_uuid() -> String {
@@ -276,6 +243,14 @@ mod tests {
     }
 
     #[test]
+    fn lists_tokens() {
+        assert_eq!(
+            PlaceholderResolver::tokens("{{a}} {Query} { b { Date | trim } {c"),
+            ["query", "date | trim"]
+        );
+    }
+
+    #[test]
     fn distinct_uuids() {
         let ctx = PlaceholderContext::default();
         let u1 = PlaceholderResolver::resolve("{UUID}", &ctx);
@@ -333,13 +308,5 @@ mod tests {
             "expected YYYY-MM-DD, got '{resolved}'"
         );
         assert!(!resolved.starts_with('0'), "year must be 4 digits");
-    }
-
-    #[test]
-    fn civil_date_conversion() {
-        // Known conversions: 1970-01-01, 2000-03-01, 2026-08-24.
-        assert_eq!(PlaceholderResolver::civil_from_days(0), (1970, 1, 1));
-        assert_eq!(PlaceholderResolver::civil_from_days(11_017), (2000, 3, 1));
-        assert_eq!(PlaceholderResolver::civil_from_days(20_689), (2026, 8, 24));
     }
 }

@@ -11,7 +11,7 @@ use api::{ActionTarget, SettingsApi, WidgetAction, WidgetDescriptor, WidgetLayou
 use hotkeys::Hotkeys;
 use launcher::plugins::calculator::ExchangeRates;
 use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
-use launcher::{HostServices, LauncherCore, ListView, PluginSettings};
+use launcher::{Activation, HostServices, LauncherCore, ListView, PluginSettings};
 use platform::PlatformServices;
 use raw_window_handle::HasWindowHandle;
 use runtime::{FileSelection, FileStorage, LumosRuntime, SettingsFile};
@@ -50,6 +50,7 @@ struct OpenPage {
     view: ListView,
     parent_query: SharedString,
     filter: usize,
+    form: Option<page::FormTarget>,
 }
 
 #[derive(Clone)]
@@ -792,20 +793,24 @@ fn activate_item(
     if page.is_none() && run_host_command(window, is_visible, id) {
         return;
     }
-    if page.is_none()
-        && let Some(view) = core.borrow().list_view(id)
-    {
-        window.set_page_title(SharedString::from(view.title.as_str()));
-        OPEN_PAGES.with_borrow_mut(|pages| {
-            pages.push(OpenPage {
-                view,
-                parent_query: window.get_search_text(),
-                filter: 0,
-            });
-        });
-        window.set_search_text(SharedString::default());
-        update_results(window, core, "");
-        return;
+    let activation = match page {
+        Some(_) => Activation::Run,
+        None => core.borrow().activation(id),
+    };
+    match activation {
+        Activation::Page(view) => {
+            open_page(window, core, view);
+            return;
+        }
+        Activation::Form(view) => {
+            page::open_form(window, core, view, None);
+            return;
+        }
+        Activation::Complete(text) => {
+            search_for(window, core, &text);
+            return;
+        }
+        Activation::Run => {}
     }
     if let Some(view) = &page {
         let actions = core.borrow().view_actions(view, id);
@@ -823,6 +828,33 @@ fn activate_item(
         eprintln!("Failed to run {title}: {e}");
     }
     hide_window(window, is_visible);
+}
+
+fn open_page(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, view: ListView) {
+    window.set_page_title(SharedString::from(view.title.as_str()));
+    OPEN_PAGES.with_borrow_mut(|pages| {
+        pages.push(OpenPage {
+            view,
+            parent_query: window.get_search_text(),
+            filter: 0,
+            form: None,
+        });
+    });
+    window.set_search_text(SharedString::default());
+    update_results(window, core, "");
+}
+
+/// Replaces the text of the search box, as if the user had typed it.
+fn search_for(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, text: &str) {
+    window.set_search_text(text.into());
+    update_results(window, core, text);
+    window.invoke_move_cursor_to_end();
+}
+
+fn close_pages(window: &LauncherWindow) {
+    OPEN_PAGES.take();
+    window.set_page_title(SharedString::default());
+    window.set_form_open(false);
 }
 
 /// Commands that concern the application itself rather than a plugin.
@@ -858,6 +890,7 @@ fn leave_page(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>) -> bool
     };
     let title = current_page().map(|view| view.title).unwrap_or_default();
     window.set_page_title(SharedString::from(title));
+    window.set_form_open(false);
     update_results(window, core, left.parent_query.as_str());
     window.set_search_text(left.parent_query);
     window.invoke_move_cursor_to_end();
@@ -1128,6 +1161,7 @@ fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, que
     let (search_results, widget) = {
         let c = core.borrow();
         match current_page() {
+            Some(_) if page::is_form_open() => (Vec::new(), None),
             Some(view) => {
                 let filter = page::current_filter();
                 (c.query_view(&view, query, filter, MAX_PAGE_ITEMS), None)
@@ -1236,13 +1270,14 @@ fn hide_window(window: &LauncherWindow, is_visible: &AtomicBool) {
 }
 
 fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_visible: &AtomicBool) {
-    // Reset search state per Raycast behaviour: fresh query on every activation.
-    window.set_search_text(SharedString::from(""));
     window.set_popover_open(false);
     window.set_popover_search_text(SharedString::from(""));
-    OPEN_PAGES.take();
-    window.set_page_title(SharedString::default());
-    update_results(window, core, "");
+    // Filling in a form often means going to another window to copy something.
+    if !page::is_form_open() {
+        close_pages(window);
+        window.set_search_text(SharedString::default());
+        update_results(window, core, "");
+    }
     window.window().request_redraw();
 
     #[cfg(target_os = "windows")]

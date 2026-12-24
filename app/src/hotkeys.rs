@@ -1,8 +1,10 @@
 //! Global shortcuts: one opens the palette, others open a command's page.
 
-use crate::{CORE_STATE, LauncherWindow, activate_item, current_page, hide_window, show_window};
+use crate::{
+    CORE_STATE, LauncherWindow, activate_item, close_pages, current_page, hide_window, show_window,
+};
 use api::SettingsApi;
-use launcher::LauncherCore;
+use launcher::{Activation, LauncherCore};
 use platform::{HotkeyHandle, PlatformServices};
 use serde_json::{Value, json};
 use slint::Weak;
@@ -24,6 +26,8 @@ pub struct Hotkeys {
     is_visible: Arc<AtomicBool>,
     registered: RefCell<Vec<HotkeyHandle>>,
     palette_hotkey: RefCell<String>,
+    /// Shortcut and item id of the commands registered last.
+    followed: RefCell<Vec<(String, String)>>,
     is_paused: Cell<bool>,
 }
 
@@ -43,6 +47,7 @@ impl Hotkeys {
             is_visible,
             registered: RefCell::default(),
             palette_hotkey: RefCell::default(),
+            followed: RefCell::default(),
             is_paused: Cell::new(false),
         }
     }
@@ -77,8 +82,17 @@ impl Hotkeys {
             eprintln!("No shortcut opens Lumos; use the tray icon to choose one");
         }
         *self.palette_hotkey.borrow_mut() = active.unwrap_or_default().to_string();
-        for (hotkey, item_id) in self.command_hotkeys() {
-            self.register(&hotkey, Some(item_id));
+        let commands = self.command_hotkeys();
+        for (hotkey, item_id) in &commands {
+            self.register(hotkey, Some(item_id.clone()));
+        }
+        self.followed.replace(commands);
+    }
+
+    /// Register anew only if a command with a shortcut came or went.
+    pub fn follow_commands(&self) {
+        if *self.followed.borrow() != self.command_hotkeys() {
+            self.reload();
         }
     }
 
@@ -114,11 +128,16 @@ impl Hotkeys {
         plugins
             .flat_map(|plugin| {
                 let settings = core.settings_of(&plugin.manifest);
-                plugin.manifest.commands.iter().filter_map(move |command| {
-                    let hotkey = settings.hotkey(&command.id);
-                    let is_active = !hotkey.is_empty() && settings.is_command_enabled(&command.id);
-                    is_active.then(|| (hotkey, format!("{}/{}", plugin.manifest.id, command.id)))
-                })
+                let declared = plugin.manifest.commands.iter();
+                let made = plugin.provider.user_commands().into_iter();
+                declared
+                    .map(|command| command.id.clone())
+                    .chain(made.map(|command| command.id))
+                    .filter_map(move |id| {
+                        let hotkey = settings.hotkey(&id);
+                        let is_active = !hotkey.is_empty() && settings.is_command_enabled(&id);
+                        is_active.then(|| (hotkey, format!("{}/{id}", plugin.manifest.id)))
+                    })
             })
             .collect()
     }
@@ -154,10 +173,29 @@ fn open(
     item_id: Option<&str>,
 ) {
     let was_visible = is_visible.load(Ordering::SeqCst);
-    let target = item_id.and_then(|id| core.borrow().list_view(id));
-    if was_visible && (item_id.is_none() || (target.is_some() && current_page() == target)) {
+    let activation = item_id.map(|id| (id, core.borrow().activation(id)));
+    let is_repeated = match &activation {
+        None => true,
+        Some((_, Activation::Page(view) | Activation::Form(view))) => {
+            current_page().as_ref() == Some(view)
+        }
+        Some(_) => false,
+    };
+    if was_visible && is_repeated {
         hide_window(window, is_visible);
         return;
+    }
+    if let Some((id, Activation::Run)) = &activation {
+        if was_visible {
+            hide_window(window, is_visible);
+        }
+        if let Err(e) = core.borrow().execute_item(id) {
+            eprintln!("Failed to run {id}: {e}");
+        }
+        return;
+    }
+    if activation.is_some() {
+        close_pages(window);
     }
     show_window(window, core, is_visible);
     if let Some(id) = item_id {

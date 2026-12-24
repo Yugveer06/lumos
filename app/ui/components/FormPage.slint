@@ -1,0 +1,99 @@
+//! Page of labelled inputs, submitted with Enter.
+import { LumosTheme } from "../tokens.slint";
+
+export struct FormInput {
+    id: string,
+    label: string,
+    placeholder: string,
+    description: string,
+    error: string,
+    value: string,
+}
+
+export component FormPage inherits VerticalLayout {
+    in property <[FormInput]> inputs;
+    in property <bool> enabled: true;
+    callback submitted();
+
+    padding-left: LumosTheme.space-6;
+    padding-right: LumosTheme.space-6;
+    padding-top: LumosTheme.space-5;
+    spacing: LumosTheme.space-4;
+    alignment: start;
+
+    for input[index] in root.inputs: HorizontalLayout {
+        spacing: LumosTheme.space-4;
+
+        VerticalLayout {
+            alignment: start;
+            Text {
+                width: 80px;
+                height: 32px;
+                text: input.label;
+                font-size: LumosTheme.font-md;
+                color: LumosTheme.text-secondary;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: LumosTheme.space-1;
+
+            Rectangle {
+                height: 32px;
+                border-radius: LumosTheme.radius-sm;
+                border-width: 1px;
+                border-color: input.error != "" ? #ff8080 : (edit.has-focus ? LumosTheme.accent : LumosTheme.border);
+                background: #00000030;
+                clip: true;
+
+                if edit.text == "": Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    text: input.placeholder;
+                    font-size: LumosTheme.font-md;
+                    color: LumosTheme.text-muted;
+                    overflow: elide;
+                }
+
+                edit := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: 100%;
+                    enabled: root.enabled;
+                    single-line: true;
+                    font-size: LumosTheme.font-md;
+                    color: LumosTheme.text-primary;
+                    vertical-alignment: center;
+                    init => {
+                        self.text = input.value;
+                        if (index == 0) {
+                            self.focus();
+                            self.set-selection-offsets(1000000, 1000000);
+                        }
+                    }
+                    // A closing menu leaves nothing focused.
+                    changed enabled => {
+                        if (self.enabled && index == 0) {
+                            self.focus();
+                        }
+                    }
+                    edited => {
+                        input.value = self.text;
+                        input.error = "";
+                    }
+                    accepted => { root.submitted(); }
+                }
+            }
+
+            if input.error != "" || input.description != "": Text {
+                text: input.error != "" ? input.error : input.description;
+                font-size: LumosTheme.font-xs;
+                color: input.error != "" ? #ff8080 : LumosTheme.text-muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

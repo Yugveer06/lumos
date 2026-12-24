@@ -7,11 +7,12 @@
 
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
-    CommandProvider, FileSearchApi, ItemDetail, PageAction, PluginManifest, SettingsApi,
-    StorageApi, WindowsApi,
+    CommandProvider, FileSearchApi, Form, FormError, ItemDetail, PageAction, PluginManifest,
+    SettingsApi, StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -31,7 +32,7 @@ pub use settings::PluginSettings;
 /// A command whose title only matches in part must not displace the best apps.
 const PARTIAL_COMMAND_POSITION: usize = 3;
 
-/// A page opened by a `ListView` command.
+/// A page opened by a `ListView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListView {
     plugin_id: String,
@@ -39,10 +40,14 @@ pub struct ListView {
     pub title: String,
 }
 
-impl ListView {
-    fn item_id(&self) -> String {
-        format!("{}/{}", self.plugin_id, self.command_id)
-    }
+/// What choosing a root item leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Activation {
+    Page(ListView),
+    Form(ListView),
+    /// Put this in the search box, for the user to add to.
+    Complete(String),
+    Run,
 }
 
 /// Everything the built-in plugins need from the host.
@@ -77,6 +82,16 @@ impl LauncherCore {
             settings,
         } = services;
         let mut registry = PluginRegistry::new();
+
+        // First, because only the name or alias of a quicklink finds it here.
+        let quicklinks_manifest = plugins::quicklinks::manifest();
+        let quicklinks_plugin = plugins::quicklinks::QuicklinksPlugin::new(
+            storage.clone(),
+            PluginSettings::new(settings.clone(), &quicklinks_manifest),
+            clipboard.clone(),
+            browser.clone(),
+        );
+        registry.register(quicklinks_manifest, Box::new(quicklinks_plugin));
 
         // Built-in plugins (Phase 3a) — manifests embedded via include_str!().
         let apps_manifest = plugins::applications::manifest();
@@ -163,21 +178,15 @@ impl LauncherCore {
         for command in self.root_commands() {
             let position = match command_match(&command, text) {
                 Some(CommandMatch::Full) => 0,
+                Some(CommandMatch::Start) => commands
+                    .iter()
+                    .take(PARTIAL_COMMAND_POSITION)
+                    .take_while(|other| starts_with(&other.title, text.trim()))
+                    .count(),
                 Some(CommandMatch::Partial) => PARTIAL_COMMAND_POSITION.min(commands.len()),
                 None => continue,
             };
-            commands.insert(
-                position,
-                Command {
-                    id: command.view.item_id(),
-                    title: command.view.title,
-                    subtitle: "Command".to_string(),
-                    icon: None,
-                    keywords: Vec::new(),
-                    section: None,
-                    action: String::new(),
-                },
-            );
+            commands.insert(position, command.result);
         }
         if commands.is_empty() && !text.trim().is_empty() {
             let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
@@ -205,32 +214,91 @@ impl LauncherCore {
         PluginSettings::new(self.settings.clone(), manifest)
     }
 
-    /// Commands listed by name: those that open a page or act right away.
+    /// Commands listed by name: those that open a page, act right away or were
+    /// made by the user.
     fn root_commands(&self) -> impl Iterator<Item = RootCommand> {
         self.registry.plugins().iter().flat_map(|plugin| {
             let settings = self.settings_of(&plugin.manifest);
-            plugin.manifest.commands.iter().filter_map(move |command| {
-                let is_page = command.mode == CommandMode::ListView;
-                let is_listed = is_page || command.mode == CommandMode::NoView;
-                (is_listed && settings.is_command_enabled(&command.id)).then(|| RootCommand {
+            let declared = plugin.manifest.commands.iter().filter_map(|command| {
+                let view = || ListView {
+                    plugin_id: plugin.manifest.id.clone(),
+                    command_id: command.id.clone(),
+                    title: command.title.clone(),
+                };
+                let activation = match command.mode {
+                    CommandMode::ListView => Activation::Page(view()),
+                    CommandMode::FormView => Activation::Form(view()),
+                    CommandMode::NoView => Activation::Run,
+                    _ => return None,
+                };
+                let result = Command {
+                    id: command.id.clone(),
+                    title: command.title.clone(),
+                    subtitle: "Command".to_string(),
+                    icon: None,
+                    keywords: Vec::new(),
+                    section: None,
+                    action: String::new(),
+                };
+                Some((result, activation, false))
+            });
+            let made = plugin.provider.user_commands().into_iter().map(|command| {
+                let activation = if plugin.provider.takes_query(&command.id) {
+                    Activation::Complete(format!("{} ", command.title))
+                } else {
+                    Activation::Run
+                };
+                (command, activation, true)
+            });
+            let commands: Vec<RootCommand> = declared
+                .chain(made)
+                .filter(|(command, ..)| settings.is_command_enabled(&command.id))
+                .map(|(command, activation, is_made_by_user)| RootCommand {
                     alias: settings.alias(&command.id),
-                    is_page,
-                    view: ListView {
-                        plugin_id: plugin.manifest.id.clone(),
-                        command_id: command.id.clone(),
-                        title: command.title.clone(),
+                    activation,
+                    is_made_by_user,
+                    result: Command {
+                        id: format!("{}/{}", plugin.manifest.id, command.id),
+                        ..command
                     },
                 })
-            })
+                .collect();
+            commands
         })
     }
 
-    /// The page that a root item opens, if it opens one instead of running.
     #[must_use]
-    pub fn list_view(&self, item_id: &str) -> Option<ListView> {
+    pub fn activation(&self, item_id: &str) -> Activation {
         self.root_commands()
-            .find(|command| command.is_page && command.view.item_id() == item_id)
-            .map(|command| command.view)
+            .find(|command| command.result.id == item_id)
+            .map_or(Activation::Run, |command| command.activation)
+    }
+
+    /// Commands the user made with this plugin.
+    #[must_use]
+    pub fn user_commands(&self, plugin_id: &str) -> Vec<Command> {
+        let mut plugins = self.registry.plugins().iter();
+        plugins
+            .find(|plugin| plugin.manifest.id == plugin_id)
+            .map_or_else(Vec::new, |plugin| plugin.provider.user_commands())
+    }
+
+    #[must_use]
+    pub fn form(&self, view: &ListView, item_id: Option<&str>) -> Option<Form> {
+        self.view_provider(view)?.form(&view.command_id, item_id)
+    }
+
+    /// Returns search text that finds what was saved.
+    pub fn submit_form(
+        &self,
+        view: &ListView,
+        item_id: Option<&str>,
+        values: &HashMap<String, String>,
+    ) -> Result<String, FormError> {
+        self.view_provider(view)
+            .map_or(Ok(String::new()), |provider| {
+                provider.submit_form(&view.command_id, item_id, values)
+            })
     }
 
     #[must_use]
@@ -372,29 +440,43 @@ impl LauncherCore {
 }
 
 struct RootCommand {
-    view: ListView,
+    result: Command,
+    activation: Activation,
     alias: String,
-    is_page: bool,
+    is_made_by_user: bool,
 }
 
 enum CommandMatch {
     Full,
+    /// Goes below results that start the same, such as an application.
+    Start,
     Partial,
 }
 
 fn command_match(command: &RootCommand, query: &str) -> Option<CommandMatch> {
-    let title = command.view.title.to_lowercase();
+    let title = command.result.title.to_lowercase();
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return None;
     }
-    if title.starts_with(&query) || command.alias.to_lowercase() == query {
+    if title == query || command.alias.to_lowercase() == query {
         return Some(CommandMatch::Full);
+    }
+    if title.starts_with(&query) {
+        return Some(if command.is_made_by_user {
+            CommandMatch::Start
+        } else {
+            CommandMatch::Full
+        });
     }
     query
         .split_whitespace()
         .all(|word| title.split_whitespace().any(|part| part.starts_with(word)))
         .then_some(CommandMatch::Partial)
+}
+
+fn starts_with(title: &str, query: &str) -> bool {
+    title.to_lowercase().starts_with(&query.to_lowercase())
 }
 
 #[cfg(test)]
@@ -441,6 +523,12 @@ pub(crate) mod test_support {
     #[derive(Default)]
     pub struct MemoryClipboard(pub RefCell<Vec<ClipboardContent>>);
     impl ClipboardApi for MemoryClipboard {
+        fn text(&self) -> Option<String> {
+            match self.0.borrow().last() {
+                Some(ClipboardContent::Text(text)) => Some(text.clone()),
+                _ => None,
+            }
+        }
         fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError> {
             self.0.borrow_mut().push(content.clone());
             Ok(())
@@ -501,6 +589,13 @@ mod tests {
         LauncherCore::new(services())
     }
 
+    fn page(core: &LauncherCore, id: &str) -> ListView {
+        match core.activation(id) {
+            Activation::Page(view) => view,
+            other => panic!("{id} leads to {other:?}"),
+        }
+    }
+
     fn titles(commands: &[Command]) -> Vec<&str> {
         commands.iter().map(|c| c.title.as_str()).collect()
     }
@@ -532,7 +627,7 @@ mod tests {
             ..services()
         });
         let id = core.query("switch", 10)[0].id.clone();
-        let view = core.list_view(&id).unwrap();
+        let view = page(&core, &id);
 
         assert_eq!(
             titles(&core.query_view(&view, "", 0, 10)),
@@ -608,6 +703,76 @@ mod tests {
         );
     }
 
+    fn form(core: &LauncherCore) -> ListView {
+        match core.activation("lumos.quicklinks/create") {
+            Activation::Form(view) => view,
+            other => panic!("leads to {other:?}"),
+        }
+    }
+
+    fn values(name: &str, link: &str) -> HashMap<String, String> {
+        [("name", name), ("link", link)]
+            .map(|(id, value)| (id.to_string(), value.to_string()))
+            .into()
+    }
+
+    fn add_quicklink(core: &LauncherCore, name: &str, link: &str) {
+        let view = form(core);
+        assert!(core.form(&view, None).is_some());
+        core.submit_form(&view, None, &values(name, link)).unwrap();
+    }
+
+    #[test]
+    fn quicklinks_rank_below_apps_that_start_the_same() {
+        let settings = Arc::new(MemorySettings::default());
+        let core = LauncherCore::new(HostServices {
+            settings: settings.clone(),
+            ..services()
+        });
+        add_quicklink(&core, "Only apps", "https://a.example");
+        add_quicklink(&core, "App store", "https://b.example");
+        add_quicklink(&core, "Win", "https://c.example");
+        add_quicklink(&core, "Windy", "https://d.example");
+
+        assert_eq!(titles(&core.query("only", 10))[0], "Only apps");
+        assert_eq!(titles(&core.query("win", 3)), ["Win", "Windy", "App 0"]);
+        let results = core.query("app store", 20);
+        assert_eq!(titles(&results)[0], "App store");
+        core.submit_form(
+            &form(&core),
+            Some("2"),
+            &values("App 0 notes", "https://b.example"),
+        )
+        .unwrap();
+        let results = core.query("app 0", 20);
+        assert_eq!(titles(&results)[..3], ["App 0", "App 0 notes", "App 1"]);
+        settings.set_value("lumos.quicklinks", "disabled_commands", Some(json!(["3"])));
+        assert_eq!(titles(&core.query("win", 2)), ["Windy", "App 0"]);
+    }
+
+    #[test]
+    fn quicklinks_open_or_ask_for_words() {
+        let browser = Rc::new(MockBrowser::default());
+        let core = LauncherCore::new(HostServices {
+            browser: browser.clone(),
+            ..services()
+        });
+        add_quicklink(&core, "Docs", "https://docs.rs");
+        add_quicklink(&core, "Wiki", "https://wiki.example/{Query}");
+
+        assert_eq!(core.activation("lumos.quicklinks/1"), Activation::Run);
+        core.execute_item("lumos.quicklinks/1").unwrap();
+        let wiki = core.activation("lumos.quicklinks/2");
+        assert_eq!(wiki, Activation::Complete("Wiki ".into()));
+        let found = core.query("wiki rust", 10);
+        assert_eq!(core.activation(&found[0].id), Activation::Run);
+        core.execute_item(&found[0].id).unwrap();
+        assert_eq!(
+            *browser.0.borrow(),
+            ["https://docs.rs", "https://wiki.example/rust"]
+        );
+    }
+
     #[test]
     fn offers_web_searches_when_nothing_matches() {
         let results = core().query("zzz unmatched", 10);
@@ -620,7 +785,7 @@ mod tests {
 
     #[test]
     fn ordinary_items_do_not_open_a_page() {
-        assert!(core().list_view("app-1").is_none());
+        assert_eq!(core().activation("app-1"), Activation::Run);
     }
 
     struct MockApps;
@@ -633,7 +798,7 @@ mod tests {
             query: &str,
             max_results: usize,
         ) -> Result<Vec<api::AppInfo>, ApiError> {
-            if query == "only-apps" || query == "win" {
+            if ["only-apps", "win", "app 0"].contains(&query) {
                 let apps = (0..max_results.min(10))
                     .map(|i| api::AppInfo {
                         id: format!("app-{i}"),
@@ -695,7 +860,7 @@ mod tests {
         core.widget_action_ran("1/3", "copy");
         core.widget_action_ran("note", "copy");
 
-        let view = core.list_view("lumos.calculator/history").unwrap();
+        let view = page(&core, "lumos.calculator/history");
         let entries = core.query_view(&view, "", 0, 10);
         assert_eq!(titles(&entries), ["0.333333"]);
         assert_eq!(entries[0].subtitle, "1/3");

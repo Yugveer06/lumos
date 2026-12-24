@@ -8,6 +8,7 @@ pub mod applications;
 pub mod calculator;
 pub mod clipboard;
 pub mod file_search;
+pub mod quicklinks;
 pub mod system;
 pub mod web_searches;
 pub mod windows;

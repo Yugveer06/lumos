@@ -9,6 +9,7 @@ import { Badge } from "components/Badge.slint";
 import { ShortcutBadge } from "components/ShortcutBadge.slint";
 import { Separator } from "components/Separator.slint";
 import { DetailPane, DetailData, PreviewKind } from "components/DetailPane.slint";
+import { FormPage, FormInput } from "components/FormPage.slint";
 import { ZapIcon } from "components/Icons.slint";
 import { Popover, PopoverItem } from "components/Popover.slint";
 import { WidgetCard, WidgetCardData } from "components/WidgetCard.slint";
@@ -46,6 +47,9 @@ export component LauncherWindow inherits Window {
     // Title of the open page; empty at the root.
     in property <string> page-title: "";
     in property <[ResultItem]> results: [];
+    // The page is a form instead of a list.
+    in property <bool> form-open: false;
+    in property <[FormInput]> form-inputs: [];
     in property <length> results-height;
     in property <bool> has-sections: false;
     in property <bool> has-detail: false;
@@ -82,6 +86,7 @@ export component LauncherWindow inherits Window {
     callback selection-changed();
     callback control-key(string, bool) -> bool;
     callback drag-window();
+    callback form-submitted();
 
     callback open-lumos-popover();
     callback open-settings();
@@ -96,6 +101,13 @@ export component LauncherWindow inherits Window {
         main-input.move-cursor-to-end();
     }
 
+    // The focused input disappears together with the form.
+    changed form-open => {
+        if (!root.form-open) {
+            main-input.focus-search();
+        }
+    }
+
     changed selected-index => { root.selection-changed(); }
 
     function move-selection(delta: int) {
@@ -107,7 +119,9 @@ export component LauncherWindow inherits Window {
     }
 
     function activate-selected() {
-        if (root.selected-index == -1 && root.has-widget) {
+        if (root.form-open) {
+            root.form-submitted();
+        } else if (root.selected-index == -1 && root.has-widget) {
             root.widget-activated();
         } else if (root.selected-index >= 0 && root.selected-index < root.results.length) {
             root.item-activated(root.selected-index);
@@ -141,6 +155,9 @@ export component LauncherWindow inherits Window {
     FocusScope {
         key-pressed(event) => {
             if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                if (root.form-open) {
+                    return accept;
+                }
                 if (root.popover-open && root.popover-mode == 2) {
                     root.popover-open = false;
                 } else {
@@ -214,8 +231,8 @@ export component LauncherWindow inherits Window {
                 // Search input
                 main-input := Input {
                     text <=> root.search-text;
-                    placeholder: root.page-title == "" ? "Search apps, commands, files..." : root.page-title + "...";
-                    input-enabled: !root.popover-open;
+                    placeholder: root.page-title == "" ? "Search apps, commands, files..." : root.page-title + (root.form-open ? "" : "...");
+                    input-enabled: !root.popover-open && !root.form-open;
                     has-back: root.page-title != "";
                     filter-title: root.filter-title;
 
@@ -282,6 +299,13 @@ export component LauncherWindow inherits Window {
                     }
                 }
 
+                if root.form-open: FormPage {
+                    vertical-stretch: 1;
+                    inputs: root.form-inputs;
+                    enabled: !root.popover-open;
+                    submitted => { root.form-submitted(); }
+                }
+
                 // Section header (Suggestions / Commands)
                 if root.results.length > 0 && !root.has-sections: Rectangle {
                     height: 24px;
@@ -304,7 +328,8 @@ export component LauncherWindow inherits Window {
 
                 // Results list
                 Rectangle {
-                    vertical-stretch: 1;
+                    visible: !root.form-open;
+                    vertical-stretch: root.form-open ? 0 : 1;
                     background: transparent;
 
                     if root.results.length == 0 && !root.has-widget: VerticalLayout {
@@ -501,7 +526,7 @@ export component LauncherWindow inherits Window {
                                 }
 
                                 // Actions button
-                                Rectangle {
+                                if !root.form-open: Rectangle {
                                     height: 24px;
                                     border-radius: LumosTheme.radius-md;
                                     background: actions-touch.has-hover ? LumosTheme.surface-hover : transparent;

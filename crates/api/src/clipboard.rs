@@ -22,6 +22,9 @@ pub struct ClipboardImage {
 pub trait ClipboardApi {
     fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError>;
 
+    /// `None` when something other than text was copied.
+    fn text(&self) -> Option<String>;
+
     fn set_text(&self, text: &str) -> Result<(), ApiError> {
         self.set_content(&ClipboardContent::Text(text.to_string()))
     }

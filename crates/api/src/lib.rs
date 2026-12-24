@@ -17,11 +17,12 @@ pub use manifest::{
     WidgetManifest, WidgetMode,
 };
 pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
-pub use page::{AfterAction, ItemDetail, PageAction, Preview};
+pub use page::{AfterAction, Form, FormError, ItemDetail, PageAction, Preview};
 pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
 pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// A discovered application, returned from the runtime API.
 /// All paths are UTF-8 `String` (never `PathBuf`) so this type stays
@@ -120,6 +121,33 @@ pub trait CommandProvider {
     fn name(&self) -> &str;
     fn query(&self, text: &str, max_results: usize) -> Vec<Command>;
     fn execute(&self, command_id: &str) -> Result<(), ApiError>;
+
+    /// Commands the user made, each with its own switch, alias and shortcut.
+    /// The host finds them by title; their ids are unique within the plugin.
+    fn user_commands(&self) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// Whether a user command needs words typed after its title.
+    fn takes_query(&self, _command_id: &str) -> bool {
+        false
+    }
+
+    /// The form of a `FormView` command, or the one that edits `item_id`.
+    fn form(&self, _command_id: &str, _item_id: Option<&str>) -> Option<Form> {
+        None
+    }
+
+    /// Saves what [`Self::form`] asked for, with the values by field id.
+    /// Returns search text that finds the result.
+    fn submit_form(
+        &self,
+        _command_id: &str,
+        _item_id: Option<&str>,
+        _values: &HashMap<String, String>,
+    ) -> Result<String, FormError> {
+        Ok(String::new())
+    }
 
     /// What to offer when nothing at all matches `text`.
     fn fallbacks(&self, _text: &str) -> Vec<Command> {
