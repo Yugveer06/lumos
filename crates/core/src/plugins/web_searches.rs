@@ -123,11 +123,10 @@ impl api::CommandProvider for WebSearchesPlugin {
                 Some(Command {
                     id,
                     title: entry.title.into(),
-                    subtitle: "Web Search".into(),
-                    icon: None,
-                    keywords: Vec::new(),
-                    section: None,
+                    kind: "Web".into(),
+                    icon: Some("web".into()),
                     action,
+                    ..Command::default()
                 })
             })
             .take(max_results)
@@ -145,11 +144,11 @@ impl api::CommandProvider for WebSearchesPlugin {
                 Command {
                     id: format!("{}:{url}", self.id()),
                     title: entry.title.into(),
-                    subtitle: "Web Search".into(),
-                    icon: None,
-                    keywords: Vec::new(),
+                    kind: "Web".into(),
+                    icon: Some("web".into()),
                     section: Some(format!("Use \"{}\" with", text.trim())),
                     action: url,
+                    ..Command::default()
                 }
             })
             .collect()

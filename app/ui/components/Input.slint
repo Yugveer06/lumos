@@ -1,175 +1,127 @@
-//! Lumos UI Search Input — Raycast-style prominent search bar
+//! The bar at the top: back or menu button, search box, and tabs.
 import { LumosTheme } from "../tokens.slint";
-import { SearchIcon, ArrowLeftIcon, ChevronDownIcon } from "Icons.slint";
-import { Badge } from "Badge.slint";
+import { Mark, ArrowLeftIcon } from "Icons.slint";
+import { Tabs } from "Controls.slint";
 
-export component Input inherits FocusScope {
-    in-out property <string> text: "";
-    in property <string> placeholder: "Search apps, commands, files...";
-    in property <bool> input-enabled: true;
+export component SearchBar inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
     in property <bool> has-back: false;
-    // Title of the chosen page filter; empty hides the button.
-    in property <string> filter-title;
+    in property <[string]> tabs;
+    in property <int> tab;
 
     callback edited(string);
     callback accepted();
-    callback up-pressed();
-    callback down-pressed();
-    callback escape-pressed();
+    // Rows to go, and whether to continue at the other end.
+    callback moved(int, bool);
+    callback escaped();
     callback backspace-on-empty();
-    callback back-clicked();
-    callback filter-clicked();
+    callback mark-clicked();
+    callback tab-chosen(int);
     callback control-key(string, bool) -> bool;
+
+    height: 46px;
+    forward-focus: input;
+
+    public function focus-search() {
+        if (root.enabled) {
+            input.focus();
+        }
+    }
 
     public function move-cursor-to-end() {
         input.set-selection-offsets(1000000, 1000000);
     }
 
-    public function focus-search() {
-        if (root.input-enabled) {
-            input.focus();
-        }
-    }
-
-    init => {
-        if (root.input-enabled) {
-            input.focus();
-        }
-    }
-
-    key-pressed(event) => {
-        if (event.text == Key.UpArrow) {
-            root.up-pressed();
-            return accept;
-        } else if (event.text == Key.DownArrow) {
-            root.down-pressed();
-            return accept;
-        } else if (event.text == Key.Escape) {
-            root.escape-pressed();
-            return accept;
-        }
-        reject
-    }
-
-    forward-focus: input;
-
-    height: LumosTheme.input-height;
-
     HorizontalLayout {
-        padding-left: LumosTheme.space-4;
-        padding-right: LumosTheme.space-4;
-        spacing: LumosTheme.space-3;
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 7px;
 
-        // Search magnifying glass icon
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 18px;
-                height: 18px;
-
-                if !root.has-back: SearchIcon {
-                    colorize: LumosTheme.text-muted;
-                }
-
-                if root.has-back: ArrowLeftIcon {
-                    colorize: back-touch.has-hover ? LumosTheme.text-primary : LumosTheme.text-muted;
-                    back-touch := TouchArea {
-                        clicked => { root.back-clicked(); }
-                    }
-                }
+                width: 26px;
+                height: 26px;
+                border-radius: LumosTheme.radius;
+                background: mark-touch.has-hover ? LumosTheme.raised : transparent;
+                if root.has-back: ArrowLeftIcon { }
+                if !root.has-back: Mark { }
+                mark-touch := TouchArea { clicked => { root.mark-clicked(); } }
             }
         }
 
         Rectangle {
             horizontal-stretch: 1;
 
-            if root.text == "": Text {
-                text: root.placeholder;
-                font-size: LumosTheme.font-lg;
-                font-weight: 400;
-                color: LumosTheme.text-muted;
-                vertical-alignment: center;
-                height: 100%;
+            if input.text == "": Text {
+                x: 0px;
                 width: 100%;
+                text: root.placeholder;
+                font-family: LumosTheme.heading-font;
+                font-size: LumosTheme.heading;
+                color: LumosTheme.text-muted;
+                overflow: elide;
             }
 
             input := TextInput {
+                width: 100%;
+                height: 100%;
                 text <=> root.text;
-                font-size: LumosTheme.font-lg;
-                font-weight: 400;
-                color: LumosTheme.text-primary;
+                enabled: root.enabled;
+                font-family: LumosTheme.heading-font;
+                font-size: LumosTheme.heading;
+                color: LumosTheme.text;
+                text-cursor-width: 1.5px;
                 vertical-alignment: center;
                 single-line: true;
-                enabled: root.input-enabled;
-                height: 100%;
-                width: 100%;
-
+                init => { root.focus-search(); }
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
                 key-pressed(event) => {
                     if (event.modifiers.control && root.control-key(event.text, event.modifiers.shift)) {
                         return accept;
                     } else if (event.text == Key.UpArrow) {
-                        root.up-pressed();
+                        root.moved(-1, true);
                         return accept;
                     } else if (event.text == Key.DownArrow) {
-                        root.down-pressed();
+                        root.moved(1, true);
+                        return accept;
+                    } else if (event.text == Key.PageUp) {
+                        root.moved(-8, false);
+                        return accept;
+                    } else if (event.text == Key.PageDown) {
+                        root.moved(8, false);
+                        return accept;
+                    } else if (event.text == Key.Home && (self.text == "" || event.modifiers.control)) {
+                        root.moved(-100000, false);
+                        return accept;
+                    } else if (event.text == Key.End && (self.text == "" || event.modifiers.control)) {
+                        root.moved(100000, false);
                         return accept;
                     } else if (event.text == Key.Escape) {
-                        root.escape-pressed();
+                        root.escaped();
                         return accept;
                     } else if (event.text == Key.Backspace && self.text == "") {
                         root.backspace-on-empty();
                         return accept;
+                    } else if (event.text == Key.Tab && root.tabs.length > 0) {
+                        root.tab-chosen(mod(root.tab + 1, root.tabs.length));
+                        return accept;
+                    } else if (event.text == Key.Backtab && root.tabs.length > 0) {
+                        root.tab-chosen(mod(root.tab + root.tabs.length - 1, root.tabs.length));
+                        return accept;
                     }
                     reject
-                }
-
-                edited => {
-                    if (root.input-enabled) {
-                        root.edited(self.text);
-                    }
-                }
-
-                accepted => {
-                    if (root.input-enabled) {
-                        root.accepted();
-                    }
                 }
             }
         }
 
-        if root.filter-title != "": VerticalLayout {
-            horizontal-stretch: 0;
-            alignment: center;
-            Rectangle {
-                height: 26px;
-                width: filter-content.preferred-width;
-                border-radius: LumosTheme.radius-sm;
-                border-width: 1px;
-                border-color: LumosTheme.border;
-                background: filter-touch.has-hover ? LumosTheme.surface-hover : transparent;
-
-                filter-content := HorizontalLayout {
-                    padding-left: LumosTheme.space-2;
-                    padding-right: LumosTheme.space-2;
-                    spacing: LumosTheme.space-2;
-
-                    Text {
-                        text: root.filter-title;
-                        font-size: LumosTheme.font-sm;
-                        color: LumosTheme.text-primary;
-                        vertical-alignment: center;
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        ChevronDownIcon { }
-                    }
-                }
-
-                filter-touch := TouchArea {
-                    clicked => { root.filter-clicked(); }
-                }
-            }
+        if root.tabs.length > 0: Tabs {
+            tabs: root.tabs;
+            current: root.tab;
+            chosen(index) => { root.tab-chosen(index); }
         }
     }
 }

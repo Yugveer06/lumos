@@ -1,0 +1,47 @@
+# A theme is a file like this one in the Lumos themes folder. Leave out
+# whatever should stay as it is here.
+name = "Glass"
+
+# "side-view", "best-match" or "columns". The user can choose another one.
+layout = "side-view"
+
+# "small", "round" or "square" window corners.
+window_corners = "small"
+# Rounding of rows, buttons and fields, and the height of a row, in pixels.
+radius = 3
+row_height = 28
+
+font = "Segoe UI Variable Text"
+heading_font = "Segoe UI Variable Display"
+code_font = "Cascadia Mono"
+
+# Colours are "#rrggbb", or "#rrggbbaa" to let what is behind shine through.
+[dark]
+# "system" follows the accent colour chosen in Windows.
+accent = "system"
+background = "#1b1c22e0"
+layer = "#ffffff0b"
+raised = "#ffffff15"
+line = "#ffffff16"
+text = "#f4f5f9"
+text_secondary = "#b7bac6"
+text_muted = "#9195a4"
+selection = "#ffffff14"
+# Colours along the outline of the selected row, from left to right.
+selection_edge = ["#ff9d3c", "#ffe9c4", "#ffffff70", "#ffffff38", "#d4e6ff", "#4f8bff"]
+menu = "#25262e"
+error = "#ff9c8f"
+
+[light]
+accent = "system"
+background = "#f6f7fbe8"
+layer = "#ffffff9e"
+raised = "#ffffff"
+line = "#1a1f3a1a"
+text = "#191b24"
+text_secondary = "#4b5063"
+text_muted = "#656a7d"
+selection = "#ffffffd9"
+selection_edge = ["#f07a10", "#f7c78a", "#1a1f3a30", "#1a1f3a30", "#8db4f7", "#2f6fe8"]
+menu = "#fcfcfe"
+error = "#b3261e"

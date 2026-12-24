@@ -113,6 +113,22 @@ impl Drop for HotkeyHandle {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemAppearance {
+    pub is_dark: bool,
+    /// Red, green and blue.
+    pub accent: Option<[u8; 3]>,
+    /// `false` when the user asked Windows for less motion.
+    pub has_motion: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corners {
+    Square,
+    Small,
+    Round,
+}
+
 pub trait PlatformServices: Send + Sync {
     /// Enumerate all installed applications asynchronously/synchronously.
     fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError>;
@@ -134,6 +150,12 @@ pub trait PlatformServices: Send + Sync {
 
     /// Launch arbitrary executable or file path.
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError>;
+
+    /// Launch a program with administrator rights, which Windows asks about.
+    fn launch_as_administrator(&self, path: &Path) -> Result<(), PlatformError>;
+
+    /// The light or dark mode and accent colour chosen in Windows.
+    fn appearance(&self) -> SystemAppearance;
 
     /// Reveal a file in the OS file manager (e.g. Explorer's `/select,`).
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError>;
@@ -162,6 +184,9 @@ pub trait PlatformServices: Send + Sync {
     /// Windows a user would expect in Alt+Tab, front to back, without our own.
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
+
+    /// Corners, and whether what Windows draws around the window is dark.
+    fn style_window(&self, handle: RawWindowHandle, corners: Corners, is_dark: bool);
 
     /// Apply native OS window vibrancy/backdrop effects with fallback order:
     /// Acrylic -> Mica -> Solid.
@@ -214,6 +239,17 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
                     "File manager reveal not implemented on non-windows platform".to_string(),
                 ))
             }
+            fn launch_as_administrator(&self, path: &Path) -> Result<(), PlatformError> {
+                self.launch_path(path)
+            }
+            fn appearance(&self) -> SystemAppearance {
+                SystemAppearance {
+                    is_dark: true,
+                    accent: None,
+                    has_motion: true,
+                }
+            }
+            fn style_window(&self, _handle: RawWindowHandle, _corners: Corners, _is_dark: bool) {}
             fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError> {
                 Ok(None)
             }

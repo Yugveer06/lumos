@@ -83,7 +83,8 @@ pub struct AppIconRgba {
     pub rgba: Vec<u8>,
 }
 
-pub fn extract_app_icon_rgba(path: &Path) -> Option<AppIconRgba> {
+/// `size` is what is wanted; a program may only have smaller ones.
+pub fn extract_app_icon_rgba(path: &Path, size: i32) -> Option<AppIconRgba> {
     // If path is a .lnk shortcut, resolve to target .exe first to strip shortcut arrow overlay
     let target_path = if path
         .extension()
@@ -94,7 +95,8 @@ pub fn extract_app_icon_rgba(path: &Path) -> Option<AppIconRgba> {
         path.to_path_buf()
     };
 
-    let hicon = load_hicon_for_path(&target_path).or_else(|| load_hicon_for_path(path))?;
+    let hicon =
+        load_hicon_for_path(&target_path, size).or_else(|| load_hicon_for_path(path, size))?;
     hicon_to_rgba(hicon)
 }
 
@@ -211,23 +213,23 @@ unsafe fn read_lnk_target_from_interface(
     }
 }
 
-fn load_hicon_for_path(path: &Path) -> Option<HICON> {
+fn load_hicon_for_path(path: &Path, size: i32) -> Option<HICON> {
     let path_wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
 
-    // 1. Try PrivateExtractIconsW (32x32)
+    // 1. Try PrivateExtractIconsW
     let mut extracted_hicon: HICON = std::ptr::null_mut();
     let mut icon_id = 0u32;
-    // SAFETY: Extract 32x32 icon from executable or shortcut file path.
+    // SAFETY: Extract an icon from executable or shortcut file path.
     let res_private = unsafe {
         PrivateExtractIconsW(
             path_wide.as_ptr(),
             0,
-            32,
-            32,
+            size,
+            size,
             &raw mut extracted_hicon,
             &raw mut icon_id,
             1,

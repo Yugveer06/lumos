@@ -11,8 +11,8 @@ pub mod vibrancy;
 pub mod window;
 
 use crate::{
-    ClipboardCapture, ClipboardData, DiscoveredApp, HotkeyHandle, KnownFolder, OpenWindowInfo,
-    PlatformError, PlatformServices, WindowBackdrop,
+    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, HotkeyHandle, KnownFolder,
+    OpenWindowInfo, PlatformError, PlatformServices, SystemAppearance, WindowBackdrop,
 };
 use raw_window_handle::RawWindowHandle;
 use std::path::{Path, PathBuf};
@@ -90,59 +90,19 @@ impl PlatformServices for WindowsPlatformServices {
     }
 
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::UI::Shell::{
-            SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW, ShellExecuteExW,
-        };
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        launch(path, "open")
+    }
 
-        let path_os = path.as_os_str();
+    fn launch_as_administrator(&self, path: &Path) -> Result<(), PlatformError> {
+        launch(path, "runas")
+    }
 
-        // UWP apps are stored as `shell:AppsFolder\{aumid}` URIs. ShellExecute
-        // does not tokenize lpFile, so the URI must go in lpParameters with
-        // `explorer.exe` as the host binary.
-        let (file_wide, params_wide): (Vec<u16>, Option<Vec<u16>>) = match path_os.to_str() {
-            Some(s) if s.starts_with("shell:AppsFolder\\") => (
-                std::ffi::OsStr::new("explorer.exe")
-                    .encode_wide()
-                    .chain(std::iter::once(0))
-                    .collect(),
-                Some(
-                    s.encode_utf16()
-                        .chain(std::iter::once(0))
-                        .collect::<Vec<u16>>(),
-                ),
-            ),
-            _ => (
-                path_os.encode_wide().chain(std::iter::once(0)).collect(),
-                None,
-            ),
-        };
+    fn appearance(&self) -> SystemAppearance {
+        desktop::appearance()
+    }
 
-        let operation_wide: Vec<u16> = std::ffi::OsStr::new("open")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
-        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_NO_CONSOLE;
-        info.lpVerb = operation_wide.as_ptr();
-        info.lpFile = file_wide.as_ptr();
-        if let Some(params) = &params_wide {
-            info.lpParameters = params.as_ptr();
-        }
-        info.nShow = SW_SHOWNORMAL;
-
-        // SAFETY: ShellExecuteExW is called with zeroed SHELLEXECUTEINFOW struct and valid wide string pointers.
-        let res = unsafe { ShellExecuteExW(&raw mut info) };
-        if res != 0 {
-            Ok(())
-        } else {
-            Err(PlatformError::LaunchFailed(
-                "ShellExecuteExW failed".to_string(),
-            ))
-        }
+    fn style_window(&self, handle: RawWindowHandle, corners: Corners, is_dark: bool) {
+        window::style(handle, corners, is_dark);
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
@@ -203,5 +163,61 @@ impl PlatformServices for WindowsPlatformServices {
         handle: RawWindowHandle,
     ) -> Result<WindowBackdrop, PlatformError> {
         vibrancy::apply_window_vibrancy(handle)
+    }
+}
+
+fn launch(path: &Path, verb: &str) -> Result<(), PlatformError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let path_os = path.as_os_str();
+
+    // UWP apps are stored as `shell:AppsFolder\{aumid}` URIs. ShellExecute
+    // does not tokenize lpFile, so the URI must go in lpParameters with
+    // `explorer.exe` as the host binary.
+    let (file_wide, params_wide): (Vec<u16>, Option<Vec<u16>>) = match path_os.to_str() {
+        Some(s) if s.starts_with("shell:AppsFolder\\") => (
+            std::ffi::OsStr::new("explorer.exe")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect(),
+            Some(
+                s.encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect::<Vec<u16>>(),
+            ),
+        ),
+        _ => (
+            path_os.encode_wide().chain(std::iter::once(0)).collect(),
+            None,
+        ),
+    };
+
+    let operation_wide: Vec<u16> = std::ffi::OsStr::new(verb)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NO_CONSOLE | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = operation_wide.as_ptr();
+    info.lpFile = file_wide.as_ptr();
+    if let Some(params) = &params_wide {
+        info.lpParameters = params.as_ptr();
+    }
+    info.nShow = SW_SHOWNORMAL;
+
+    // SAFETY: ShellExecuteExW is called with zeroed SHELLEXECUTEINFOW struct and valid wide string pointers.
+    let res = unsafe { ShellExecuteExW(&raw mut info) };
+    if res != 0 {
+        Ok(())
+    } else {
+        Err(PlatformError::LaunchFailed(
+            "ShellExecuteExW failed".to_string(),
+        ))
     }
 }

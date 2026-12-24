@@ -7,22 +7,26 @@
 
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
-    CommandProvider, FileSearchApi, Form, FormError, ItemDetail, PageAction, PluginManifest,
-    SettingsApi, StorageApi, WindowsApi,
+    CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem, PageAction,
+    PluginManifest, SettingsApi, StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use usage::Usage;
 
 mod diagnostic;
 mod error;
+mod file_kind;
 pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
 mod settings;
 mod stored;
+mod usage;
 
 pub use diagnostic::{DiagnosticProvider, DiagnosticStat};
 pub use error::CoreError;
@@ -32,6 +36,7 @@ pub use settings::PluginSettings;
 
 /// A command whose title only matches in part must not displace the best apps.
 const PARTIAL_COMMAND_POSITION: usize = 3;
+const MAX_RECENT: usize = 8;
 
 /// A page opened by a `ListView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +44,27 @@ pub struct ListView {
     plugin_id: String,
     command_id: String,
     pub title: String,
+}
+
+/// Which results the root search shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Apps,
+    Files,
+    /// Quicklinks and snippets.
+    Yours,
+}
+
+impl Scope {
+    fn includes(self, plugin_id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Apps => plugin_id == "lumos.applications",
+            Self::Files => plugin_id == "lumos.file-search",
+            Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
+        }
+    }
 }
 
 /// What choosing a root item leads to.
@@ -67,6 +93,9 @@ pub struct HostServices {
 pub struct LauncherCore {
     registry: PluginRegistry,
     settings: Arc<dyn SettingsApi>,
+    usage: Usage,
+    /// What the root search shows, to know what an id stands for.
+    shown: RefCell<Vec<Command>>,
 }
 
 impl LauncherCore {
@@ -139,8 +168,13 @@ impl LauncherCore {
             Box::new(plugins::system::SystemPlugin),
         );
 
-        let history = Arc::new(History::open(storage));
-        let mut core = Self { registry, settings };
+        let history = Arc::new(History::open(storage.clone()));
+        let mut core = Self {
+            registry,
+            settings,
+            usage: Usage::open(storage),
+            shown: RefCell::default(),
+        };
         core.register_with_widget(
             plugins::calculator::manifest(),
             Box::new(CalculatorPlugin::new(history.clone(), clipboard)),
@@ -168,6 +202,98 @@ impl LauncherCore {
     }
 
     pub fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
+        self.query_in(Scope::All, text, max_results)
+    }
+
+    pub fn query_in(&self, scope: Scope, text: &str, max_results: usize) -> Vec<Command> {
+        let mut found = self.find(scope, text, max_results);
+        if text.trim().is_empty() && scope == Scope::All {
+            found = self.recent_before(found);
+            found.truncate(max_results);
+        }
+        self.shown.replace(found.clone());
+        found
+    }
+
+    /// Puts what the user opened lately above everything else.
+    fn recent_before(&self, others: Vec<Command>) -> Vec<Command> {
+        let made: Vec<Command> = self.root_commands().map(|command| command.result).collect();
+        let mut recent: Vec<Command> = self
+            .usage
+            .recent()
+            .into_iter()
+            .filter_map(
+                |used| match made.iter().find(|command| command.id == used.id) {
+                    Some(command) => Some(command.clone()),
+                    None if used.id.starts_with("lumos.") => None,
+                    None => Some(used),
+                },
+            )
+            .take(MAX_RECENT)
+            .collect();
+        if recent.is_empty() {
+            return others;
+        }
+        let is_recent = |command: &Command| recent.iter().any(|used| used.id == command.id);
+        let others: Vec<Command> = others.into_iter().filter(|c| !is_recent(c)).collect();
+        let named = |section: &str, commands: Vec<Command>| {
+            let section = Some(section.to_string());
+            commands.into_iter().map(move |command| Command {
+                section: section.clone(),
+                ..command
+            })
+        };
+        recent = named("Recent", recent).collect();
+        recent.extend(named("Everything Else", others));
+        recent
+    }
+
+    /// Remembers that the user opened the shown result with this id.
+    pub fn record_use(&self, id: &str) {
+        let shown = self.shown.borrow();
+        let mut known = self.root_commands().map(|command| command.result);
+        // An id that carries what was typed is no use next time.
+        let is_lasting = !id.starts_with("lumos.") || known.any(|command| command.id == id);
+        if let Some(command) = shown.iter().find(|command| command.id == id)
+            && is_lasting
+        {
+            self.usage.record(Command {
+                section: None,
+                ..command.clone()
+            });
+        }
+    }
+
+    pub fn forget_use(&self, id: &str) {
+        self.usage.forget(id);
+    }
+
+    #[must_use]
+    pub fn usage_facts(&self, id: &str) -> Vec<MetadataItem> {
+        self.usage.facts(id)
+    }
+
+    /// The page of the plugin that made a user command, and its id there.
+    #[must_use]
+    pub fn page_of_user_command(&self, item_id: &str) -> Option<(ListView, String)> {
+        self.registry.plugins().iter().find_map(|plugin| {
+            let id = &plugin.manifest.id;
+            let key = item_id.strip_prefix(id.as_str())?.strip_prefix('/')?;
+            let key = key.split('/').next()?;
+            let mut made = plugin.provider.user_commands().into_iter();
+            made.find(|command| command.id == key)?;
+            let mut pages = plugin.manifest.commands.iter();
+            let page = pages.find(|command| command.mode == CommandMode::ListView)?;
+            let view = ListView {
+                plugin_id: id.clone(),
+                command_id: page.id.clone(),
+                title: page.title.clone(),
+            };
+            Some((view, key.to_string()))
+        })
+    }
+
+    fn find(&self, scope: Scope, text: &str, max_results: usize) -> Vec<Command> {
         let plugins = self.registry.plugins();
         if plugins.is_empty() || max_results == 0 {
             return Vec::new();
@@ -178,13 +304,21 @@ impl LauncherCore {
             if remaining == 0 {
                 break;
             }
-            if !self.is_enabled(&plugin.manifest.id) {
+            if !self.is_enabled(&plugin.manifest.id) || !scope.includes(&plugin.manifest.id) {
                 continue;
             }
             let mut cmds = plugin.provider.query(text, remaining);
             commands.append(&mut cmds);
         }
+        let lists_all_made = scope == Scope::Yours && text.trim().is_empty();
         for command in self.root_commands() {
+            if scope != Scope::All && !(scope == Scope::Yours && command.is_made_by_user) {
+                continue;
+            }
+            if lists_all_made {
+                commands.push(command.result);
+                continue;
+            }
             let position = match command_match(&command, text) {
                 Some(CommandMatch::Full) => 0,
                 Some(CommandMatch::Start) => commands
@@ -197,7 +331,7 @@ impl LauncherCore {
             };
             commands.insert(position, command.result);
         }
-        if commands.is_empty() && !text.trim().is_empty() {
+        if commands.is_empty() && !text.trim().is_empty() && scope == Scope::All {
             let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
             commands.extend(enabled.flat_map(|plugin| plugin.provider.fallbacks(text)));
         }
@@ -243,11 +377,9 @@ impl LauncherCore {
                 let result = Command {
                     id: command.id.clone(),
                     title: command.title.clone(),
-                    subtitle: "Command".to_string(),
-                    icon: None,
-                    keywords: Vec::new(),
-                    section: None,
-                    action: String::new(),
+                    kind: "Command".to_string(),
+                    icon: Some("command".to_string()),
+                    ..Command::default()
                 };
                 Some((result, activation, false))
             });
@@ -757,6 +889,58 @@ mod tests {
         assert_eq!(titles(&results)[..3], ["App 0", "App 0 notes", "App 1"]);
         settings.set_value("lumos.quicklinks", "disabled_commands", Some(json!(["3"])));
         assert_eq!(titles(&core.query("win", 2)), ["Windy", "App 0"]);
+    }
+
+    #[test]
+    fn recently_opened_things_come_first_until_something_is_typed() {
+        let storage = Arc::new(MemoryStorage::default());
+        let services = || HostServices {
+            storage: storage.clone(),
+            ..services()
+        };
+        let core = LauncherCore::new(services());
+        assert!(core.query("", 10).iter().all(|c| c.section.is_none()));
+        add_quicklink(&core, "Docs", "https://docs.rs");
+        add_quicklink(&core, "Wiki", "https://wiki.example/{Query}");
+        for (text, id) in [
+            ("app 0", "app-3"),
+            ("docs", "lumos.quicklinks/1"),
+            ("switch", "lumos.windows/switch-windows"),
+            ("wiki rust", "lumos.quicklinks/2/rust"),
+            ("docs", "not shown"),
+        ] {
+            core.query(text, 20);
+            core.record_use(id);
+        }
+        let core = LauncherCore::new(services());
+        let home = core.query("", 10);
+        assert_eq!(titles(&home)[..3], ["Switch Windows", "Docs", "App 3"]);
+        assert_eq!(home[3].section.as_deref(), Some("Everything Else"));
+        assert_eq!(home[0].section.as_deref(), Some("Recent"));
+        assert!(core.query("docs", 10)[0].section.is_none());
+
+        let (page, item) = core.page_of_user_command("lumos.quicklinks/1").unwrap();
+        core.run_view_action(&page, &item, "delete").unwrap();
+        core.forget_use("app-3");
+        assert_eq!(
+            titles(&core.query("", 10))[..2],
+            ["Switch Windows", "Google Search"]
+        );
+    }
+
+    #[test]
+    fn scopes_narrow_the_results() {
+        let core = core();
+        add_quicklink(&core, "Win", "https://c.example");
+        let found = |scope, text| -> Vec<String> {
+            let found = core.query_in(scope, text, 20).into_iter();
+            found.map(|command| command.title).collect()
+        };
+        assert_eq!(found(Scope::Yours, "win"), ["Win"]);
+        assert_eq!(found(Scope::Yours, ""), ["Win"]);
+        assert_eq!(found(Scope::Apps, "win").len(), 10);
+        assert_eq!(found(Scope::Files, "google rust"), ["google rust.txt"]);
+        assert!(found(Scope::Files, "zzz").is_empty());
     }
 
     #[test]

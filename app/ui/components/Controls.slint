@@ -1,0 +1,173 @@
+//! Small parts that every screen is made of.
+import { LumosTheme } from "../tokens.slint";
+
+// Lets a scrolling page keep what has the focus in view.
+export global FocusKeeper {
+    out property <length> top;
+    out property <length> height;
+    out property <int> changes;
+
+    public function focused(top: length, height: length) {
+        self.top = top;
+        self.height = height;
+        self.changes += 1;
+    }
+}
+
+// Makes a control reachable with Tab and usable with Enter or Space.
+export component KeyFocus inherits FocusScope {
+    callback clicked();
+    focus-on-click: false;
+    changed has-focus => {
+        if (self.has-focus) {
+            FocusKeeper.focused(self.absolute-position.y, self.height);
+        }
+    }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        reject
+    }
+}
+
+// Runs from 0 to 1 when played. Slint only redraws for it while it runs.
+export component Entrance {
+    out property <float> progress: root.is-running ? root.eased(min(1, (animation-tick() - root.start) / LumosTheme.calm)) : 1;
+    property <bool> is-running;
+    property <duration> start;
+
+    pure function eased(x: float) -> float { 1 - (1 - x) * (1 - x) * (1 - x) }
+
+    public function play() {
+        root.start = animation-tick();
+        root.is-running = LumosTheme.calm > 0ms;
+    }
+
+    changed progress => {
+        if (root.progress >= 1) {
+            root.is-running = false;
+        }
+    }
+}
+
+export component Heading inherits Text {
+    font-family: LumosTheme.heading-font;
+    font-size: LumosTheme.heading;
+    font-weight: 600;
+    color: LumosTheme.text;
+    overflow: elide;
+}
+
+export component Caption inherits Text {
+    height: LumosTheme.section-height;
+    font-size: LumosTheme.small;
+    font-weight: 600;
+    color: LumosTheme.text-secondary;
+    vertical-alignment: center;
+}
+
+export component Line inherits Rectangle {
+    background: LumosTheme.line;
+    height: 1px;
+}
+
+// The look of whatever is selected or focused.
+export component Selectable inherits Rectangle {
+    in property <bool> selected;
+    in property <bool> hovered;
+    border-radius: LumosTheme.radius;
+    border-width: root.selected ? 1px : 0px;
+    border-color: LumosTheme.selection-edge;
+    background: root.selected ? LumosTheme.selection : (root.hovered ? LumosTheme.layer : transparent);
+    animate background { duration: LumosTheme.quick; }
+}
+
+export component Keys inherits HorizontalLayout {
+    in property <[string]> keys;
+    // On a button that is filled with the accent colour.
+    in property <bool> on-accent: false;
+    spacing: 3px;
+
+    for key in root.keys: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: max(label.preferred-width + 10px, 18px);
+            height: 18px;
+            border-radius: LumosTheme.radius;
+            border-width: root.on-accent ? 0px : 1px;
+            border-color: LumosTheme.line;
+            background: root.on-accent ? LumosTheme.on-accent.with-alpha(0.14) : LumosTheme.raised;
+
+            label := Text {
+                text: key;
+                font-size: 11px;
+                color: root.on-accent ? LumosTheme.on-accent : LumosTheme.text-secondary;
+            }
+        }
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <[string]> keys;
+    in property <bool> primary: false;
+    callback clicked();
+
+    height: 27px;
+    width: content.preferred-width;
+    border-radius: LumosTheme.radius;
+    border-width: root.primary && !focus.has-focus ? 0px : 1px;
+    border-color: focus.has-focus ? LumosTheme.text : LumosTheme.line;
+    background: root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : LumosTheme.raised.with-alpha(LumosTheme.raised.to-hsv().alpha * 0.75));
+    animate background { duration: LumosTheme.quick; }
+
+    content := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 8px;
+        Text {
+            text: root.text;
+            font-size: LumosTheme.small;
+            font-weight: root.primary ? 600 : 400;
+            color: root.primary ? LumosTheme.on-accent : LumosTheme.text;
+            vertical-alignment: center;
+        }
+        if root.keys.length > 0: Keys {
+            keys: root.keys;
+            on-accent: root.primary;
+        }
+    }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+    focus := KeyFocus { clicked => { root.clicked(); } }
+}
+
+export component Tabs inherits HorizontalLayout {
+    in property <[string]> tabs;
+    in property <int> current;
+    callback chosen(int);
+    spacing: 1px;
+
+    for tab[index] in root.tabs: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: label.preferred-width + 18px;
+            height: 24px;
+            border-radius: LumosTheme.radius;
+            border-width: index == root.current ? 1px : 0px;
+            border-color: LumosTheme.line;
+            background: index == root.current ? LumosTheme.raised : (touch.has-hover ? LumosTheme.layer : transparent);
+            animate background { duration: LumosTheme.quick; }
+
+            label := Text {
+                text: tab;
+                font-size: LumosTheme.small;
+                color: index == root.current ? LumosTheme.text : LumosTheme.text-secondary;
+            }
+
+            touch := TouchArea { clicked => { root.chosen(index); } }
+        }
+    }
+}

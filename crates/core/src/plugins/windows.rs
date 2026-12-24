@@ -62,10 +62,10 @@ impl CommandProvider for WindowsPlugin {
                 id: window.id.to_string(),
                 title: window.title,
                 subtitle: window.app_name,
-                icon: None,
-                keywords: Vec::new(),
-                section: None,
+                kind: "Window".to_string(),
+                icon: Some("window".to_string()),
                 action: window.exec_path,
+                ..Command::default()
             })
             .collect()
     }

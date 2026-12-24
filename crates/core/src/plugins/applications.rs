@@ -43,11 +43,14 @@ impl api::CommandProvider for ApplicationsPlugin {
             .map(|app| Command {
                 id: app.id,
                 title: app.name,
-                subtitle: app.subtitle,
-                icon: None,
-                keywords: Vec::new(),
-                section: None,
+                kind: if app.subtitle == "System Action" {
+                    "System".to_string()
+                } else {
+                    "App".to_string()
+                },
+                icon: Some("app".to_string()),
                 action: app.exec_path,
+                ..Command::default()
             })
             .collect()
     }

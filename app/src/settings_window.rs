@@ -1,16 +1,17 @@
 //! The settings window. Plugin pages follow from the plugins' manifests.
 
 use crate::hotkeys::{self, Hotkeys};
-use crate::{SettingKind, SettingRow, SettingsPage, SettingsWindow};
+use crate::theme;
+use crate::{ChoiceCard, SettingKind, SettingRow, SettingsPage, SettingsWindow};
 use api::{
-    CommandManifest, CommandMode, IconSource, PluginManifest, SettingsApi, SettingsField,
-    SettingsFieldType,
+    CommandManifest, CommandMode, PluginManifest, SettingsApi, SettingsField, SettingsFieldType,
 };
 use launcher::{LauncherCore, PluginSettings};
 use platform::PlatformServices;
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
+use runtime::theme::{Rgba, Theme};
 use serde_json::{Value, json};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 
 const GENERAL: &str = "general";
 const ABOUT: &str = "about";
+const APPEARANCE: &str = "appearance";
 const TRAY_ICON: &str = "tray_icon";
 const FILE_SEARCH: &str = "lumos.file-search";
 const FOLDERS: &str = "folders";
@@ -34,6 +36,8 @@ pub struct Host {
     pub hotkeys: Rc<Hotkeys>,
     pub set_tray_icon: Box<dyn Fn(bool)>,
     pub refresh_files: Box<dyn Fn()>,
+    /// Brings the launcher in line with the chosen theme.
+    pub apply_theme: Box<dyn Fn()>,
 }
 
 pub fn shows_tray_icon(settings: &dyn SettingsApi) -> bool {
@@ -51,6 +55,11 @@ enum Target {
     Command(String),
     CheckForUpdates,
     OpenDataFolder,
+    Themes,
+    Layouts,
+    Mode,
+    Motion,
+    OpenThemesFolder,
 }
 
 struct Row {
@@ -131,10 +140,7 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
     state.window.show()?;
     OPEN.set(Some(state));
     let _ = weak.upgrade_in_event_loop(|window| {
-        #[cfg(target_os = "windows")]
-        if let Ok(handle) = window.window().window_handle().window_handle() {
-            platform::windows::window::use_dark_title_bar(handle.as_raw());
-        }
+        with_state(State::apply_theme);
         bring_to_front(&window);
     });
     Ok(())
@@ -173,6 +179,17 @@ fn connect(window: &SettingsWindow) {
             state.show_page(&id);
         });
     });
+    window.on_page_moved(|delta| {
+        with_state(|state| state.move_page(delta));
+    });
+    let weak = window.as_weak();
+    window.on_closed(move || {
+        if let Some(window) = weak.upgrade() {
+            window
+                .window()
+                .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
+    });
     window.on_page_toggled(|| {
         with_state(State::toggle_page);
     });
@@ -209,6 +226,9 @@ fn connect(window: &SettingsWindow) {
     });
     window.on_hotkey_cleared(|row| {
         with_state(|state| state.store_hotkey(index(row), None));
+    });
+    window.on_card_chosen(|row, card| {
+        with_state(|state| state.choose_card(index(row), index(card)));
     });
     window.on_button_clicked(|row| {
         with_state(|state| state.press(index(row)));
@@ -263,7 +283,11 @@ impl State {
                 "general open at login tray icon shortcut hotkey",
             ),
             (
-                page(ABOUT, "About", "about"),
+                page(APPEARANCE, "Appearance", "color"),
+                "appearance theme layout dark light mode colours design",
+            ),
+            (
+                page(ABOUT, "About", "lumos"),
                 "about version update data folder",
             ),
         ];
@@ -295,7 +319,12 @@ impl State {
             None if id == ABOUT => (
                 "Lumos".to_string(),
                 "Command palette for Windows".to_string(),
-                "about".to_string(),
+                "lumos".to_string(),
+            ),
+            None if id == APPEARANCE => (
+                "Appearance".to_string(),
+                "How Lumos looks and arranges results".to_string(),
+                "color".to_string(),
             ),
             None => (
                 "General".to_string(),
@@ -312,6 +341,20 @@ impl State {
         self.refresh();
     }
 
+    fn move_page(&mut self, delta: i32) {
+        let pages = self.window.get_pages();
+        let current = pages
+            .iter()
+            .position(|page| page.id == self.page_id.as_str());
+        let target = current.map_or(0, |current| current as i32 + delta);
+        let page = usize::try_from(target)
+            .ok()
+            .and_then(|row| pages.row_data(row));
+        if let Some(page) = page {
+            self.show_page(&page.id);
+        }
+    }
+
     /// Updates rows in place, so that the control being used keeps its focus.
     fn refresh(&mut self) {
         let mut rows = match self.plugin() {
@@ -320,6 +363,7 @@ impl State {
                 self.plugin_rows(&manifest, &settings)
             }
             None if self.page_id == ABOUT => self.about_rows(),
+            None if self.page_id == APPEARANCE => self.appearance_rows(),
             None => self.general_rows(),
         };
         if let Some((row, message)) = &self.error
@@ -342,7 +386,10 @@ impl State {
             self.rows.set_vec(views);
             return;
         }
-        for (position, view) in views.into_iter().enumerate() {
+        for (position, mut view) in views.into_iter().enumerate() {
+            if let Some(shown) = self.rows.row_data(position) {
+                keep_cards(&shown, &mut view);
+            }
             if self.rows.row_data(position).as_ref() != Some(&view) {
                 self.rows.set_row_data(position, view);
             }
@@ -373,6 +420,104 @@ impl State {
             )
             .checked(shows_tray_icon(self.host.settings.as_ref())),
         ]
+    }
+
+    fn look(&self) -> theme::Look {
+        theme::look(self.host.settings.as_ref(), self.platform().as_ref())
+    }
+
+    fn apply_theme(&mut self) {
+        theme::apply_to_settings(&self.window, &self.look(), self.platform().as_ref());
+        (self.host.apply_theme)();
+        self.refresh();
+    }
+
+    fn appearance_rows(&self) -> Vec<Row> {
+        let look = self.look();
+        let (themes, problems) = Theme::all(&theme::folder());
+        let theme_cards = themes.iter().map(|theme| {
+            let palette = look.palette_of(theme);
+            ChoiceCard {
+                title: theme.name.as_str().into(),
+                is_chosen: theme.name == look.theme.name,
+                background: theme::color(Rgba {
+                    alpha: 0xFF,
+                    ..palette.background
+                }),
+                text: theme::color(palette.text),
+                accent: theme::color(look.accent_of(theme)),
+                edge: theme::edge(&palette.selection_edge),
+                ..ChoiceCard::default()
+            }
+        });
+        let layout_cards = theme::LAYOUTS.iter().map(|(layout, _, title)| ChoiceCard {
+            title: (*title).into(),
+            is_chosen: *layout == look.layout,
+            is_layout: true,
+            layout: theme::layout_kind(*layout),
+            ..ChoiceCard::default()
+        });
+        let cards = |target, cards: Vec<ChoiceCard>| {
+            let mut row = Row::new(target, SettingKind::Cards, "", "");
+            row.view.cards = ModelRc::new(VecModel::from(cards));
+            row
+        };
+        let settings = self.host.settings.as_ref();
+        let choice = |target, title, description, choices: [(&str, &str); 3], chosen: usize| {
+            let mut row = Row::new(target, SettingKind::Choice, title, description);
+            row.view.options = strings(&choices.map(|(_, name)| name.to_string()));
+            row.view.option = chosen as i32;
+            row.value(choices[chosen].1)
+        };
+        let mut own = Row::new(
+            Target::OpenThemesFolder,
+            SettingKind::Button,
+            "Your Own Themes",
+            "A theme is a small text file. The folder explains how to write one",
+        )
+        .value("Open Folder");
+        own.view.error = problems.join("\n").into();
+        vec![
+            Row::heading("Theme"),
+            cards(Target::Themes, theme_cards.collect()),
+            Row::heading("Layout"),
+            cards(Target::Layouts, layout_cards.collect()),
+            Row::heading("More"),
+            choice(
+                Target::Mode,
+                "Light or Dark",
+                "",
+                theme::MODES,
+                theme::mode(settings),
+            ),
+            choice(
+                Target::Motion,
+                "Animations",
+                "Windows turns them off with Animation Effects in its Accessibility settings",
+                theme::MOTIONS,
+                theme::motion(settings),
+            ),
+            own,
+        ]
+    }
+
+    fn choose_card(&mut self, row: usize, card: usize) {
+        let settings = self.host.settings.as_ref();
+        match self.target(row) {
+            Target::Themes => {
+                let (themes, _) = Theme::all(&theme::folder());
+                if let Some(theme) = themes.get(card) {
+                    theme::choose_theme(settings, &theme.name);
+                }
+            }
+            Target::Layouts => {
+                if let Some((_, id, _)) = theme::LAYOUTS.get(card) {
+                    theme::choose_layout(settings, id);
+                }
+            }
+            _ => return,
+        }
+        self.apply_theme();
     }
 
     fn about_rows(&self) -> Vec<Row> {
@@ -469,11 +614,13 @@ impl State {
             }
             SettingsFieldType::Select { options } => {
                 let value = settings.text(&field.key);
-                let chosen = options.iter().find(|option| option.value == value);
+                let position = options.iter().position(|option| option.value == value);
+                let chosen = position.and_then(|position| options.get(position));
                 let label = chosen
                     .map(|option| option.label.as_str())
                     .unwrap_or_default();
                 let mut row = row(SettingKind::Choice).value(label);
+                row.view.option = position.unwrap_or(0) as i32;
                 row.view.options = strings(options.iter().map(|option| &option.label));
                 row
             }
@@ -568,7 +715,17 @@ impl State {
     }
 
     fn choose(&mut self, row: usize, option: usize) {
-        if let Target::Field(field) = self.target(row)
+        let settings = self.host.settings.as_ref();
+        match self.target(row) {
+            Target::Mode => theme::choose_mode(settings, option),
+            Target::Motion => theme::choose_motion(settings, option),
+            target => return self.choose_field(target, option),
+        }
+        self.apply_theme();
+    }
+
+    fn choose_field(&mut self, target: Target, option: usize) {
+        if let Target::Field(field) = target
             && let SettingsFieldType::Select { options } = &field.field_type
             && let Some(option) = options.get(option)
             && let Some((_, settings)) = self.plugin()
@@ -692,6 +849,16 @@ impl State {
                     });
                 });
             }
+            Target::OpenThemesFolder => {
+                let opened = theme::prepare_folder().map_err(|e| e.to_string());
+                let opened = opened.and_then(|folder| {
+                    let launched = self.platform().launch_path(&folder);
+                    launched.map_err(|e| e.to_string())
+                });
+                if let Err(e) = opened {
+                    self.fail(row, e);
+                }
+            }
             Target::OpenDataFolder => {
                 let folder = runtime::data_folder();
                 if let Err(e) = self.platform().launch_path(&folder) {
@@ -754,10 +921,31 @@ fn mentions(manifest: &PluginManifest, search: &str) -> bool {
 }
 
 fn icon_name(manifest: &PluginManifest) -> String {
-    match &manifest.icon {
-        Some(IconSource::Builtin(icon)) => icon.serialized_name().to_string(),
-        _ => String::new(),
+    let name = match manifest.id.as_str() {
+        "lumos.applications" => "app",
+        "lumos.calculator" => "calculator",
+        "lumos.clipboard" => "clipboard",
+        "lumos.file-search" => "text-file",
+        "lumos.quicklinks" => "link",
+        "lumos.snippets" => "snippet",
+        "lumos.web-searches" => "web",
+        "lumos.windows" => "window",
+        _ => "command",
+    };
+    name.to_string()
+}
+
+/// Changes the cards that are shown instead of replacing them, which would take
+/// the focus from the one just chosen.
+fn keep_cards(shown: &SettingRow, view: &mut SettingRow) {
+    let count = view.cards.row_count();
+    if count == 0 || shown.cards.row_count() != count {
+        return;
     }
+    for (position, card) in view.cards.iter().enumerate() {
+        shown.cards.set_row_data(position, card);
+    }
+    view.cards = shown.cards.clone();
 }
 
 fn strings<'a>(items: impl IntoIterator<Item = &'a String>) -> ModelRc<SharedString> {

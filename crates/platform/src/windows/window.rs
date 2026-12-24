@@ -1,7 +1,7 @@
 //! Win32 window management helpers: tool-window styling, centering,
 //! show/hide with foreground focus, and caption-drag initiation.
 
-use crate::PlatformError;
+use crate::{Corners, PlatformError};
 use raw_window_handle::RawWindowHandle;
 use windows_sys::Win32::Foundation::HWND;
 
@@ -233,16 +233,29 @@ pub fn bring_to_front(handle: RawWindowHandle) {
     }
 }
 
-pub fn use_dark_title_bar(handle: RawWindowHandle) {
-    use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-    let enabled: i32 = 1;
-    if let Ok(hwnd) = hwnd_from(handle) {
-        // SAFETY: The attribute is a BOOL, passed as a live i32 of matching size.
+pub fn style(handle: RawWindowHandle, corners: Corners, is_dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DwmSetWindowAttribute,
+    };
+    let Ok(hwnd) = hwnd_from(handle) else {
+        return;
+    };
+    let corners = match corners {
+        Corners::Square => DWMWCP_DONOTROUND,
+        Corners::Small => DWMWCP_ROUNDSMALL,
+        Corners::Round => DWMWCP_ROUND,
+    };
+    for (attribute, value) in [
+        (DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(is_dark)),
+        (DWMWA_WINDOW_CORNER_PREFERENCE, corners),
+    ] {
+        // SAFETY: Both attributes are 32-bit, passed as a live i32.
         unsafe {
             DwmSetWindowAttribute(
                 hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-                (&raw const enabled).cast(),
+                attribute as u32,
+                (&raw const value).cast(),
                 size_of::<i32>() as u32,
             )
         };

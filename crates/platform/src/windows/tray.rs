@@ -4,6 +4,7 @@ use crate::PlatformError;
 use raw_window_handle::RawWindowHandle;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
@@ -32,7 +33,12 @@ impl SystemTrayIcon {
         nid.uCallbackMessage = WM_TRAYICON;
 
         unsafe {
-            nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+            // The build script gives the program's own icon this number.
+            let own = std::ptr::without_provenance(1);
+            nid.hIcon = LoadIconW(GetModuleHandleW(std::ptr::null()), own);
+            if nid.hIcon.is_null() {
+                nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+            }
         }
 
         let tip_wide: Vec<u16> = std::ffi::OsStr::new(tip)

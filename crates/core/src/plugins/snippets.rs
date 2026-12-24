@@ -62,18 +62,18 @@ impl SnippetsPlugin {
 
     fn command(&self, snippet: &UserItem) -> Command {
         let hint = if self.items.takes_words(snippet) {
-            "Snippet · Type your text after the name"
+            "Type your text after the name"
         } else {
-            "Snippet"
+            let mut lines = snippet.text.lines().map(str::trim);
+            lines.find(|line| !line.is_empty()).unwrap_or_default()
         };
         Command {
             id: snippet.key(),
             title: snippet.name.clone(),
             subtitle: hint.to_string(),
-            icon: Some("text".to_string()),
-            keywords: Vec::new(),
-            section: None,
-            action: String::new(),
+            kind: "Snippet".to_string(),
+            icon: Some("snippet".to_string()),
+            ..Command::default()
         }
     }
 }
@@ -93,7 +93,7 @@ impl CommandProvider for SnippetsPlugin {
         found
             .map(|(snippet, id, words)| Command {
                 id,
-                subtitle: format!("Snippet with \"{words}\""),
+                subtitle: format!("With \"{words}\""),
                 ..self.command(&snippet)
             })
             .collect()
@@ -130,10 +130,9 @@ impl CommandProvider for SnippetsPlugin {
                 id: NEW_ITEM.to_string(),
                 title: "Create Snippet".to_string(),
                 subtitle: "You have none yet".to_string(),
-                icon: Some("text".to_string()),
-                keywords: Vec::new(),
-                section: None,
-                action: String::new(),
+                icon: Some("snippet".to_string()),
+                kind: "Command".to_string(),
+                ..Command::default()
             }];
         }
         let found = self.items.matching(text, max_results);

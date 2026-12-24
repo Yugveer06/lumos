@@ -19,7 +19,7 @@ use jiff::civil::Date;
 
 pub const MANIFEST_TOML: &str = include_str!("clipboard/plugin.toml");
 
-const FILTERS: [&str; 6] = ["All Types", "Text", "Links", "Images", "Files", "Colors"];
+const FILTERS: [&str; 6] = ["All", "Text", "Links", "Images", "Files", "Colors"];
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_PREVIEW_CHARS: usize = 5000;
 
@@ -137,15 +137,14 @@ impl CommandProvider for ClipboardPlugin {
             .map(|entry| Command {
                 id: entry.id.to_string(),
                 title: title(&entry.content),
-                subtitle: String::new(),
+                kind: entry.copied_at.strftime("%H:%M").to_string(),
                 icon: Some(icon(entry.kind).to_string()),
-                keywords: Vec::new(),
                 section: Some(if entry.is_pinned {
                     "Pinned".to_string()
                 } else {
                     day_name(entry.copied_at.date(), today)
                 }),
-                action: String::new(),
+                ..Command::default()
             })
             .collect()
     }
@@ -224,11 +223,11 @@ impl CommandProvider for ClipboardPlugin {
 
 fn icon(kind: Kind) -> &'static str {
     match kind {
-        Kind::Text => "text",
+        Kind::Text => "file",
         Kind::Link => "link",
         Kind::Color(_) => "color",
         Kind::Image => "image",
-        Kind::Files => "files",
+        Kind::Files => "folder",
     }
 }
 
@@ -253,7 +252,7 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-fn day_name(date: Date, today: Date) -> String {
+pub(crate) fn day_name(date: Date, today: Date) -> String {
     match (today - date).get_days() {
         0 => "Today".to_string(),
         1 => "Yesterday".to_string(),

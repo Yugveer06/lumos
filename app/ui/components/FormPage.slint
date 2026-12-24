@@ -16,38 +16,38 @@ export component FormPage inherits VerticalLayout {
     in property <bool> enabled: true;
     callback submitted();
 
-    padding-left: LumosTheme.space-6;
-    padding-right: LumosTheme.space-6;
-    padding-top: LumosTheme.space-5;
-    spacing: LumosTheme.space-4;
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 14px;
+    spacing: 14px;
     alignment: start;
 
     for input[index] in root.inputs: HorizontalLayout {
-        spacing: LumosTheme.space-4;
+        spacing: 14px;
 
         VerticalLayout {
             alignment: start;
             Text {
-                width: 80px;
-                height: 32px;
+                width: 56px;
+                height: 30px;
                 text: input.label;
-                font-size: LumosTheme.font-md;
+                font-size: LumosTheme.body;
                 color: LumosTheme.text-secondary;
-                horizontal-alignment: right;
+                horizontal-alignment: left;
                 vertical-alignment: center;
             }
         }
 
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: LumosTheme.space-1;
+            spacing: 4px;
 
             Rectangle {
-                height: input.is-multiline ? 116px : 32px;
-                border-radius: LumosTheme.radius-sm;
+                height: input.is-multiline ? 120px : 30px;
+                border-radius: LumosTheme.radius;
                 border-width: 1px;
-                border-color: input.error != "" ? #ff8080 : (edit.has-focus ? LumosTheme.accent : LumosTheme.border);
-                background: #00000030;
+                border-color: input.error != "" ? LumosTheme.error : (edit.has-focus ? LumosTheme.selection-edge : LumosTheme.line);
+                background: edit.has-focus ? LumosTheme.selection : LumosTheme.layer;
                 clip: true;
 
                 if edit.text == "": Text {
@@ -55,7 +55,7 @@ export component FormPage inherits VerticalLayout {
                     y: input.is-multiline ? 8px : (parent.height - self.height) / 2;
                     width: parent.width - 20px;
                     text: input.placeholder;
-                    font-size: LumosTheme.font-md;
+                    font-size: LumosTheme.body;
                     color: LumosTheme.text-muted;
                     overflow: elide;
                 }
@@ -76,8 +76,8 @@ export component FormPage inherits VerticalLayout {
                         enabled: root.enabled;
                         single-line: !input.is-multiline;
                         wrap: input.is-multiline ? word-wrap : no-wrap;
-                        font-size: LumosTheme.font-md;
-                        color: LumosTheme.text-primary;
+                        font-size: LumosTheme.body;
+                        color: LumosTheme.text;
                         vertical-alignment: input.is-multiline ? top : center;
                         init => {
                             self.text = input.value;
@@ -117,8 +117,8 @@ export component FormPage inherits VerticalLayout {
 
             if input.error != "" || input.description != "": Text {
                 text: input.error != "" ? input.error : input.description;
-                font-size: LumosTheme.font-xs;
-                color: input.error != "" ? #ff8080 : LumosTheme.text-muted;
+                font-size: LumosTheme.small;
+                color: input.error != "" ? LumosTheme.error : LumosTheme.text-muted;
                 wrap: word-wrap;
             }
         }

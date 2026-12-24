@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::file_kind;
 use crate::plugins::plugin_manifest_from_toml;
 use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest};
 
@@ -39,14 +40,17 @@ impl api::CommandProvider for FileSearchPlugin {
             .search_files(text, max_results)
             .unwrap_or_default()
             .into_iter()
-            .map(|file| Command {
-                id: file.path.clone(),
-                title: file.name,
-                subtitle: file.path.clone(),
-                icon: None,
-                keywords: Vec::new(),
-                section: None,
-                action: file.path,
+            .map(|file| {
+                let (icon, kind) = file_kind::describe(&file.name);
+                Command {
+                    id: file.path.clone(),
+                    title: file.name,
+                    subtitle: file_kind::shown_folder(&file.path),
+                    kind,
+                    icon: Some(icon.to_string()),
+                    action: file.path,
+                    ..Command::default()
+                }
             })
             .collect()
     }

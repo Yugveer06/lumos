@@ -1,5 +1,7 @@
 //! User settings in a TOML file people can also edit by hand.
 
+pub mod theme;
+
 use api::SettingsApi;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

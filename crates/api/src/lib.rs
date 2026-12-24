@@ -39,11 +39,14 @@ pub struct AppInfo {
 /// A command surfaced to the UI. The host renders it; the provider executes it.
 /// For app-launch commands, `action` carries the `exec_path` (used for icon
 /// extraction and dispatch).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Command {
     pub id: String,
     pub title: String,
     pub subtitle: String,
+    /// One or two words for what it is, such as `App`.
+    #[serde(default)]
+    pub kind: String,
     pub icon: Option<String>,
     pub keywords: Vec<String>,
     /// Rows of one section must be adjacent; its name heads the first.

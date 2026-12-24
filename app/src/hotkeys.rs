@@ -1,18 +1,15 @@
 //! Global shortcuts: one opens the palette, others open a command's page.
 
-use crate::{
-    CORE_STATE, LauncherWindow, activate_item, close_pages, current_page, hide_window, page,
-    show_window,
-};
+use crate::LauncherWindow;
+use crate::palette::{Palette, close_pages, current_page};
 use api::SettingsApi;
-use launcher::{Activation, LauncherCore};
+use launcher::Activation;
 use platform::{HotkeyHandle, PlatformServices};
 use serde_json::{Value, json};
 use slint::Weak;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 const SECTION: &str = "general";
 const KEY: &str = "hotkey";
@@ -22,9 +19,7 @@ const DEFAULTS: [&str; 2] = ["Alt+Space", "Ctrl+Space"];
 pub struct Hotkeys {
     platform: Arc<dyn PlatformServices>,
     settings: Arc<dyn SettingsApi>,
-    core: Rc<RefCell<LauncherCore>>,
-    window: Weak<LauncherWindow>,
-    is_visible: Arc<AtomicBool>,
+    palette: Palette,
     registered: RefCell<Vec<HotkeyHandle>>,
     palette_hotkey: RefCell<String>,
     /// Shortcut and item id of the commands registered last.
@@ -36,16 +31,12 @@ impl Hotkeys {
     pub fn new(
         platform: Arc<dyn PlatformServices>,
         settings: Arc<dyn SettingsApi>,
-        core: Rc<RefCell<LauncherCore>>,
-        window: Weak<LauncherWindow>,
-        is_visible: Arc<AtomicBool>,
+        palette: Palette,
     ) -> Self {
         Self {
             platform,
             settings,
-            core,
-            window,
-            is_visible,
+            palette,
             registered: RefCell::default(),
             palette_hotkey: RefCell::default(),
             followed: RefCell::default(),
@@ -98,16 +89,16 @@ impl Hotkeys {
     }
 
     fn register(&self, hotkey: &str, item_id: Option<String>) -> bool {
-        let (window, is_visible) = (self.window.clone(), self.is_visible.clone());
+        let window: Weak<LauncherWindow> = self.palette.window.clone();
+        let is_visible = self.palette.is_visible.clone();
         let platform = self.platform.clone();
         let on_press = Box::new(move || {
             let (is_visible, platform) = (is_visible.clone(), platform.clone());
             let item_id = item_id.clone();
             let _ = window.upgrade_in_event_loop(move |window| {
-                let Some(core) = CORE_STATE.with_borrow(Clone::clone) else {
-                    return;
-                };
-                open(&window, &core, &platform, &is_visible, item_id.as_deref());
+                if let Some(palette) = Palette::on_event_loop(&window, platform, is_visible) {
+                    open(&palette, &window, item_id.as_deref());
+                }
             });
         });
         match self.platform.register_global_hotkey(hotkey, on_press) {
@@ -124,7 +115,7 @@ impl Hotkeys {
 
     /// Shortcut and item id of every enabled command that has one.
     fn command_hotkeys(&self) -> Vec<(String, String)> {
-        let core = self.core.borrow();
+        let core = self.palette.core.borrow();
         let plugins = core.registry().plugins().iter();
         plugins
             .flat_map(|plugin| {
@@ -166,15 +157,9 @@ impl Hotkeys {
     }
 }
 
-fn open(
-    window: &LauncherWindow,
-    core: &Rc<RefCell<LauncherCore>>,
-    platform: &Arc<dyn PlatformServices>,
-    is_visible: &Arc<AtomicBool>,
-    item_id: Option<&str>,
-) {
-    let was_visible = is_visible.load(Ordering::SeqCst);
-    let activation = item_id.map(|id| (id, core.borrow().activation(id)));
+fn open(palette: &Palette, window: &LauncherWindow, item_id: Option<&str>) {
+    let was_visible = palette.is_visible.load(Ordering::SeqCst);
+    let activation = item_id.map(|id| (id, palette.core.borrow().activation(id)));
     let is_repeated = match &activation {
         None => true,
         Some((_, Activation::Page(view) | Activation::Form(view))) => {
@@ -183,23 +168,26 @@ fn open(
         Some(_) => false,
     };
     if was_visible && is_repeated {
-        hide_window(window, is_visible);
+        palette.hide(window);
         return;
     }
     if let Some((id, Activation::Run)) = &activation {
-        let ran = core.borrow().execute_item(id);
+        let ran = palette.core.borrow().execute_item(id);
         match ran {
-            Ok(after) => page::close_and_paste(window, platform, is_visible, &after),
-            Err(e) => eprintln!("Failed to run {id}: {e}"),
+            Ok(after) => palette.finish(window, &after),
+            Err(e) => {
+                palette.show(window);
+                palette.show_failure(window, id, "This", &e.to_string());
+            }
         }
         return;
     }
     if activation.is_some() {
         close_pages(window);
     }
-    show_window(window, core, is_visible);
+    palette.show(window);
     if let Some(id) = item_id {
-        activate_item(window, core, platform, is_visible, id, id);
+        palette.activate(window, id, id);
     }
 }
 

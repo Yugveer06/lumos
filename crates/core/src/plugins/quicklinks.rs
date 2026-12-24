@@ -75,18 +75,18 @@ impl QuicklinksPlugin {
 
     fn command(&self, quicklink: &UserItem) -> Command {
         let hint = if self.items.takes_words(quicklink) {
-            "Quicklink · Type your text after the name"
+            "Type your text after the name".to_string()
         } else {
-            "Quicklink"
+            quicklink.text.clone()
         };
         Command {
             id: quicklink.key(),
             title: quicklink.name.clone(),
-            subtitle: hint.to_string(),
+            subtitle: hint,
+            kind: "Quicklink".to_string(),
             icon: Some("link".to_string()),
-            keywords: Vec::new(),
-            section: None,
             action: target::shown(&quicklink.text),
+            ..Command::default()
         }
     }
 }
@@ -106,7 +106,7 @@ impl CommandProvider for QuicklinksPlugin {
         found
             .map(|(quicklink, id, words)| Command {
                 id,
-                subtitle: format!("Quicklink with \"{words}\""),
+                subtitle: format!("With \"{words}\""),
                 ..self.command(&quicklink)
             })
             .collect()
@@ -141,10 +141,9 @@ impl CommandProvider for QuicklinksPlugin {
                 id: NEW_ITEM.to_string(),
                 title: "Create Quicklink".to_string(),
                 subtitle: "You have none yet".to_string(),
+                kind: "Command".to_string(),
                 icon: Some("link".to_string()),
-                keywords: Vec::new(),
-                section: None,
-                action: String::new(),
+                ..Command::default()
             }];
         }
         let found = self.items.matching(text, max_results);

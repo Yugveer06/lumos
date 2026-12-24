@@ -78,10 +78,9 @@ impl CommandProvider for CalculatorPlugin {
                 id: entry.expression.clone(),
                 title: readable(&entry.value, is_conversion(&entry.expression)),
                 subtitle: entry.expression,
-                icon: None,
-                keywords: Vec::new(),
-                section: None,
-                action: String::new(),
+                kind: "Answer".to_string(),
+                icon: Some("calculator".to_string()),
+                ..Command::default()
             })
             .collect()
     }

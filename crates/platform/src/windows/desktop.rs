@@ -1,18 +1,24 @@
 //! Starting with Windows, and the system folder picker.
 
 use super::icon_extractor::ComGuard;
-use crate::PlatformError;
+use crate::{PlatformError, SystemAppearance};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
 };
+
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+};
+use windows_sys::core::BOOL;
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "Lumos";
@@ -32,6 +38,44 @@ fn login_command() -> Result<Vec<u16>, PlatformError> {
     command.push(program);
     command.push("\"");
     Ok(wide(command))
+}
+
+fn number(key: &str, value: &str) -> Option<u32> {
+    let mut stored = 0u32;
+    let mut size = size_of_val(&stored) as u32;
+    // SAFETY: The size passed matches the buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(value).as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut stored).cast(),
+            &raw mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(stored)
+}
+
+pub fn appearance() -> SystemAppearance {
+    const PERSONALIZE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    let accent = number("Software\\Microsoft\\Windows\\DWM", "AccentColor");
+    SystemAppearance {
+        is_dark: number(PERSONALIZE, "AppsUseLightTheme") == Some(0),
+        accent: accent.map(|abgr| {
+            let [red, green, blue, _] = abgr.to_le_bytes();
+            [red, green, blue]
+        }),
+        has_motion: has_motion(),
+    }
+}
+
+fn has_motion() -> bool {
+    let mut enabled: BOOL = 1;
+    // SAFETY: This query writes one BOOL.
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
+    enabled != 0
 }
 
 /// Whether this very executable starts at login; a moved copy does not count.
