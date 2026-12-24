@@ -53,6 +53,7 @@ pub struct SearchEngine {
     matcher: Nucleo<u32>,
     items: Vec<SearchItem>,
     closeness: Matcher,
+    last_query: String,
 }
 
 impl SearchEngine {
@@ -67,12 +68,14 @@ impl SearchEngine {
             matcher: Nucleo::new(Config::DEFAULT, Arc::new(|| {}), Some(workers), 1),
             items: Vec::new(),
             closeness: Matcher::new(Config::DEFAULT),
+            last_query: String::new(),
         }
     }
 
     /// Replace all items. Each comes with the text queries are matched against.
     pub fn set_items(&mut self, items: impl IntoIterator<Item = (SearchItem, String)>) {
         self.matcher.restart(true);
+        self.last_query.clear();
         let injector = self.matcher.injector();
         self.items.clear();
         for (position, (item, match_text)) in (0u32..).zip(items) {
@@ -115,13 +118,16 @@ impl SearchEngine {
                 .collect();
         }
 
+        let narrows = narrows(&self.last_query, query_trimmed);
         self.matcher.pattern.reparse(
             0,
             query_trimmed,
             CaseMatching::Ignore,
             Normalization::Smart,
-            false,
+            narrows,
         );
+        self.last_query.clear();
+        self.last_query.push_str(query_trimmed);
         loop {
             let status = self.matcher.tick(10);
             if !status.running {
@@ -176,6 +182,15 @@ impl SearchEngine {
         results.sort_by_key(|r| std::cmp::Reverse(r.score));
         results
     }
+}
+
+/// Whether everything `query` matches was matched by `previous` as well, so
+/// that the rest need no second look. Typing on after an operator such as `!`
+/// or `$` can bring items back.
+fn narrows(previous: &str, query: &str) -> bool {
+    !previous.is_empty()
+        && query.starts_with(previous)
+        && !previous.contains(['!', '$', '^', '\'', '\\'])
 }
 
 /// The matcher accepts letters scattered anywhere in the text, so in long
@@ -310,6 +325,29 @@ mod tests {
         let scattered = (0..50).map(|i| entry(&i.to_string(), "rxaexapxaoxarxaxt", ""));
         engine.set_items(scattered.chain([entry("good", "a long name with report", "")]));
         assert_eq!(ids(&engine.search("report", 3)), ["good"]);
+    }
+
+    #[test]
+    fn typing_on_finds_the_same_as_starting_over() {
+        let items = || {
+            (0..500).map(|i| {
+                let title = format!("Report {i} caf\u{e9} a$b.txt");
+                entry(&i.to_string(), &title, "D:\\Work")
+            })
+        };
+        let mut typed = SearchEngine::new();
+        typed.set_items(items());
+        for query in ["report 49 caf\u{e9}", "a$b 7", "!12 re", "work 3"] {
+            for (end, letter) in query.char_indices() {
+                let text = &query[..end + letter.len_utf8()];
+                let mut fresh = SearchEngine::new();
+                fresh.set_items(items());
+                let expected = fresh.search(text, 20);
+                assert_eq!(ids(&typed.search(text, 20)), ids(&expected), "{text}");
+            }
+        }
+        typed.set_items([entry("new", "Work 31", "")]);
+        assert_eq!(ids(&typed.search("work 31", 10)), ["new"]);
     }
 
     #[test]
