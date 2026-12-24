@@ -47,7 +47,19 @@ impl LauncherCore {
         });
         registry.register(web_manifest, Box::new(web_plugin));
 
-        Self { registry }
+        let mut core = Self { registry };
+        core.register_with_widget(
+            plugins::calculator::manifest(),
+            Box::new(plugins::calculator::CalculatorPlugin),
+            RegisteredWidget {
+                mode: api::WidgetMode::Sync,
+                source: api::PluginSource::Builtin,
+                keywords: Vec::new(),
+                timeout_ms: 0,
+                provider: Box::new(plugins::calculator::CalculatorWidget),
+            },
+        );
+        core
     }
 
     /// Access the underlying registry (for Settings window, diagnostics, etc.).
@@ -198,6 +210,13 @@ mod tests {
         fn open_file(&self, _path: &str) -> Result<(), ApiError> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn calculator_answers_root_queries() {
+        let core = LauncherCore::new(Rc::new(MockApps), Rc::new(MockFiles));
+        assert!(core.widget_sync("note").is_none());
+        assert!(core.widget_sync("2+2").is_some());
     }
 
     #[test]

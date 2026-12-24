@@ -5,5 +5,6 @@ mod manifest_file;
 pub(crate) use manifest_file::plugin_manifest_from_toml;
 
 pub mod applications;
+pub mod calculator;
 pub mod file_search;
 pub mod web_searches;

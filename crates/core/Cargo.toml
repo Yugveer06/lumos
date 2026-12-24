@@ -9,6 +9,7 @@ name = "launcher"
 [dependencies]
 api.workspace = true
 runtime.workspace = true
+fend-core.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true

@@ -1,0 +1,15 @@
+[plugin]
+id = "lumos.calculator"
+name = "Calculator"
+description = "Arithmetic and unit conversion as you type"
+author = "lumos"
+version = "1.0.0"
+icon = "calculator"
+
+[capabilities]
+required = []
+
+[widget]
+mode = "Sync"
+keywords = []
+timeout_ms = 0
