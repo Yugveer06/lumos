@@ -3,7 +3,9 @@
 mod currency;
 mod date_time;
 mod history;
+mod phrases;
 
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -76,7 +78,7 @@ impl CommandProvider for CalculatorPlugin {
             .into_iter()
             .map(|entry| Command {
                 id: entry.expression.clone(),
-                title: readable(&entry.value, is_conversion(&entry.expression)),
+                title: shown(&entry.value, &entry.expression),
                 subtitle: entry.expression,
                 kind: "Answer".to_string(),
                 icon: Some("calculator".to_string()),
@@ -139,9 +141,12 @@ impl CalculatorWidget {
     }
 
     fn answer(&self, query: &str) -> Option<Answer> {
-        currency::evaluate(query, &self.exchange_rates, TIME_LIMIT)
-            .or_else(|| date_time::evaluate(query, &jiff::ZonedDateTime::now()))
-            .or_else(|| evaluate(query, TIME_LIMIT))
+        let query = phrases::normalize(query);
+        let conversion = phrases::conversion(&query);
+        let expression = conversion.as_deref().unwrap_or(&query);
+        currency::evaluate(expression, &self.exchange_rates, TIME_LIMIT)
+            .or_else(|| date_time::evaluate(&query, &jiff::ZonedDateTime::now()))
+            .or_else(|| evaluate(expression, TIME_LIMIT))
     }
 }
 
@@ -212,7 +217,9 @@ impl fend_core::Interrupt for Deadline {
 
 fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
     let query = query.trim().trim_end_matches('=');
-    let mut tokens = tokenize(query);
+    let (query, symbol) = without_currency_symbol(query)?;
+    let phrase = phrases::expression(&query);
+    let mut tokens = tokenize(&phrase.text);
     if !looks_like_calculation(&tokens) {
         return None;
     }
@@ -233,8 +240,13 @@ fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
     if value.is_empty() || value == query {
         return None;
     }
-    let display = readable(value, is_conversion(query));
-    let label = if approximate || display.replace(',', "") != value {
+    if let Some(symbol) = symbol {
+        return price(value, symbol, phrase.label);
+    }
+    let display = shown(value, &phrase.text);
+    let label = if let Some(label) = phrase.label {
+        label
+    } else if approximate || display.replace(',', "") != value {
         "Approximate result"
     } else {
         "Result"
@@ -244,6 +256,41 @@ fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
         display,
         label: label.to_string(),
     })
+}
+
+/// The engine has no money. Amounts in one currency still add up without
+/// knowing it, but a price per price is not a price.
+fn without_currency_symbol(query: &str) -> Option<(Cow<'_, str>, Option<char>)> {
+    let mut symbols = query.chars().filter(|c| "$€£₹¥".contains(*c));
+    let Some(symbol) = symbols.next() else {
+        return Some((Cow::Borrowed(query), None));
+    };
+    let is_repeated = symbols.clone().next().is_some();
+    if symbols.any(|other| other != symbol)
+        || is_repeated && query.contains(['/', '*', '×', '÷', '^'])
+    {
+        return None;
+    }
+    Some((Cow::Owned(query.replace(symbol, "")), Some(symbol)))
+}
+
+fn price(value: &str, symbol: char, label: Option<&str>) -> Option<Answer> {
+    let amount: f64 = value.parse().ok()?;
+    let sign = if amount < 0.0 { "-" } else { "" };
+    let amount = format!("{:.2}", amount.abs());
+    Some(Answer {
+        display: format!("{sign}{symbol}{}", format_number(&amount)),
+        value: format!("{sign}{symbol}{amount}"),
+        label: label.unwrap_or("Result").to_string(),
+    })
+}
+
+fn shown(value: &str, expression: &str) -> String {
+    let target = expression.split_whitespace().next_back().unwrap_or("");
+    if ["binary", "octal", "hex", "hexadecimal"].contains(&target) {
+        return value.to_string();
+    }
+    readable(value, is_conversion(expression))
 }
 
 fn is_conversion(expression: &str) -> bool {
@@ -395,7 +442,24 @@ fn looks_like_calculation(tokens: &[Token]) -> bool {
         }
         TokenKind::Number | TokenKind::Space => false,
     });
-    has_number && has_operation && !has_statement && !is_iso_date(tokens)
+    has_number
+        && has_operation
+        && !has_statement
+        && !is_iso_date(tokens)
+        && !converts_to_number(tokens)
+}
+
+/// `one to one` is no conversion.
+fn converts_to_number(tokens: &[Token]) -> bool {
+    let Some(last) = tokens.len().checked_sub(1) else {
+        return false;
+    };
+    tokens[last].kind == TokenKind::Number
+        && neighbor(tokens, last, -1).is_some_and(|i| is_keyword(&tokens[i]))
+}
+
+fn is_keyword(token: &Token) -> bool {
+    ["to", "in", "as"].contains(&token.text.as_str())
 }
 
 fn is_iso_date(tokens: &[Token]) -> bool {
@@ -417,12 +481,28 @@ fn is_times_letter(token: &Token) -> bool {
 /// The engine reads some everyday notation as something else entirely:
 /// `100 + 10%` is 100.1, `100km / 2h` is 50 km·h and `gb` is a gigabit.
 fn rewrite_everyday_notation(tokens: &mut Vec<Token>) {
+    rewrite_decimal_commas(tokens);
     rewrite_two_word_units(tokens);
     rewrite_aliases(tokens);
     rewrite_shared_names(tokens);
     rewrite_temperatures(tokens);
     group_quantity_divisors(tokens);
     rewrite_trailing_percentage(tokens);
+}
+
+/// `2,5` is two and a half, while `2,500` keeps its thousands separator.
+fn rewrite_decimal_commas(tokens: &mut [Token]) {
+    for token in tokens {
+        if token.kind == TokenKind::Number
+            && let Some((whole, fraction)) = token.text.split_once(',')
+            && fraction.len() != 3
+            && !whole.is_empty()
+            && !fraction.is_empty()
+            && fraction.chars().all(|c| c.is_ascii_digit())
+        {
+            token.text = format!("{whole}.{fraction}");
+        }
+    }
 }
 
 fn neighbor(tokens: &[Token], index: usize, step: isize) -> Option<usize> {
@@ -489,11 +569,11 @@ fn rewrite_two_word_units(tokens: &mut Vec<Token>) {
 fn rewrite_shared_names(tokens: &mut [Token]) {
     for index in 0..tokens.len() {
         let previous = neighbor(tokens, index, -1);
-        let is_last = index + 1 == tokens.len();
-        if is_last
-            && tokens[index].is("in")
-            && previous.is_some_and(|i| ["to", "in", "as"].contains(&tokens[i].text.as_str()))
-        {
+        let follows = |matches: fn(&Token) -> bool| previous.is_some_and(|i| matches(&tokens[i]));
+        let is_target = index + 1 == tokens.len() && follows(is_keyword);
+        let is_amount = follows(|token| token.kind == TokenKind::Number)
+            && neighbor(tokens, index, 1).is_some_and(|i| is_keyword(&tokens[i]));
+        if tokens[index].is("in") && (is_target || is_amount) {
             tokens[index].text = "inches".to_string();
         } else if tokens[index].is("m")
             && let Some(number) = previous
@@ -524,7 +604,7 @@ fn rewrite_temperatures(tokens: &mut [Token]) {
     let Some(source) = neighbor(tokens, keyword, -1) else {
         return;
     };
-    if !["to", "in", "as"].contains(&tokens[keyword].text.as_str()) {
+    if !is_keyword(&tokens[keyword]) {
         return;
     }
     if let (Some(from), Some(to)) = (
@@ -548,6 +628,11 @@ fn group_quantity_divisors(tokens: &mut Vec<Token>) {
             && tokens[unit].kind == TokenKind::Word
             && !TRIGGER_WORDS.contains(&tokens[unit].text.as_str())
         {
+            let is_rate = tokens.get(unit + 1).is_some_and(|token| token.is("/"))
+                && tokens
+                    .get(unit + 2)
+                    .is_some_and(|token| token.kind == TokenKind::Word);
+            let unit = if is_rate { unit + 2 } else { unit };
             tokens.insert(unit + 1, Token::symbol(")"));
             tokens.insert(number, Token::symbol("("));
         }
@@ -582,6 +667,7 @@ fn rewrite_trailing_percentage(tokens: &mut Vec<Token>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::MemoryStorage;
 
     fn value(query: &str) -> Option<String> {
         evaluate(query, Duration::from_secs(5)).map(|answer| answer.value)
@@ -634,6 +720,31 @@ mod tests {
             ("72f to c", "22.2222222222 °C"),
             ("72 °F in C", "22.2222222222 °C"),
             ("0 c to k", "273.15 K"),
+            ("5 GB / 20 MB/s", "250 s"),
+            ("5 ft 11 in to cm", "180.34 cm"),
+            ("2,5 + 1", "3.5"),
+            ("2,500 + 1", "2501"),
+            ("√16 + 5²", "29"),
+            ("5 plus 3 times 2", "11"),
+            ("10 divided by 4", "2.5"),
+            ("5 squared", "25"),
+            ("2 to the power of 8", "256"),
+            ("square root of 144", "12"),
+            ("half of 50", "25"),
+            ("20 percent of 50", "10"),
+            ("20% off 50", "40"),
+            ("15% tip on 80", "92"),
+            ("50 as a percentage of 200", "25%"),
+            ("50 is what % of 200", "25%"),
+            ("what percent of 200 is 50", "25%"),
+            ("percentage change from 50 to 75", "50%"),
+            ("80 to 60 % change", "-25%"),
+            ("average of 10, 20 and 30", "20"),
+            ("sum of 1 2 3", "6"),
+            ("mile to km", "1.609344 km"),
+            ("$50 + $20", "$70.00"),
+            ("$100 / 3", "$33.33"),
+            ("20% off €50", "€40.00"),
         ] {
             assert_eq!(value(query).as_deref(), Some(expected), "{query}");
         }
@@ -660,6 +771,15 @@ mod tests {
             "in",
             "100 usd to eur",
             "caf\u{e9} + 1",
+            "$50 / $25",
+            "$5 + €5",
+            "docs to pdf",
+            "face to face",
+            "windows 10 plus",
+            "times new roman",
+            "sum of us",
+            "20% off",
+            "1 to 1",
         ] {
             assert_eq!(value(query), None, "{query}");
         }
@@ -693,6 +813,43 @@ mod tests {
         ] {
             assert_eq!(readable(value, is_conversion), expected, "{value}");
         }
+    }
+
+    #[test]
+    fn answers_whole_questions() {
+        let widget = CalculatorWidget::new(
+            Arc::new(History::open(Arc::new(MemoryStorage::default()))),
+            Arc::default(),
+        );
+        for (query, expected) in [
+            ("what is 2 + 2?", "4"),
+            ("two plus two", "4"),
+            ("how many feet in a mile", "5280 feet"),
+            ("How many ml are there in 2 liters?", "2000 ml"),
+            ("how many days in 3 weeks", "21 days"),
+            ("convert 5 km into m", "5000 m"),
+        ] {
+            let answer = widget.answer(query).map(|answer| answer.value);
+            assert_eq!(answer.as_deref(), Some(expected), "{query}");
+        }
+        for query in [
+            "one to one",
+            "one in a million",
+            "three in a row",
+            "what is love",
+            "how many",
+            "how many roads in",
+            "convert",
+            "one note",
+        ] {
+            assert_eq!(widget.answer(query), None, "{query}");
+        }
+    }
+
+    #[test]
+    fn number_bases_are_not_grouped() {
+        let answer = evaluate("255 in binary", Duration::from_secs(5)).unwrap();
+        assert_eq!(answer.display, "11111111");
     }
 
     #[test]

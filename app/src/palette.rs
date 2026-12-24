@@ -486,22 +486,13 @@ fn fact(label: &str, value: impl Into<SharedString>) -> Fact {
 }
 
 fn answer_detail(item: &ResultItem) -> Detail {
-    let labels = WIDGET.with_borrow(|widget| match widget.as_ref().map(|w| &w.layout) {
-        Some(WidgetLayout::SplitPanel {
-            left_label,
-            right_label,
-            ..
-        }) => [left_label.clone(), right_label.clone()],
-        _ => Default::default(),
+    let label = WIDGET.with_borrow(|widget| match widget.as_ref().map(|w| &w.layout) {
+        Some(WidgetLayout::SplitPanel { right_label, .. }) => right_label.clone(),
+        _ => String::new(),
     });
     let mut facts = vec![fact("Type", "Calculation")];
-    let [from, to] = labels;
-    // Plain arithmetic has nothing to say beyond the numbers.
-    let is_conversion = from != "Expression";
-    for (label, value) in [("From", from), ("To", to)] {
-        if is_conversion && !value.is_empty() {
-            facts.push(fact(label, value));
-        }
+    if !["", "Result"].contains(&label.as_str()) {
+        facts.push(fact("Details", label));
     }
     Detail {
         hero: HeroKind::Answer,

@@ -70,7 +70,13 @@ pub fn evaluate(query: &str, rates: &ExchangeRates, limit: Duration) -> Option<A
     let rates = rates.as_ref()?;
 
     let (target, to_rate) = rates.currency(target.trim())?;
-    let (amount, source) = split_amount(source.trim(), rates)?;
+    let source = source.trim();
+    let is_named = |code| NAMES.iter().any(|(_, named)| *named == code);
+    let (amount, source) = split_amount(source, rates).or_else(|| {
+        // The feed lists codes such as `doc`, so `doc to pdf` could be one too.
+        let code = rates.currency(source)?.0;
+        (is_named(code) && is_named(target)).then_some(("1", source))
+    })?;
     let (source, from_rate) = rates.currency(source)?;
     if source == target {
         return None;
@@ -90,7 +96,11 @@ pub fn evaluate(query: &str, rates: &ExchangeRates, limit: Duration) -> Option<A
 
     let converted = amount / from_rate * to_rate;
     let code = target.to_uppercase();
-    let decimals = if converted.abs() >= 1.0 { 2 } else { 6 };
+    let decimals = match converted.abs() {
+        1.0.. => 2,
+        0.01.. => 4,
+        _ => 6,
+    };
     let value = format!("{converted:.decimals$}");
     Some(Answer {
         display: format!("{} {code}", format_number(&value)),
@@ -120,10 +130,7 @@ fn split_amount<'a>(text: &'a str, rates: &Rates) -> Option<(&'a str, &'a str)> 
         let end = text.rfind(|c: char| c.is_ascii_digit() || c.is_whitespace() || c == ')')?;
         text.split_at(end + text[end..].chars().next()?.len_utf8())
     };
-    rates
-        .currency(currency)
-        .is_some()
-        .then_some((amount, currency))
+    (!amount.is_empty() && rates.currency(currency).is_some()).then_some((amount, currency))
 }
 
 #[cfg(test)]
@@ -152,6 +159,8 @@ mod tests {
             ("100usd to eur", "80.00 EUR"),
             ("1 usd to btc", "0.000020 BTC"),
             ("₹905 as usd", "10.00 USD"),
+            ("usd to eur", "0.8000 EUR"),
+            ("$ in yen", "160.00 JPY"),
         ] {
             let got = convert(query)
                 .map(|answer| answer.display)
@@ -172,7 +181,7 @@ mod tests {
         for query in [
             "all in one",
             "2 all",
-            "usd to eur",
+            "all to usd",
             "5 pounds to kg",
             "docs to pdf",
             "10 km to mi",
