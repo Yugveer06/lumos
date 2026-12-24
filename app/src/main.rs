@@ -1,5 +1,8 @@
 //! Lumos application binary main entry point.
 
+// A console program opened from Explorer gets a terminal window of its own.
+#![windows_subsystem = "windows"]
+
 slint::include_modules!();
 
 mod exchange_rates;
@@ -137,7 +140,17 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
+/// Lets messages and Ctrl+C work when Lumos is started from a terminal.
+#[cfg(target_os = "windows")]
+fn use_terminal_of_parent() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: Fails without effect when the parent has no console.
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "windows")]
+    use_terminal_of_parent();
     #[cfg(target_os = "windows")]
     let _instance_guard = match SingleInstanceGuard::acquire() {
         Ok(guard) => guard,
@@ -484,9 +497,7 @@ fn init_icon_worker(window: &LauncherWindow) {
 }
 
 /// Slint only draws windows it believes are shown, so show it once while
-/// cloaked. From then on visibility is driven through Win32 alone: a Slint
-/// hide/show would make winit rewrite the extended style and bring back the
-/// taskbar button.
+/// cloaked. From then on visibility is driven through Win32 alone.
 #[cfg(target_os = "windows")]
 fn realize_hidden_window(
     window: &LauncherWindow,
@@ -495,8 +506,8 @@ fn realize_hidden_window(
     use platform::windows::window as native;
 
     native::cloak_window(handle)?;
-    window.show()?;
     native::setup_tool_window_style(handle)?;
+    window.show()?;
     native::hide_window(handle)?;
     Ok(())
 }

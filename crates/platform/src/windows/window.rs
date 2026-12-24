@@ -102,6 +102,9 @@ pub fn setup_tool_window_style(handle: RawWindowHandle) -> Result<(), PlatformEr
     let hwnd = hwnd_from(handle)?;
     // SAFETY: Window style modification on valid HWND.
     unsafe {
+        if let Some(fns) = get_comctl_fns() {
+            (fns.set_window_subclass)(hwnd, Some(subclass_proc_tool_window), 203, 0);
+        }
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let new_style = (ex_style & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
@@ -360,6 +363,38 @@ fn get_comctl_fns() -> Option<&'static ComCtlFns> {
         })
     })
     .as_ref()
+}
+
+/// winit rewrites the extended style whenever it changes the window, which
+/// would bring back the taskbar button.
+unsafe extern "system" fn subclass_proc_tool_window(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+    uid_subclass: usize,
+    _ref_data: usize,
+) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+
+    let Some(fns) = get_comctl_fns() else {
+        return 0;
+    };
+    // SAFETY: Delegates to the next procedure with the arguments it was given.
+    let result = unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) };
+    if msg == WM_STYLECHANGING && wparam as i32 == GWL_EXSTYLE && lparam != 0 {
+        // SAFETY: For this message lparam points to a STYLESTRUCT to adjust.
+        let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
+        styles.styleNew = (styles.styleNew & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+    } else if msg == WM_NCDESTROY {
+        // SAFETY: Removes the subclass this procedure was installed with.
+        unsafe {
+            (fns.remove_window_subclass)(hwnd, Some(subclass_proc_tool_window), uid_subclass)
+        };
+    }
+    result
 }
 
 unsafe extern "system" fn subclass_proc_reveal(
