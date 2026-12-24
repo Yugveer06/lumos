@@ -111,6 +111,22 @@ fn open_database(path: &Path) -> Result<Database, redb::DatabaseError> {
         .create(path)
 }
 
+/// A commit waits for the disk, which would be most of the startup time.
+fn create_table_if_missing(
+    db: &Database,
+    table: TableDefinition<&str, &[u8]>,
+) -> Result<(), IndexerError> {
+    match db.begin_read()?.open_table(table) {
+        Ok(_) => return Ok(()),
+        Err(redb::TableError::TableDoesNotExist(_)) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let write_txn = db.begin_write()?;
+    write_txn.open_table(table)?;
+    write_txn.commit()?;
+    Ok(())
+}
+
 pub struct AppCache {
     db: Database,
 }
@@ -129,11 +145,7 @@ impl AppCache {
 
     pub fn open(path: &Path) -> Result<Self, IndexerError> {
         let db = open_database(path)?;
-        let write_txn = db.begin_write()?;
-        {
-            let _table = write_txn.open_table(APP_CACHE_TABLE)?;
-        }
-        write_txn.commit()?;
+        create_table_if_missing(&db, APP_CACHE_TABLE)?;
         Ok(Self { db })
     }
 
@@ -241,11 +253,7 @@ impl FileIndexer {
     /// Open (or create) the file index at an explicit path.
     pub fn open(path: &Path) -> Result<Self, IndexerError> {
         let db = Arc::new(open_database(path)?);
-        let write_txn = db.begin_write()?;
-        {
-            let _table = write_txn.open_table(FILE_CACHE_TABLE)?;
-        }
-        write_txn.commit()?;
+        create_table_if_missing(&db, FILE_CACHE_TABLE)?;
         Ok(Self {
             db,
             latest_crawl: Arc::default(),
@@ -265,7 +273,7 @@ impl FileIndexer {
             let is_current = || latest.load(Ordering::SeqCst) == this;
             for root in &scope.roots {
                 let mut entries = Vec::new();
-                walk(root, &scope, &db_path, &mut entries);
+                walk(root, &scope, &db_path, &is_current, &mut entries);
                 if !is_current() {
                     return;
                 }
@@ -314,32 +322,44 @@ impl FileIndexer {
         Ok(matches)
     }
 
+    /// Like [`Self::record_file_usage`], without waiting for the disk.
+    pub fn record_file_usage_in_background(&self, path: String) {
+        let db = Arc::clone(&self.db);
+        thread::spawn(move || {
+            let _ = record_usage(&db, &path);
+        });
+    }
+
     /// Bump the usage counter for the file at `path` and persist it. Returns
     /// `false` when the path is not indexed.
     pub fn record_file_usage(&self, path: &str) -> Result<bool, IndexerError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let write_txn = self.db.begin_write()?;
-        let previous = {
-            let table = write_txn.open_table(FILE_CACHE_TABLE)?;
-            table
-                .get(path)?
-                .and_then(|guard| rmp_serde::from_slice::<IndexedFile>(guard.value()).ok())
-        };
-        let Some(mut file) = previous else {
-            return Ok(false);
-        };
-        file.usage_count = file.usage_count.saturating_add(1);
-        file.last_used_timestamp = now;
-        let bytes = rmp_serde::to_vec(&file)?;
-        {
-            let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
-            table.insert(path, bytes.as_slice())?;
-        }
-        write_txn.commit()?;
-        Ok(true)
+        record_usage(&self.db, path)
     }
+}
+
+fn record_usage(db: &Database, path: &str) -> Result<bool, IndexerError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let write_txn = db.begin_write()?;
+    let previous = {
+        let table = write_txn.open_table(FILE_CACHE_TABLE)?;
+        table
+            .get(path)?
+            .and_then(|guard| rmp_serde::from_slice::<IndexedFile>(guard.value()).ok())
+    };
+    let Some(mut file) = previous else {
+        return Ok(false);
+    };
+    file.usage_count = file.usage_count.saturating_add(1);
+    file.last_used_timestamp = now;
+    let bytes = rmp_serde::to_vec(&file)?;
+    {
+        let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
+        table.insert(path, bytes.as_slice())?;
+    }
+    write_txn.commit()?;
+    Ok(true)
 }
 
 /// Upsert every walked entry (keyed by path) into the file table and prune
@@ -422,7 +442,16 @@ fn remove_outside(db: &Database, roots: &[PathBuf]) -> Result<bool, IndexerError
 /// the indexer's own database file, and unreadable entries) into `out`. Runs
 /// on the crawler worker thread, so recursion depth and per-entry `std::fs`
 /// calls never touch the UI thread.
-fn walk(folder: &Path, scope: &CrawlScope, db_path: &Path, out: &mut Vec<IndexedFile>) {
+fn walk(
+    folder: &Path,
+    scope: &CrawlScope,
+    db_path: &Path,
+    is_current: &impl Fn() -> bool,
+    out: &mut Vec<IndexedFile>,
+) {
+    if !is_current() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -431,12 +460,12 @@ fn walk(folder: &Path, scope: &CrawlScope, db_path: &Path, out: &mut Vec<Indexed
         if path == db_path {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Ok(meta) = entry.metadata() else {
             continue;
         };
         if meta.is_dir() {
             if !scope.skips_folder(&entry.file_name().to_string_lossy(), &meta) {
-                walk(&path, scope, db_path, out);
+                walk(&path, scope, db_path, is_current, out);
             }
         } else if meta.is_file() {
             let name = entry.file_name().to_string_lossy().into_owned();

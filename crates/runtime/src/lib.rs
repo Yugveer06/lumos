@@ -23,7 +23,8 @@ use platform::{
 };
 use search::{SearchEngine, SearchItem};
 use std::{
-    cell::RefCell,
+    cell::{LazyCell, RefCell},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -35,43 +36,114 @@ mod storage;
 const MAX_THUMBNAIL_WIDTH: u32 = 760;
 const MAX_THUMBNAIL_HEIGHT: u32 = 360;
 
+/// Opening a database waits for the disk, so each is opened on a thread of its
+/// own. Whoever needs it first waits for the rest of that.
+type Loading<T> = LazyCell<T, Box<dyn FnOnce() -> T + Send>>;
+
+fn load_in_background<T: Send + 'static>(load: fn() -> T) -> Loading<T> {
+    let thread = std::thread::spawn(load);
+    LazyCell::new(Box::new(move || {
+        thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }))
+}
+
 /// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
 /// the search engines and app table live behind `RefCell`.
 pub struct LumosRuntime {
     platform: Arc<dyn PlatformServices>,
-    search: RefCell<SearchEngine>,
-    /// Fuzzy search engine over indexed files (nucleo + usage ranking).
-    file_search: RefCell<SearchEngine>,
+    apps: Loading<Apps>,
+    files: Loading<Files>,
+}
+
+struct Apps {
     /// Best-effort persistent app cache; `None` when the DB cannot be opened.
     cache: Option<AppCache>,
-    /// Persistent file index; `None` when the DB cannot be opened.
-    file_index: Option<FileIndexer>,
     /// Current app table, warmed from cache on startup.
-    apps: RefCell<Vec<AppInfo>>,
+    table: RefCell<Vec<AppInfo>>,
+    search: RefCell<SearchEngine>,
+}
+
+struct Files {
+    /// Persistent file index; `None` when the DB cannot be opened.
+    index: Option<FileIndexer>,
+    search: RefCell<SearchEngine>,
+}
+
+impl Apps {
+    fn load() -> Self {
+        let apps = Self {
+            cache: AppCache::open_default().ok(),
+            table: RefCell::default(),
+            search: RefCell::new(SearchEngine::with_workers(1)),
+        };
+        if let Some(Ok(known)) = apps.cache.as_ref().map(AppCache::load_apps) {
+            apps.replace(&known);
+        }
+        apps
+    }
+
+    fn save(&self, apps: &[AppInfo]) {
+        if let Some(cache) = &self.cache
+            && !has_same_apps(&self.table.borrow(), apps)
+        {
+            let _ = cache.save_apps(apps);
+        }
+    }
+
+    /// Rebuild the in-memory app table and the search index.
+    fn replace(&self, apps: &[AppInfo]) {
+        self.search.borrow_mut().set_items(apps.iter().map(|app| {
+            (
+                SearchItem::new(app.id.clone(), app.name.clone()),
+                format!("{} {}", app.name, app.subtitle),
+            )
+        }));
+        *self.table.borrow_mut() = apps.to_vec();
+    }
+
+    /// O(n) id lookup; app counts are small enough that this is fine.
+    fn find(&self, app_id: &str) -> Option<AppInfo> {
+        let table = self.table.borrow();
+        table.iter().find(|app| app.id == app_id).cloned()
+    }
+}
+
+impl Files {
+    fn load() -> Self {
+        let files = Self {
+            index: FileIndexer::open_default().ok(),
+            search: RefCell::new(SearchEngine::new()),
+        };
+        files.reload();
+        files
+    }
+
+    fn reload(&self) {
+        let Some(Ok(files)) = self.index.as_ref().map(FileIndexer::list_files) else {
+            return;
+        };
+        self.search
+            .borrow_mut()
+            .set_items(files.into_iter().map(|file| {
+                let match_text = format!("{} {}", file.name, file.path);
+                let item = SearchItem::new(file.path, file.name)
+                    .with_usage(file.usage_count, file.last_used_timestamp);
+                (item, match_text)
+            }));
+    }
 }
 
 impl LumosRuntime {
-    /// Construct the runtime: create platform services, open the app cache,
-    /// and warm the search index from cached apps when available.
+    /// Construct the runtime: create platform services, and start to load the
+    /// known apps and files.
     pub fn new() -> Self {
-        let platform = Arc::from(create_platform_services());
-        let cache = AppCache::open_default().ok();
-        let file_index = FileIndexer::open_default().ok();
-        let runtime = Self {
-            platform,
-            search: RefCell::new(SearchEngine::with_workers(1)),
-            file_search: RefCell::new(SearchEngine::new()),
-            cache,
-            file_index,
-            apps: RefCell::new(Vec::new()),
-        };
-        if let Some(cache) = &runtime.cache
-            && let Ok(apps) = cache.load_apps()
-        {
-            runtime.replace_index(&apps);
+        Self {
+            platform: Arc::from(create_platform_services()),
+            apps: load_in_background(Apps::load),
+            files: load_in_background(Files::load),
         }
-        runtime.warm_file_search();
-        runtime
     }
 
     /// Full re-discovery: ask the platform for apps, translate to wasm-safe
@@ -82,10 +154,8 @@ impl LumosRuntime {
             return;
         };
         let apps: Vec<AppInfo> = discovered.iter().map(Self::to_app_info).collect();
-        if let Some(cache) = &self.cache {
-            let _ = cache.save_apps(&apps);
-        }
-        self.replace_index(&apps);
+        self.apps.save(&apps);
+        self.apps.replace(&apps);
     }
 
     /// Re-discover applications on a worker thread, then marshal the result
@@ -120,10 +190,8 @@ impl LumosRuntime {
         if apps.is_empty() {
             return;
         }
-        if let Some(cache) = &self.cache {
-            let _ = cache.save_apps(apps);
-        }
-        self.replace_index(apps);
+        self.apps.save(apps);
+        self.apps.replace(apps);
     }
 
     /// Bring the file index in line with `selection` on a background thread.
@@ -136,7 +204,7 @@ impl LumosRuntime {
         &self,
         selection: FileSelection,
     ) -> Option<std::sync::mpsc::Receiver<bool>> {
-        let indexer = self.file_index.as_ref()?;
+        let indexer = self.files.index.as_ref()?;
         Some(indexer.crawl_async(CrawlScope {
             roots: self.searched_folders(selection.folders),
             ignored_names: selection.ignored_names,
@@ -159,24 +227,9 @@ impl LumosRuntime {
         .collect()
     }
 
-    /// Load the indexed files into the fuzzy search engine (nucleo + usage
-    /// ranking). Called on startup and after each crawl; cheap enough to run
-    /// on the UI thread because it only reads the persisted table.
+    /// Load the indexed files into the search engine again, after a crawl.
     pub fn warm_file_search(&self) {
-        let Some(indexer) = &self.file_index else {
-            return;
-        };
-        let Ok(files) = indexer.list_files() else {
-            return;
-        };
-        self.file_search
-            .borrow_mut()
-            .set_items(files.into_iter().map(|file| {
-                let match_text = format!("{} {}", file.name, file.path);
-                let item = SearchItem::new(file.path, file.name)
-                    .with_usage(file.usage_count, file.last_used_timestamp);
-                (item, match_text)
-            }));
+        self.files.reload();
     }
 
     /// Host-level access to the single platform-services instance.
@@ -208,45 +261,40 @@ impl LumosRuntime {
                 .map(|p| p.to_string_lossy().into_owned()),
         }
     }
+}
 
-    /// Rebuild the in-memory app table and the search index.
-    fn replace_index(&self, apps: &[AppInfo]) {
-        self.search.borrow_mut().set_items(apps.iter().map(|app| {
-            (
-                SearchItem::new(app.id.clone(), app.name.clone()),
-                format!("{} {}", app.name, app.subtitle),
-            )
-        }));
-        *self.apps.borrow_mut() = apps.to_vec();
-    }
-
-    /// O(n) id lookup; app counts are small enough that this is fine.
-    fn find_app(&self, app_id: &str) -> Option<AppInfo> {
-        self.apps.borrow().iter().find(|a| a.id == app_id).cloned()
-    }
+/// The cache returns applications in another order than Windows lists them.
+fn has_same_apps(known: &[AppInfo], found: &[AppInfo]) -> bool {
+    let by_id = |apps: &[AppInfo]| -> HashMap<String, AppInfo> {
+        apps.iter()
+            .map(|app| (app.id.clone(), app.clone()))
+            .collect()
+    };
+    by_id(known) == by_id(found)
 }
 
 impl ApplicationsApi for LumosRuntime {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError> {
-        Ok(self.apps.borrow().clone())
+        Ok(self.apps.table.borrow().clone())
     }
 
     /// Query the search engine; results keep relevance order and are mapped
     /// back to `AppInfo` by id.
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
-        let results = self.search.borrow_mut().search(query, max_results);
+        let results = self.apps.search.borrow_mut().search(query, max_results);
         Ok(results
             .into_iter()
-            .filter_map(|r| self.find_app(&r.item.id))
+            .filter_map(|r| self.apps.find(&r.item.id))
             .collect())
     }
 
     /// Launch by id; records the hit for usage-based ranking.
     fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
         let app = self
-            .find_app(app_id)
+            .apps
+            .find(app_id)
             .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
-        self.search.borrow_mut().record_item_usage(app_id);
+        self.apps.search.borrow_mut().record_item_usage(app_id);
         self.platform
             .launch_path(&PathBuf::from(&app.exec_path))
             .map_err(|e| ApiError::Platform(e.to_string()))
@@ -256,7 +304,7 @@ impl ApplicationsApi for LumosRuntime {
 impl FileSearchApi for LumosRuntime {
     fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
         // Fuzzy match through nucleo, boosted by usage (plan Phase 2).
-        let results = self.file_search.borrow_mut().search(query, max_results);
+        let results = self.files.search.borrow_mut().search(query, max_results);
         Ok(results
             .into_iter()
             .map(|r| FileInfo {
@@ -269,18 +317,18 @@ impl FileSearchApi for LumosRuntime {
     }
 
     fn indexed_file_count(&self) -> usize {
-        self.file_search.borrow().len()
+        self.files.search.borrow().len()
     }
 
     fn open_file(&self, path: &str) -> Result<(), ApiError> {
-        // Record the hit for usage-based ranking, then launch.
-        if let Some(indexer) = &self.file_index {
-            let _ = indexer.record_file_usage(path);
-            self.file_search.borrow_mut().record_item_usage(path);
-        }
         self.platform
             .launch_path(&PathBuf::from(path))
-            .map_err(|e| ApiError::Platform(e.to_string()))
+            .map_err(|e| ApiError::Platform(e.to_string()))?;
+        if let Some(indexer) = &self.files.index {
+            indexer.record_file_usage_in_background(path.to_string());
+            self.files.search.borrow_mut().record_item_usage(path);
+        }
+        Ok(())
     }
 }
 
