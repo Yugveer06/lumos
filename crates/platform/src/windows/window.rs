@@ -91,6 +91,9 @@ pub(crate) fn remove_from_taskbar(hwnd: HWND) {
 
 /// Configure the window as a tool window (no taskbar icon).
 pub fn setup_tool_window_style(handle: RawWindowHandle) -> Result<(), PlatformError> {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GWL_HWNDPARENT, GetDesktopWindow, GetWindowLongPtrW, SWP_FRAMECHANGED,
         SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW,
@@ -108,6 +111,14 @@ pub fn setup_tool_window_style(handle: RawWindowHandle) -> Result<(), PlatformEr
             SetWindowLongPtrW(hwnd, GWL_HWNDPARENT, desktop as isize);
         }
 
+        let disable_transitions: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&raw const disable_transitions).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+
         SetWindowPos(
             hwnd,
             std::ptr::null_mut(),
@@ -122,12 +133,51 @@ pub fn setup_tool_window_style(handle: RawWindowHandle) -> Result<(), PlatformEr
     Ok(())
 }
 
+/// Cloaked windows are composed and painted normally but never reach the screen.
+pub fn cloak_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
+    set_cloaked(hwnd_from(handle)?, true)
+}
+
+fn set_cloaked(hwnd: HWND, cloaked: bool) -> Result<(), PlatformError> {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+
+    let value = i32::from(cloaked);
+    // SAFETY: DWMWA_CLOAK takes a BOOL, passed here as a live i32 of matching size.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK as u32,
+            (&raw const value).cast(),
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    if result < 0 {
+        return Err(PlatformError::Win32Failed(format!(
+            "DWMWA_CLOAK failed: {result:#x}"
+        )));
+    }
+    Ok(())
+}
+
+/// Showing the window before its first paint flashes the bare backdrop.
+fn cloak_until_painted(hwnd: HWND) -> Result<(), PlatformError> {
+    let Some(fns) = get_comctl_fns() else {
+        return set_cloaked(hwnd, false);
+    };
+    set_cloaked(hwnd, true)?;
+    // SAFETY: Installs a stateless subclass procedure on a live HWND owned by this thread.
+    if unsafe { (fns.set_window_subclass)(hwnd, Some(subclass_proc_reveal), 202, 0) } == 0 {
+        return set_cloaked(hwnd, false);
+    }
+    Ok(())
+}
+
 /// Center the window on the primary monitor's work area (upper third,
 /// so the palette floats above the taskbar like Raycast).
 pub fn center_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, HWND_TOPMOST, SPI_GETWORKAREA, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+        GetWindowRect, HWND_TOPMOST, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos,
         SystemParametersInfoW,
     };
     let hwnd = hwnd_from(handle)?;
@@ -150,7 +200,7 @@ pub fn center_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
         }
         let x = work_area.left + (work_area.right - work_area.left - win_w) / 2;
         let y = work_area.top + (work_area.bottom - work_area.top - win_h) / 4;
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     }
     Ok(())
 }
@@ -161,6 +211,7 @@ pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformErro
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOW, SetForegroundWindow, ShowWindow};
     let hwnd = hwnd_from(handle)?;
     center_window(handle)?;
+    cloak_until_painted(hwnd)?;
     // SAFETY: Show and steal foreground focus on active HWND.
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
@@ -284,6 +335,32 @@ fn get_comctl_fns() -> Option<&'static ComCtlFns> {
         })
     })
     .as_ref()
+}
+
+unsafe extern "system" fn subclass_proc_reveal(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+    uid_subclass: usize,
+    _ref_data: usize,
+) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_NCDESTROY, WM_PAINT};
+
+    let Some(fns) = get_comctl_fns() else {
+        return 0;
+    };
+
+    // SAFETY: Delegate first so that WM_PAINT has presented its frame below.
+    let result = unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) };
+    if msg == WM_PAINT || msg == WM_NCDESTROY {
+        // SAFETY: Removes the subclass this procedure was installed with.
+        unsafe { (fns.remove_window_subclass)(hwnd, Some(subclass_proc_reveal), uid_subclass) };
+    }
+    if msg == WM_PAINT {
+        let _ = set_cloaked(hwnd, false);
+    }
+    result
 }
 
 unsafe extern "system" fn subclass_proc_focus(

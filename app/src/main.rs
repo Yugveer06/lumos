@@ -29,6 +29,8 @@ thread_local! {
     static ICON_TX: RefCell<Option<Sender<PathBuf>>> = const { RefCell::new(None) };
     static UNFILTERED_POPOVER_ITEMS: RefCell<Vec<PopoverItem>> = const { RefCell::new(Vec::new()) };
     static POPOVER_ACTION_SOURCE: RefCell<Option<PopoverActionSource>> = const { RefCell::new(None) };
+    #[cfg(target_os = "windows")]
+    static TRAY_ICON: RefCell<Option<platform::windows::tray::SystemTrayIcon>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone)]
@@ -181,34 +183,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_icon_worker(&window);
     init_updater();
 
-    // Tool-window style (no taskbar icon) is safe to do immediately.
-    #[cfg(target_os = "windows")]
-    if let Ok(handle) = window.window().window_handle().window_handle()
-        && let Err(e) = platform::windows::window::setup_tool_window_style(handle.as_raw())
-    {
-        eprintln!("Failed to configure tool window style: {e}");
-    }
-
-    #[cfg(target_os = "windows")]
-    let _tray_icon = if let Ok(handle) = window.window().window_handle().window_handle() {
-        platform::windows::tray::SystemTrayIcon::create(handle.as_raw()).ok()
-    } else {
-        None
-    };
-
     setup_backdrop_and_handlers(&window, &platform, &is_visible)?;
 
     // Populate initial search results.
     update_results(&window, &core, "");
 
-    // Start hidden per architecture plan §5.1: create once hidden, reveal on hotkey.
-    hide_window(&window, &is_visible);
-
     // Set up window callbacks and register activation hotkey.
     setup_window_callbacks(&window, &core, &platform, &is_visible);
     let _hotkey_handle = register_activation_hotkey(&platform, window.as_weak(), &is_visible);
 
-    window.run()?;
+    slint::run_event_loop_until_quit()?;
+    #[cfg(target_os = "windows")]
+    TRAY_ICON.take();
     check_and_spawn_updater_helper_on_exit();
     Ok(())
 }
@@ -374,6 +360,24 @@ fn init_icon_worker(window: &LauncherWindow) {
     });
 }
 
+/// Slint only draws windows it believes are shown, so show it once while
+/// cloaked. From then on visibility is driven through Win32 alone: a Slint
+/// hide/show would make winit rewrite the extended style and bring back the
+/// taskbar button.
+#[cfg(target_os = "windows")]
+fn realize_hidden_window(
+    window: &LauncherWindow,
+    handle: raw_window_handle::RawWindowHandle,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use platform::windows::window as native;
+
+    native::cloak_window(handle)?;
+    window.show()?;
+    native::setup_tool_window_style(handle)?;
+    native::hide_window(handle)?;
+    Ok(())
+}
+
 fn setup_backdrop_and_handlers(
     window: &LauncherWindow,
     platform: &Arc<dyn PlatformServices>,
@@ -392,6 +396,17 @@ fn setup_backdrop_and_handlers(
         if let Some(w) = window_weak.upgrade()
             && let Ok(handle) = w.window().window_handle().window_handle()
         {
+            #[cfg(target_os = "windows")]
+            {
+                if let Err(e) = realize_hidden_window(&w, handle.as_raw()) {
+                    eprintln!("Failed to prepare window: {e}");
+                }
+                match platform::windows::tray::SystemTrayIcon::create(handle.as_raw()) {
+                    Ok(icon) => TRAY_ICON.set(Some(icon)),
+                    Err(e) => eprintln!("Failed to create tray icon: {e}"),
+                }
+            }
+
             match platform_vibrancy.apply_window_vibrancy(handle.as_raw()) {
                 Ok(backdrop) => {
                     w.set_backdrop_active(backdrop != platform::WindowBackdrop::Solid);
@@ -925,6 +940,7 @@ fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_vis
     window.set_popover_open(false);
     window.set_popover_search_text(SharedString::from(""));
     update_results(window, core, "");
+    window.window().request_redraw();
 
     #[cfg(target_os = "windows")]
     if let Ok(handle) = window.window().window_handle().window_handle() {
