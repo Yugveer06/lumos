@@ -5,13 +5,16 @@
 //! the caller thread, so the UI thread never blocks on the 100k-item case
 //! (plan §8.3 multi-threaded SIMD, §11 sub-2 ms P95).
 
-use nucleo::pattern::{CaseMatching, Normalization};
-use nucleo::{Config, Nucleo};
+use nucleo::pattern::{Atom, AtomKind, CaseMatching, Normalization};
+use nucleo::{Config, Matcher, Nucleo, Utf32Str};
 use std::sync::Arc;
 
 /// Every engine has its own pool and every worker its own buffers. Past eight
 /// workers, 100k items match no faster.
 const MAX_WORKERS: usize = 8;
+
+/// Bounds the closer look at matches when hardly any of them pass it.
+const MAX_EXAMINED: u32 = 2000;
 
 #[derive(Debug, Clone)]
 pub struct SearchItem {
@@ -49,6 +52,7 @@ pub struct SearchEngine {
     /// Holds positions in `items`.
     matcher: Nucleo<u32>,
     items: Vec<SearchItem>,
+    closeness: Matcher,
 }
 
 impl SearchEngine {
@@ -62,6 +66,7 @@ impl SearchEngine {
         Self {
             matcher: Nucleo::new(Config::DEFAULT, Arc::new(|| {}), Some(workers), 1),
             items: Vec::new(),
+            closeness: Matcher::new(Config::DEFAULT),
         }
     }
 
@@ -124,17 +129,33 @@ impl SearchEngine {
             }
         }
 
+        let words: Vec<Word> = self
+            .matcher
+            .pattern
+            .column_pattern(0)
+            .atoms
+            .iter()
+            .filter(|atom| atom.kind == AtomKind::Fuzzy && !atom.negative)
+            .map(Word::new)
+            .collect();
         let snapshot = self.matcher.snapshot();
-        let take = snapshot.matched_item_count().min(max_results as u32);
-        if take == 0 {
-            return Vec::new();
-        }
+        let examined = snapshot.matched_item_count().min(MAX_EXAMINED);
+        let take = examined.min(max_results as u32);
+        let (items, closeness) = (&self.items, &mut self.closeness);
 
         let mut results: Vec<SearchResult> = snapshot
-            .matched_items(0..take)
+            .matched_items(0..examined)
+            .filter(|matched| {
+                let text = matched.matcher_columns[0].slice(..);
+                let title = items[*matched.data as usize].title.chars().count();
+                words
+                    .iter()
+                    .all(|word| word.is_close_match(text, title, closeness))
+            })
+            .take(take as usize)
             .enumerate()
             .map(|(rank, matched)| {
-                let current = &self.items[*matched.data as usize];
+                let current = &items[*matched.data as usize];
                 let base_score = take - rank as u32;
                 let frequency_boost = current.usage_count.saturating_mul(15);
                 let recency_boost = if current.last_used_timestamp > 0 {
@@ -155,6 +176,67 @@ impl SearchEngine {
         results.sort_by_key(|r| std::cmp::Reverse(r.score));
         results
     }
+}
+
+/// The matcher accepts letters scattered anywhere in the text, so in long
+/// paths nearly every word is found somewhere.
+struct Word {
+    exact: Atom,
+    fuzzy: Atom,
+    length: usize,
+}
+
+impl Word {
+    fn new(atom: &Atom) -> Self {
+        let text = atom.needle_text().to_string();
+        let as_kind = |kind| {
+            Atom::new(
+                &text,
+                CaseMatching::Ignore,
+                Normalization::Smart,
+                kind,
+                false,
+            )
+        };
+        Self {
+            exact: as_kind(AtomKind::Substring),
+            fuzzy: as_kind(AtomKind::Fuzzy),
+            length: text.chars().count(),
+        }
+    }
+
+    /// Either the word as typed, or its letters near each other in the title
+    /// or at the start of the title's words.
+    fn is_close_match(&self, text: Utf32Str, title_length: usize, matcher: &mut Matcher) -> bool {
+        if self.exact.score(text, matcher).is_some() {
+            return true;
+        }
+        let title = text.slice(..title_length.min(text.len()));
+        let mut positions = Vec::with_capacity(self.length);
+        if self.fuzzy.indices(title, matcher, &mut positions).is_none() {
+            return false;
+        }
+        let (Some(first), Some(last)) = (positions.first(), positions.last()) else {
+            return true;
+        };
+        if (last - first) as usize <= self.length * 2 {
+            return true;
+        }
+        positions.iter().enumerate().all(|(index, &position)| {
+            let continues = index > 0 && positions[index - 1] + 1 == position;
+            continues || starts_word(title, position)
+        })
+    }
+}
+
+fn starts_word(text: Utf32Str, position: u32) -> bool {
+    let Some(before) = position.checked_sub(1) else {
+        return true;
+    };
+    let (before, letter) = (text.get(before), text.get(position));
+    !before.is_alphanumeric()
+        || before.is_lowercase() && letter.is_uppercase()
+        || before.is_numeric() != letter.is_numeric()
 }
 
 impl Default for SearchEngine {
@@ -188,6 +270,46 @@ mod tests {
         ]);
         assert_eq!(ids(&engine.search("studio", 10)), ["1"]);
         assert_eq!(ids(&engine.search("cmd.exe", 10)), ["2"]);
+    }
+
+    #[test]
+    fn scattered_letters_are_no_match() {
+        let mut engine = SearchEngine::new();
+        engine.set_items([
+            entry(
+                "cv",
+                "Technical_CV.pdf",
+                "D:\\Data\\yearly tests\\until\\drafts",
+            ),
+            entry(
+                "state",
+                "academy_book_states.sii",
+                "D:\\days\\till\\units\\e\\s\\day",
+            ),
+            entry("code", "Visual Studio Code", ""),
+            entry("fox", "Firefox", ""),
+            entry("notes", "MeetingNotes.txt", "D:\\Work\\2026"),
+        ]);
+        assert!(engine.search("days till tuesday", 10).is_empty());
+        for (query, expected) in [
+            ("vsc", "code"),
+            ("vscode", "code"),
+            ("studo", "code"),
+            ("ffox", "fox"),
+            ("mnotes", "notes"),
+            ("notes work", "notes"),
+            ("academy states", "state"),
+        ] {
+            assert_eq!(ids(&engine.search(query, 10)), [expected], "{query}");
+        }
+    }
+
+    #[test]
+    fn poor_matches_do_not_use_up_the_results() {
+        let mut engine = SearchEngine::new();
+        let scattered = (0..50).map(|i| entry(&i.to_string(), "rxaexapxaoxarxaxt", ""));
+        engine.set_items(scattered.chain([entry("good", "a long name with report", "")]));
+        assert_eq!(ids(&engine.search("report", 3)), ["good"]);
     }
 
     #[test]
