@@ -7,7 +7,8 @@
 
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
-    CommandProvider, FileSearchApi, ItemDetail, PageAction, StorageApi, WindowsApi,
+    CommandProvider, FileSearchApi, ItemDetail, PageAction, PluginManifest, SettingsApi,
+    StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -19,14 +20,16 @@ mod error;
 pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
+mod settings;
 
 pub use diagnostic::{DiagnosticProvider, DiagnosticStat};
 pub use error::CoreError;
 pub use placeholder::{PlaceholderContext, PlaceholderResolver};
 pub use plugin_registry::{FallbackEntry, PluginRegistry, RegisteredPlugin, RegisteredWidget};
+pub use settings::PluginSettings;
 
 /// A command whose title only matches in part must not displace the best apps.
-const PARTIAL_VIEW_MATCH_POSITION: usize = 3;
+const PARTIAL_COMMAND_POSITION: usize = 3;
 
 /// A page opened by a `ListView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,10 +55,12 @@ pub struct HostServices {
     pub storage: Arc<dyn StorageApi>,
     pub exchange_rates: Arc<ExchangeRates>,
     pub clipboard_history: Arc<ClipboardHistory>,
+    pub settings: Arc<dyn SettingsApi>,
 }
 
 pub struct LauncherCore {
     registry: PluginRegistry,
+    settings: Arc<dyn SettingsApi>,
 }
 
 impl LauncherCore {
@@ -69,6 +74,7 @@ impl LauncherCore {
             storage,
             exchange_rates,
             clipboard_history,
+            settings,
         } = services;
         let mut registry = PluginRegistry::new();
 
@@ -89,8 +95,10 @@ impl LauncherCore {
         );
 
         let web_manifest = plugins::web_searches::manifest();
-        let web_plugin =
-            plugins::web_searches::WebSearchesPlugin::new(move |url| browser.open_url(url));
+        let web_plugin = plugins::web_searches::WebSearchesPlugin::new(
+            PluginSettings::new(settings.clone(), &web_manifest),
+            move |url| browser.open_url(url),
+        );
         registry.register(web_manifest, Box::new(web_plugin));
 
         let file_manifest = plugins::file_search::manifest();
@@ -102,12 +110,18 @@ impl LauncherCore {
             Box::new(plugins::windows::WindowsPlugin::new(windows)),
         );
 
+        registry.register(
+            plugins::system::manifest(),
+            Box::new(plugins::system::SystemPlugin),
+        );
+
         let history = Arc::new(History::open(storage));
-        let mut core = Self { registry };
+        let mut core = Self { registry, settings };
         core.register_with_widget(
             plugins::calculator::manifest(),
             Box::new(CalculatorPlugin::new(history.clone(), clipboard)),
             RegisteredWidget {
+                plugin_id: plugins::calculator::manifest().id,
                 mode: api::WidgetMode::Sync,
                 source: api::PluginSource::Builtin,
                 keywords: Vec::new(),
@@ -140,20 +154,23 @@ impl LauncherCore {
             if remaining == 0 {
                 break;
             }
+            if !self.is_enabled(&plugin.manifest.id) {
+                continue;
+            }
             let mut cmds = plugin.provider.query(text, remaining);
             commands.append(&mut cmds);
         }
-        for view in self.list_views() {
-            let position = match view_match(&view.title, text) {
-                Some(ViewMatch::Title) => 0,
-                Some(ViewMatch::Partial) => PARTIAL_VIEW_MATCH_POSITION.min(commands.len()),
+        for command in self.root_commands() {
+            let position = match command_match(&command, text) {
+                Some(CommandMatch::Full) => 0,
+                Some(CommandMatch::Partial) => PARTIAL_COMMAND_POSITION.min(commands.len()),
                 None => continue,
             };
             commands.insert(
                 position,
                 Command {
-                    id: view.item_id(),
-                    title: view.title,
+                    id: command.view.item_id(),
+                    title: command.view.title,
                     subtitle: "Command".to_string(),
                     icon: None,
                     keywords: Vec::new(),
@@ -162,29 +179,58 @@ impl LauncherCore {
                 },
             );
         }
+        if commands.is_empty() && !text.trim().is_empty() {
+            let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
+            commands.extend(enabled.flat_map(|plugin| plugin.provider.fallbacks(text)));
+        }
         commands.truncate(max_results);
         commands
     }
 
-    fn list_views(&self) -> impl Iterator<Item = ListView> {
+    fn is_enabled(&self, plugin_id: &str) -> bool {
+        self.manifest(plugin_id)
+            .is_none_or(|manifest| self.settings_of(manifest).is_enabled())
+    }
+
+    #[must_use]
+    pub fn manifest(&self, plugin_id: &str) -> Option<&PluginManifest> {
+        let mut plugins = self.registry.plugins().iter();
+        plugins
+            .find(|plugin| plugin.manifest.id == plugin_id)
+            .map(|plugin| &plugin.manifest)
+    }
+
+    #[must_use]
+    pub fn settings_of(&self, manifest: &PluginManifest) -> PluginSettings {
+        PluginSettings::new(self.settings.clone(), manifest)
+    }
+
+    /// Commands listed by name: those that open a page or act right away.
+    fn root_commands(&self) -> impl Iterator<Item = RootCommand> {
         self.registry.plugins().iter().flat_map(|plugin| {
-            plugin
-                .manifest
-                .commands
-                .iter()
-                .filter(|command| command.mode == CommandMode::ListView)
-                .map(|command| ListView {
-                    plugin_id: plugin.manifest.id.clone(),
-                    command_id: command.id.clone(),
-                    title: command.title.clone(),
+            let settings = self.settings_of(&plugin.manifest);
+            plugin.manifest.commands.iter().filter_map(move |command| {
+                let is_page = command.mode == CommandMode::ListView;
+                let is_listed = is_page || command.mode == CommandMode::NoView;
+                (is_listed && settings.is_command_enabled(&command.id)).then(|| RootCommand {
+                    alias: settings.alias(&command.id),
+                    is_page,
+                    view: ListView {
+                        plugin_id: plugin.manifest.id.clone(),
+                        command_id: command.id.clone(),
+                        title: command.title.clone(),
+                    },
                 })
+            })
         })
     }
 
     /// The page that a root item opens, if it opens one instead of running.
     #[must_use]
     pub fn list_view(&self, item_id: &str) -> Option<ListView> {
-        self.list_views().find(|view| view.item_id() == item_id)
+        self.root_commands()
+            .find(|command| command.is_page && command.view.item_id() == item_id)
+            .map(|command| command.view)
     }
 
     #[must_use]
@@ -310,7 +356,8 @@ impl LauncherCore {
     /// Tier 1 sync widget (UI thread, <1 ms).
     #[must_use]
     pub fn widget_sync(&self, query: &str) -> Option<api::WidgetDescriptor> {
-        self.registry.evaluate_widget_sync(query)
+        self.registry
+            .evaluate_widget_sync_where(query, |plugin_id| self.is_enabled(plugin_id))
     }
 
     pub fn widget_action_ran(&self, query: &str, action_id: &str) {
@@ -324,29 +371,35 @@ impl LauncherCore {
     }
 }
 
-enum ViewMatch {
-    Title,
+struct RootCommand {
+    view: ListView,
+    alias: String,
+    is_page: bool,
+}
+
+enum CommandMatch {
+    Full,
     Partial,
 }
 
-fn view_match(title: &str, query: &str) -> Option<ViewMatch> {
-    let title = title.to_lowercase();
+fn command_match(command: &RootCommand, query: &str) -> Option<CommandMatch> {
+    let title = command.view.title.to_lowercase();
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return None;
     }
-    if title.starts_with(&query) {
-        return Some(ViewMatch::Title);
+    if title.starts_with(&query) || command.alias.to_lowercase() == query {
+        return Some(CommandMatch::Full);
     }
     query
         .split_whitespace()
         .all(|word| title.split_whitespace().any(|part| part.starts_with(word)))
-        .then_some(ViewMatch::Partial)
+        .then_some(CommandMatch::Partial)
 }
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use api::{ApiError, ClipboardApi, ClipboardContent, StorageApi};
+    use api::{ApiError, ClipboardApi, ClipboardContent, SettingsApi, StorageApi};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -364,6 +417,28 @@ pub(crate) mod test_support {
     }
 
     #[derive(Default)]
+    pub struct MemorySettings(Mutex<HashMap<(String, String), serde_json::Value>>);
+    impl MemorySettings {
+        pub fn is_empty(&self) -> bool {
+            self.0.lock().unwrap().is_empty()
+        }
+    }
+    impl SettingsApi for MemorySettings {
+        fn value(&self, section: &str, key: &str) -> Option<serde_json::Value> {
+            let key = (section.to_string(), key.to_string());
+            self.0.lock().unwrap().get(&key).cloned()
+        }
+        fn set_value(&self, section: &str, key: &str, value: Option<serde_json::Value>) {
+            let key = (section.to_string(), key.to_string());
+            let mut values = self.0.lock().unwrap();
+            match value {
+                Some(value) => values.insert(key, value),
+                None => values.remove(&key),
+            };
+        }
+    }
+
+    #[derive(Default)]
     pub struct MemoryClipboard(pub RefCell<Vec<ClipboardContent>>);
     impl ClipboardApi for MemoryClipboard {
         fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError> {
@@ -376,7 +451,8 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemoryClipboard, MemoryStorage};
+    use crate::test_support::{MemoryClipboard, MemorySettings, MemoryStorage};
+    use serde_json::json;
     use std::cell::RefCell;
 
     #[derive(Default)]
@@ -417,6 +493,7 @@ mod tests {
             storage: Arc::new(MemoryStorage::default()),
             exchange_rates: Arc::default(),
             clipboard_history: Arc::default(),
+            settings: Arc::new(MemorySettings::default()),
         }
     }
 
@@ -433,7 +510,7 @@ mod tests {
         let core = core();
         assert_eq!(titles(&core.query("swi", 10)), ["Switch Windows"]);
         assert_eq!(titles(&core.query("windows", 10)), ["Switch Windows"]);
-        assert!(core.query("indows", 10).is_empty());
+        assert!(!titles(&core.query("indows", 10)).contains(&"Switch Windows"));
         assert!(!titles(&core.query("", 10)).contains(&"Switch Windows"));
     }
 
@@ -501,6 +578,47 @@ mod tests {
     }
 
     #[test]
+    fn settings_hide_plugins_and_commands_and_apply_aliases() {
+        let settings = Arc::new(MemorySettings::default());
+        let core = LauncherCore::new(HostServices {
+            settings: settings.clone(),
+            ..services()
+        });
+        let set = |plugin: &str, key: &str, value| settings.set_value(plugin, key, Some(value));
+
+        set("lumos.windows", "aliases", json!({"switch-windows": "win"}));
+        assert_eq!(core.query("win", 10)[0].title, "Switch Windows");
+        set(
+            "lumos.windows",
+            "disabled_commands",
+            json!(["switch-windows"]),
+        );
+        assert!(!titles(&core.query("win", 10)).contains(&"Switch Windows"));
+
+        set("lumos.applications", "enabled", json!(false));
+        assert!(!titles(&core.query("win", 10)).contains(&"App 0"));
+
+        assert!(core.widget_sync("2+2").is_some());
+        set("lumos.calculator", "enabled", json!(false));
+        assert!(core.widget_sync("2+2").is_none());
+        assert!(
+            core.query("calculator history", 10)
+                .iter()
+                .all(|c| c.title != "Calculator History")
+        );
+    }
+
+    #[test]
+    fn offers_web_searches_when_nothing_matches() {
+        let results = core().query("zzz unmatched", 10);
+        assert_eq!(titles(&results), ["Google Search", "Bing", "DuckDuckGo"]);
+        assert_eq!(
+            results[0].section.as_deref(),
+            Some("Use \"zzz unmatched\" with")
+        );
+    }
+
+    #[test]
     fn ordinary_items_do_not_open_a_page() {
         assert!(core().list_view("app-1").is_none());
     }
@@ -553,6 +671,9 @@ mod tests {
         }
         fn open_file(&self, _path: &str) -> Result<(), ApiError> {
             Ok(())
+        }
+        fn indexed_file_count(&self) -> usize {
+            0
         }
     }
 

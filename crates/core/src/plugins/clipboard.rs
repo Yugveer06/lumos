@@ -6,9 +6,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::plugins::plugin_manifest_from_toml;
+use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, BrowserApi, ClipboardApi, ClipboardContent, Command, CommandProvider,
-    ItemDetail, MetadataItem, PageAction, PluginManifest, Preview,
+    ItemDetail, MetadataItem, PageAction, PluginManifest, Preview, SettingsApi,
 };
 pub use history::ClipboardHistory;
 use history::{Entry, Kind};
@@ -25,6 +26,46 @@ const MAX_PREVIEW_CHARS: usize = 5000;
 #[must_use]
 pub fn manifest() -> PluginManifest {
     plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded clipboard/plugin.toml is invalid")
+}
+
+/// Applies the user's settings to everything the host sees being copied.
+pub struct ClipboardRecorder {
+    history: Arc<ClipboardHistory>,
+    settings: PluginSettings,
+}
+
+impl ClipboardRecorder {
+    #[must_use]
+    pub fn new(history: Arc<ClipboardHistory>, settings: Arc<dyn SettingsApi>) -> Self {
+        Self {
+            history,
+            settings: PluginSettings::new(settings, &manifest()),
+        }
+    }
+
+    pub fn copied(&self, content: ClipboardContent, source: Option<String>) {
+        if !self.settings.is_enabled() || self.is_ignored(source.as_deref()) {
+            return;
+        }
+        let max_entries = self.settings.text("max_entries").parse();
+        self.history.record(
+            content,
+            source,
+            ZonedDateTime::now(),
+            max_entries.unwrap_or(history::DEFAULT_MAX_ENTRIES),
+        );
+    }
+
+    fn is_ignored(&self, source: Option<&str>) -> bool {
+        let Some(source) = source else {
+            return false;
+        };
+        self.settings.list("ignored_apps").iter().any(|app| {
+            let app = app.trim();
+            let app = app.strip_suffix(".exe").unwrap_or(app);
+            app.eq_ignore_ascii_case(source)
+        })
+    }
 }
 
 pub struct ClipboardPlugin {
@@ -289,7 +330,7 @@ mod tests {
         let history = Arc::new(ClipboardHistory::default());
         for content in contents {
             let source = Some("Editor".to_string());
-            history.record(content.clone(), source, ZonedDateTime::now());
+            history.record(content.clone(), source, ZonedDateTime::now(), 200);
         }
         let clipboard = Rc::new(MemoryClipboard::default());
         let browser = Rc::new(Browser::default());
@@ -416,6 +457,37 @@ mod tests {
         assert!(run(&id, "paste").is_err());
         assert_eq!(run(&page.only_id(2), "clear").unwrap(), AfterAction::Reload);
         assert!(page.titles(0).is_empty());
+    }
+
+    #[test]
+    fn recording_follows_the_settings() {
+        use crate::test_support::MemorySettings;
+        use serde_json::json;
+
+        let store = Arc::new(MemorySettings::default());
+        let history = Arc::new(ClipboardHistory::default());
+        let recorder = ClipboardRecorder::new(history.clone(), store.clone());
+        let copy = |text: &str, app: &str| {
+            recorder.copied(ClipboardContent::Text(text.into()), Some(app.into()));
+        };
+        let count = || history.matching("", |_| true, usize::MAX).len();
+        let set = |key: &str, value| store.set_value("lumos.clipboard", key, Some(value));
+
+        set("ignored_apps", json!(["keepass.exe"]));
+        copy("secret", "KeePass");
+        assert_eq!(count(), 0);
+        copy("note", "KeePassHelper");
+        assert_eq!(count(), 1);
+
+        set("max_entries", json!("50"));
+        for number in 0..60 {
+            copy(&number.to_string(), "Editor");
+        }
+        assert_eq!(count(), 50);
+
+        set("enabled", json!(false));
+        copy("after disabling", "Editor");
+        assert!(history.matching("disabling", |_| true, 1).is_empty());
     }
 
     #[test]

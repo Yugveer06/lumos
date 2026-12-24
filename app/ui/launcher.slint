@@ -1,5 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
+export { SettingsWindow } from "settings.slint";
 import { DragHandle } from "components/Header.slint";
 import { Input } from "components/Input.slint";
 import { ListItem } from "components/ListItem.slint";
@@ -83,6 +84,7 @@ export component LauncherWindow inherits Window {
     callback drag-window();
 
     callback open-lumos-popover();
+    callback open-settings();
     callback open-actions-popover();
     callback popover-action-triggered(int, string);
     callback popover-search-changed(int, string);
@@ -144,6 +146,9 @@ export component LauncherWindow inherits Window {
                 } else {
                     root.open-actions-popover();
                 }
+                return accept;
+            } else if (event.modifiers.control && event.text == ",") {
+                root.open-settings();
                 return accept;
             } else if (event.text == Key.Escape) {
                 if (root.popover-open) {

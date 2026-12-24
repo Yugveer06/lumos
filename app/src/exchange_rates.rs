@@ -10,15 +10,24 @@ const FEED_URL: &str =
 const FEED_KEY: &str = "exchange-rates";
 const FETCHED_AT_KEY: &str = "exchange-rates-fetched-at";
 const REFRESH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const DISABLED_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-pub fn keep_current(rates: Arc<ExchangeRates>, storage: Arc<FileStorage>) {
+pub fn keep_current(
+    rates: Arc<ExchangeRates>,
+    storage: Arc<FileStorage>,
+    is_enabled: impl Fn() -> bool + Send + 'static,
+) {
     std::thread::spawn(move || {
         let stored = storage.load(FEED_KEY).is_some_and(|feed| rates.load(&feed));
         if stored && let Some(age) = age_of_stored_feed(&storage) {
             std::thread::sleep(REFRESH_INTERVAL.saturating_sub(age));
         }
         loop {
+            if !is_enabled() {
+                std::thread::sleep(DISABLED_CHECK_INTERVAL);
+                continue;
+            }
             let wait = match fetch(&rates, &storage) {
                 Ok(()) => REFRESH_INTERVAL,
                 Err(e) => {

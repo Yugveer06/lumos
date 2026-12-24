@@ -68,6 +68,34 @@ pub fn register_hotkey(
         .map(|(id, thread_id)| HotkeyHandle::new(id, thread_id, thread))
 }
 
+/// Keys held down as of the message being handled: the modifiers in the order
+/// shortcuts name them, and the letter or digit.
+///
+/// Text input cannot tell: Ctrl+Alt doubles as `AltGr`, which hides both and
+/// types another character, and Shift turns digits into symbols.
+pub fn held_keys() -> (Vec<&'static str>, Option<char>) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    // SAFETY: Plain query of this thread's keyboard state.
+    let is_held = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+    let modifiers = [
+        ("Ctrl", is_held(VK_CONTROL)),
+        ("Alt", is_held(VK_MENU)),
+        ("Shift", is_held(VK_SHIFT)),
+        ("Win", is_held(VK_LWIN) || is_held(VK_RWIN)),
+    ];
+    // Virtual-key codes of letters and digits equal their ASCII characters.
+    let character = (b'0'..=b'9')
+        .chain(b'A'..=b'Z')
+        .find(|key| is_held(u16::from(*key)));
+    let held = modifiers.into_iter().filter(|(_, is_held)| *is_held);
+    (
+        held.map(|(name, _)| name).collect(),
+        character.map(char::from),
+    )
+}
+
 fn parse_hotkey_string(s: &str) -> Result<(u32, u32), String> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MOD_WIN, VK_BACK, VK_DELETE, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7,

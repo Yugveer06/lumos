@@ -221,6 +221,31 @@ pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformErro
     Ok(())
 }
 
+/// Restore a minimized window and give it focus.
+pub fn bring_to_front(handle: RawWindowHandle) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    if let Ok(hwnd) = hwnd_from(handle) {
+        // SAFETY: Accepts any window handle.
+        unsafe { SetForegroundWindow(hwnd) };
+    }
+}
+
+pub fn use_dark_title_bar(handle: RawWindowHandle) {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    let enabled: i32 = 1;
+    if let Ok(hwnd) = hwnd_from(handle) {
+        // SAFETY: The attribute is a BOOL, passed as a live i32 of matching size.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const enabled).cast(),
+                size_of::<i32>() as u32,
+            )
+        };
+    }
+}
+
 /// Hide the window from the taskbar.
 pub fn hide_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};

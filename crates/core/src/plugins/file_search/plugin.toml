@@ -22,3 +22,27 @@ title = "Search Files"
 description = "Open file search list view"
 mode = "ListView"
 icon = "file"
+
+[settings]
+has_reset = true
+
+[[settings.fields]]
+key = "folders"
+type = "PathList"
+label = "Folders"
+description = "Files in these folders and their subfolders are searchable"
+default = []
+
+[[settings.fields]]
+key = "ignored_names"
+type = "StringList"
+label = "Ignored Folder Names"
+description = "Folders with these names are skipped wherever they are"
+default = ["node_modules", "site-packages", "__pycache__", "Cache", "Code Cache", "GPUCache", "Service Worker", "Local Storage", "IndexedDB", "target"]
+
+[[settings.fields]]
+key = "include_hidden"
+type = "Boolean"
+label = "Include Hidden Folders"
+description = "Also index hidden folders and those starting with a dot"
+default = false

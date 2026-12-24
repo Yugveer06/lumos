@@ -4,7 +4,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::plugins::plugin_manifest_from_toml;
-use api::{ApiError, Command, FileSearchApi, PluginManifest};
+use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest};
 
 pub const MANIFEST_TOML: &str = include_str!("file_search/plugin.toml");
 
@@ -59,6 +59,13 @@ impl api::CommandProvider for FileSearchPlugin {
         max_results: usize,
     ) -> Vec<Command> {
         self.query(text, max_results)
+    }
+
+    fn statistics(&self) -> Vec<MetadataItem> {
+        vec![MetadataItem {
+            label: "Indexed Files".to_string(),
+            value: self.runtime.indexed_file_count().to_string(),
+        }]
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {

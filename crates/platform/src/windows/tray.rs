@@ -17,7 +17,7 @@ pub struct SystemTrayIcon {
 }
 
 impl SystemTrayIcon {
-    pub fn create(handle: RawWindowHandle) -> Result<Self, PlatformError> {
+    pub fn create(handle: RawWindowHandle, tip: &str) -> Result<Self, PlatformError> {
         let hwnd = match handle {
             RawWindowHandle::Win32(h) => h.hwnd.get() as HWND,
             _ => return Err(PlatformError::UnsupportedWindowHandle),
@@ -35,7 +35,6 @@ impl SystemTrayIcon {
             nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
         }
 
-        let tip = "Lumos (Alt+Space)";
         let tip_wide: Vec<u16> = std::ffi::OsStr::new(tip)
             .encode_wide()
             .chain(std::iter::once(0))

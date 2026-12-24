@@ -3,15 +3,18 @@
 slint::include_modules!();
 
 mod exchange_rates;
+mod hotkeys;
 mod page;
+mod settings_window;
 
-use api::{ActionTarget, WidgetAction, WidgetDescriptor, WidgetLayout};
+use api::{ActionTarget, SettingsApi, WidgetAction, WidgetDescriptor, WidgetLayout};
+use hotkeys::Hotkeys;
 use launcher::plugins::calculator::ExchangeRates;
-use launcher::plugins::clipboard::ClipboardHistory;
-use launcher::{HostServices, LauncherCore, ListView};
+use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
+use launcher::{HostServices, LauncherCore, ListView, PluginSettings};
 use platform::PlatformServices;
 use raw_window_handle::HasWindowHandle;
-use runtime::{FileStorage, LumosRuntime};
+use runtime::{FileSelection, FileStorage, LumosRuntime, SettingsFile};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,6 +38,8 @@ thread_local! {
     static ICON_TX: RefCell<Option<Sender<PathBuf>>> = const { RefCell::new(None) };
     static UNFILTERED_POPOVER_ITEMS: RefCell<Vec<PopoverItem>> = const { RefCell::new(Vec::new()) };
     static POPOVER_ACTION_SOURCE: RefCell<Option<PopoverActionSource>> = const { RefCell::new(None) };
+    static HOTKEYS: RefCell<Option<Rc<Hotkeys>>> = const { RefCell::new(None) };
+    static SETTINGS: RefCell<Option<Arc<dyn SettingsApi>>> = const { RefCell::new(None) };
     static OPEN_PAGES: RefCell<Vec<OpenPage>> = const { RefCell::new(Vec::new()) };
     static ACTIVE_WIDGET: RefCell<Option<WidgetDescriptor>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
@@ -149,6 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let storage = Arc::new(FileStorage::open_default());
     let rates = Arc::new(ExchangeRates::default());
     let clipboard_history = Arc::new(ClipboardHistory::default());
+    let settings: Arc<dyn SettingsApi> = Arc::new(SettingsFile::open_default());
     let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
         applications: runtime.clone(),
         file_search: runtime.clone(),
@@ -158,55 +164,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage: storage.clone(),
         exchange_rates: rates.clone(),
         clipboard_history: clipboard_history.clone(),
+        settings: settings.clone(),
     })));
-    runtime.watch_clipboard(move |content, source| {
-        clipboard_history.record(content, source, jiff::ZonedDateTime::now());
+    let recorder = ClipboardRecorder::new(clipboard_history, settings.clone());
+    runtime.watch_clipboard(move |content, source| recorder.copied(content, source));
+    let calculator = launcher::plugins::calculator::manifest();
+    let calculator = PluginSettings::new(settings.clone(), &calculator);
+    exchange_rates::keep_current(rates, storage, move || {
+        calculator.is_enabled() && calculator.boolean("update_exchange_rates")
     });
-    exchange_rates::keep_current(rates, storage);
     CORE_STATE.set(Some(core.clone()));
     RUNTIME_STATE.set(Some(runtime.clone()));
 
     let window = LauncherWindow::new()?;
 
-    // Re-discover applications asynchronously: the Start Menu crawl and COM
-    // `.lnk` resolution must not block startup (plan §9 async discovery,
-    // §11 cold-start target). The worker sends the result over the channel;
-    // a waiter thread marshals it back onto the UI thread via
-    // `invoke_from_event_loop`, where the drain applies it (reading the
-    // UI-thread thread-locals) and refreshes the results.
-    let discovery_rx = runtime.refresh_async();
-    let window_weak_drain = window.as_weak();
-    std::thread::spawn(move || {
-        let Ok(apps) = discovery_rx.recv() else {
-            return;
-        };
-        let window_weak = window_weak_drain;
-        let _ = slint::invoke_from_event_loop(move || {
-            drain_discovery(&window_weak, &apps);
-        });
-    });
-
-    // Kick off the background file crawl (Documents/Desktop/Downloads). The
-    // crawl runs on the indexer's worker thread; the palette is usable
-    // immediately and file results appear as the crawl completes.
-    if let Some(crawl_rx) = runtime.crawl_user_files_async() {
-        // Wait off-thread for the crawl (never block the UI thread), then
-        // reload the fuzzy file engine on the UI thread via
-        // invoke_from_event_loop (thread-locals are not shared across
-        // threads, matching the drain_discovery pattern).
-        std::thread::spawn(move || {
-            if !crawl_rx.iter().fold(false, |any, changed| any | changed) {
-                return;
-            }
-            let _ = slint::invoke_from_event_loop(move || {
-                RUNTIME_STATE.with(|runtime_cell| {
-                    if let Some(runtime) = runtime_cell.borrow().as_ref() {
-                        runtime.warm_file_search();
-                    }
-                });
-            });
-        });
-    }
+    rediscover_applications(&runtime, &window);
+    refresh_file_index(&runtime, &core.borrow());
 
     // Single runtime-owned platform instance (plan §3.2, §4 bootstrap
     // exception: host-level window lifecycle and hotkey concerns).
@@ -223,13 +196,117 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Set up window callbacks and register activation hotkey.
     setup_window_callbacks(&window, &core, &platform, &is_visible);
-    let _hotkey_handle = register_activation_hotkey(&platform, window.as_weak(), &is_visible);
+    let hotkeys = Rc::new(Hotkeys::new(
+        platform.clone(),
+        settings.clone(),
+        core.clone(),
+        window.as_weak(),
+        is_visible.clone(),
+    ));
+    hotkeys.reload();
+    println!("Lumos is running. Shortcut: {}", hotkeys.palette_hotkey());
+    HOTKEYS.set(Some(hotkeys));
+    SETTINGS.set(Some(settings));
 
     slint::run_event_loop_until_quit()?;
     #[cfg(target_os = "windows")]
     TRAY_ICON.take();
     check_and_spawn_updater_helper_on_exit();
     Ok(())
+}
+
+/// Index what the user wants to find, then reload the search engine if the
+/// files changed. The crawl never blocks the UI thread.
+fn refresh_file_index(runtime: &LumosRuntime, core: &LauncherCore) {
+    let Some(manifest) = core.manifest("lumos.file-search") else {
+        return;
+    };
+    let settings = core.settings_of(manifest);
+    if !settings.is_enabled() {
+        return;
+    }
+    let selection = FileSelection {
+        folders: settings.list("folders").iter().map(PathBuf::from).collect(),
+        ignored_names: settings.list("ignored_names"),
+        include_hidden: settings.boolean("include_hidden"),
+    };
+    let Some(changes) = runtime.crawl_files_async(selection) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        if !changes.iter().fold(false, |any, changed| any | changed) {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(runtime) = RUNTIME_STATE.with_borrow(Clone::clone) {
+                runtime.warm_file_search();
+                settings_window::refresh();
+            }
+        });
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn set_tray_icon(window: &LauncherWindow, shown: bool) {
+    TRAY_ICON.take();
+    if !shown {
+        return;
+    }
+    let window_handle = window.window().window_handle();
+    let Ok(handle) = window_handle.window_handle() else {
+        return;
+    };
+    match platform::windows::tray::SystemTrayIcon::create(handle.as_raw(), "Lumos") {
+        Ok(icon) => TRAY_ICON.set(Some(icon)),
+        Err(e) => eprintln!("Failed to create tray icon: {e}"),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_tray_icon(_window: &LauncherWindow, _shown: bool) {}
+
+fn open_settings(window: &LauncherWindow) {
+    let (Some(core), Some(runtime), Some(hotkeys), Some(settings)) = (
+        CORE_STATE.with_borrow(Clone::clone),
+        RUNTIME_STATE.with_borrow(Clone::clone),
+        HOTKEYS.with_borrow(Clone::clone),
+        SETTINGS.with_borrow(Clone::clone),
+    ) else {
+        return;
+    };
+    let weak = window.as_weak();
+    let opened = settings_window::open(move || settings_window::Host {
+        core: core.clone(),
+        runtime: runtime.clone(),
+        settings,
+        hotkeys,
+        set_tray_icon: Box::new(move |shown| {
+            if let Some(window) = weak.upgrade() {
+                set_tray_icon(&window, shown);
+            }
+        }),
+        refresh_files: Box::new(move || refresh_file_index(&runtime, &core.borrow())),
+    });
+    if let Err(e) = opened {
+        eprintln!("Failed to open settings: {e}");
+    }
+}
+
+/// Asks GitHub on a background thread; `on_done` runs on the UI thread.
+fn check_for_updates(on_done: impl FnOnce(String) + Send + 'static) {
+    std::thread::spawn(move || {
+        let version = env!("CARGO_PKG_VERSION");
+        let channel = updater::Channel::for_version(version);
+        let result = match updater::UpdateChecker::new(updater::REPOSITORY, channel, version) {
+            Ok(checker) => match checker.check_for_updates() {
+                Ok(Some(release)) => format!("Update available: {}", release.tag_name),
+                Ok(None) => format!("Lumos v{version} is up to date"),
+                Err(e) => format!("Update check error: {e}"),
+            },
+            Err(e) => format!("Init error: {e}"),
+        };
+        let _ = slint::invoke_from_event_loop(move || on_done(result));
+    });
 }
 
 fn init_updater() {
@@ -320,6 +397,18 @@ fn check_and_spawn_updater_helper_on_exit() {
         .arg(pid.to_string())
         .arg("--launch")
         .spawn();
+}
+
+/// Crawling the Start Menu and resolving shortcuts is too slow for the UI
+/// thread; only the result is applied there.
+fn rediscover_applications(runtime: &LumosRuntime, window: &LauncherWindow) {
+    let discovered = runtime.refresh_async();
+    let window = window.as_weak();
+    std::thread::spawn(move || {
+        if let Ok(apps) = discovered.recv() {
+            let _ = slint::invoke_from_event_loop(move || drain_discovery(&window, &apps));
+        }
+    });
 }
 
 fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInfo]) {
@@ -434,9 +523,9 @@ fn setup_backdrop_and_handlers(
                 if let Err(e) = realize_hidden_window(&w, handle.as_raw()) {
                     eprintln!("Failed to prepare window: {e}");
                 }
-                match platform::windows::tray::SystemTrayIcon::create(handle.as_raw()) {
-                    Ok(icon) => TRAY_ICON.set(Some(icon)),
-                    Err(e) => eprintln!("Failed to create tray icon: {e}"),
+                let settings = SETTINGS.with_borrow(Clone::clone);
+                if settings.is_none_or(|s| settings_window::shows_tray_icon(s.as_ref())) {
+                    set_tray_icon(&w, true);
                 }
             }
 
@@ -631,11 +720,18 @@ fn handle_open_lumos_popover(window: &LauncherWindow) {
     let current_version = env!("CARGO_PKG_VERSION");
     let items = vec![
         PopoverItem {
+            id: SharedString::from("settings"),
+            title: SharedString::from("Settings"),
+            shortcut: SharedString::from("Ctrl ,"),
+            shortcut_keys: parse_shortcut_keys("Ctrl ,"),
+            ..PopoverItem::default()
+        },
+        PopoverItem {
             id: SharedString::from("check-updates"),
             title: SharedString::from("Check for Updates"),
             subtitle: SharedString::from("Poll latest release on GitHub"),
-            shortcut: SharedString::from("Enter"),
-            shortcut_keys: parse_shortcut_keys("Enter"),
+            shortcut: SharedString::default(),
+            shortcut_keys: ModelRc::default(),
             has_icon: false,
             icon: Image::default(),
         },
@@ -693,6 +789,9 @@ fn activate_item(
     title: &str,
 ) {
     let page = current_page();
+    if page.is_none() && run_host_command(window, is_visible, id) {
+        return;
+    }
     if page.is_none()
         && let Some(view) = core.borrow().list_view(id)
     {
@@ -724,6 +823,28 @@ fn activate_item(
         eprintln!("Failed to run {title}: {e}");
     }
     hide_window(window, is_visible);
+}
+
+/// Commands that concern the application itself rather than a plugin.
+fn run_host_command(window: &LauncherWindow, is_visible: &AtomicBool, id: &str) -> bool {
+    match id {
+        "lumos.system/settings" => {
+            hide_window(window, is_visible);
+            open_settings(window);
+        }
+        "lumos.system/quit" => {
+            hide_window(window, is_visible);
+            let _ = slint::quit_event_loop();
+        }
+        "lumos.applications/reindex-applications" => {
+            hide_window(window, is_visible);
+            if let Some(runtime) = RUNTIME_STATE.with_borrow(Clone::clone) {
+                rediscover_applications(&runtime, window);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn current_page() -> Option<ListView> {
@@ -915,30 +1036,18 @@ fn handle_popover_action_triggered(
         match action_id {
             "check-updates" => {
                 let window_weak = window.as_weak();
-                std::thread::spawn(move || {
-                    let version = env!("CARGO_PKG_VERSION");
-                    let channel = updater::Channel::for_version(version);
-                    let repo = updater::REPOSITORY;
-                    let result = match updater::UpdateChecker::new(repo, channel, version) {
-                        Ok(checker) => match checker.check_for_updates() {
-                            Ok(Some(rel)) => format!("Update available: {}", rel.tag_name),
-                            Ok(None) => format!("Lumos v{version} is up to date"),
-                            Err(e) => format!("Update check error: {e}"),
-                        },
-                        Err(e) => format!("Init error: {e}"),
-                    };
-
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = window_weak.upgrade()
-                            && w.get_popover_open()
-                            && w.get_popover_mode() == 1
-                        {
-                            w.set_popover_header_title(SharedString::from(format!(
-                                "Lumos — {result}"
-                            )));
-                        }
-                    });
+                check_for_updates(move |result| {
+                    if let Some(w) = window_weak.upgrade()
+                        && w.get_popover_open()
+                        && w.get_popover_mode() == 1
+                    {
+                        w.set_popover_header_title(SharedString::from(format!("Lumos — {result}")));
+                    }
                 });
+            }
+            "settings" => {
+                hide_window(window, is_visible);
+                open_settings(window);
             }
             "copy-version" => {
                 let version_str = format!("Lumos v{}", env!("CARGO_PKG_VERSION"));
@@ -1009,52 +1118,6 @@ fn handle_popover_action_triggered(
                 hide_window(window, is_visible);
             }
             _ => {}
-        }
-    }
-}
-
-fn register_activation_hotkey(
-    platform: &Arc<dyn PlatformServices>,
-    window_weak: slint::Weak<LauncherWindow>,
-    is_visible: &Arc<AtomicBool>,
-) -> Option<platform::HotkeyHandle> {
-    let is_visible_hotkey = is_visible.clone();
-    let hotkey_callback = Box::new(move || {
-        let window_weak = window_weak.clone();
-        let is_visible = is_visible_hotkey.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(w) = window_weak.upgrade() {
-                let core = CORE_STATE.with(|cell| cell.borrow().clone());
-                if let Some(core) = core {
-                    if is_visible.load(Ordering::SeqCst) {
-                        hide_window(&w, &is_visible);
-                    } else {
-                        show_window(&w, &core, &is_visible);
-                    }
-                }
-            }
-        });
-    });
-
-    match platform.register_global_hotkey("Alt+Space", hotkey_callback.clone()) {
-        Ok(handle) => {
-            println!("Lumos initialized successfully! Press Alt+Space to toggle visibility.");
-            Some(handle)
-        }
-        Err(e1) => {
-            eprintln!("Alt+Space unavailable ({e1}); attempting Ctrl+Space...");
-            match platform.register_global_hotkey("Ctrl+Space", hotkey_callback) {
-                Ok(handle) => {
-                    println!(
-                        "Lumos initialized successfully! Press Ctrl+Space to toggle visibility."
-                    );
-                    Some(handle)
-                }
-                Err(e2) => {
-                    eprintln!("Failed to register hotkey (Alt+Space: {e1}, Ctrl+Space: {e2})");
-                    None
-                }
-            }
         }
     }
 }

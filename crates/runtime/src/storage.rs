@@ -4,15 +4,20 @@ use api::{ApiError, StorageApi};
 use std::fs;
 use std::path::PathBuf;
 
+/// Where Lumos keeps everything it stores.
+pub fn data_folder() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    base.join("Lumos")
+}
+
 pub struct FileStorage {
     folder: PathBuf,
 }
 
 impl FileStorage {
     pub fn open_default() -> Self {
-        let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
         Self {
-            folder: base.join("Lumos").join("storage"),
+            folder: data_folder().join("storage"),
         }
     }
 

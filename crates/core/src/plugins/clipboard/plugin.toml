@@ -15,3 +15,25 @@ title = "Clipboard History"
 description = "Find and paste what you copied"
 mode = "ListView"
 icon = "clipboard"
+
+[settings]
+has_reset = true
+
+[[settings.fields]]
+key = "max_entries"
+type = "Select"
+label = "History Size"
+description = "The oldest entries are removed first. History is cleared when Lumos closes"
+default = "200"
+options = [
+  { value = "50", label = "50 Entries" },
+  { value = "200", label = "200 Entries" },
+  { value = "1000", label = "1000 Entries" },
+]
+
+[[settings.fields]]
+key = "ignored_apps"
+type = "StringList"
+label = "Ignored Apps"
+description = "Never record what is copied from these programs, for example KeePass"
+default = []

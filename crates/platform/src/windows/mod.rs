@@ -2,6 +2,7 @@
 
 pub mod app_indexer;
 mod clipboard;
+mod desktop;
 pub mod hotkey;
 pub mod icon_extractor;
 mod open_windows;
@@ -167,6 +168,18 @@ impl PlatformServices for WindowsPlatformServices {
 
     fn watch_clipboard(&self, on_change: Box<dyn Fn(ClipboardCapture) + Send>) {
         clipboard::watch(on_change);
+    }
+
+    fn launches_at_login(&self) -> bool {
+        desktop::launches_at_login()
+    }
+
+    fn set_launch_at_login(&self, enabled: bool) -> Result<(), PlatformError> {
+        desktop::set_launch_at_login(enabled)
+    }
+
+    fn pick_folder(&self, title: &str) -> Option<PathBuf> {
+        desktop::pick_folder(title)
     }
 
     fn paste_into_active_app(&self) {

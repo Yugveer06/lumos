@@ -2,6 +2,7 @@
 
 use crate::placeholder::{PlaceholderContext, PlaceholderResolver};
 use crate::plugins::plugin_manifest_from_toml;
+use crate::settings::PluginSettings;
 use api::{ApiError, Command, PluginManifest};
 
 pub const MANIFEST_TOML: &str = include_str!("web_searches/plugin.toml");
@@ -54,18 +55,26 @@ type LaunchUrlFn = Box<dyn Fn(&str) -> Result<(), ApiError> + 'static>;
 /// `execute(&Command)` should restore stable IDs; until then treat URL-ids
 /// as opaque and never persist them as stable history keys.
 pub struct WebSearchesPlugin {
+    settings: PluginSettings,
     launch_url: LaunchUrlFn,
 }
 
 impl WebSearchesPlugin {
     #[must_use]
-    pub fn new<F>(launch_url: F) -> Self
+    pub fn new<F>(settings: PluginSettings, launch_url: F) -> Self
     where
         F: Fn(&str) -> Result<(), ApiError> + 'static,
     {
         Self {
+            settings,
             launch_url: Box::new(launch_url),
         }
+    }
+
+    fn enabled_entries(&self) -> impl Iterator<Item = &'static WebSearchEntry> {
+        ENTRIES
+            .iter()
+            .filter(|entry| self.settings.is_command_enabled(entry.id))
     }
 
     fn template_for(id: &str) -> Option<&'static str> {
@@ -101,10 +110,10 @@ impl api::CommandProvider for WebSearchesPlugin {
     }
 
     fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
-        ENTRIES
-            .iter()
+        self.enabled_entries()
             .filter_map(|entry| {
-                let terms = search_terms(entry.title, text)?;
+                let alias = self.settings.alias(entry.id);
+                let terms = search_terms(entry.title, &alias, text)?;
                 let (id, action) = if terms.is_empty() {
                     (format!("{}:{}", self.id(), entry.id), String::new())
                 } else {
@@ -122,6 +131,27 @@ impl api::CommandProvider for WebSearchesPlugin {
                 })
             })
             .take(max_results)
+            .collect()
+    }
+
+    fn fallbacks(&self, text: &str) -> Vec<Command> {
+        let preferred = self.settings.text("default_fallback");
+        let mut entries: Vec<_> = self.enabled_entries().collect();
+        entries.sort_by_key(|entry| entry.id != preferred);
+        entries
+            .into_iter()
+            .map(|entry| {
+                let url = Self::resolve(entry.template, text.trim());
+                Command {
+                    id: format!("{}:{url}", self.id()),
+                    title: entry.title.into(),
+                    subtitle: "Web Search".into(),
+                    icon: None,
+                    keywords: Vec::new(),
+                    section: Some(format!("Use \"{}\" with", text.trim())),
+                    action: url,
+                }
+            })
             .collect()
     }
 
@@ -153,24 +183,64 @@ impl api::CommandProvider for WebSearchesPlugin {
     }
 }
 
-/// What to search for when `text` addresses the engine called `title`: the
-/// words after its name, or nothing while the name is still being typed.
-fn search_terms<'a>(title: &str, text: &'a str) -> Option<&'a str> {
+/// What to search for when `text` addresses the engine by name or alias: the
+/// words after it, or nothing while the name is still being typed.
+fn search_terms<'a>(title: &str, alias: &str, text: &'a str) -> Option<&'a str> {
     let text = text.trim();
     let title = title.to_ascii_lowercase();
-    if title.starts_with(&text.to_ascii_lowercase()) {
+    let is_alias = !alias.is_empty() && text.eq_ignore_ascii_case(alias);
+    if is_alias || title.starts_with(&text.to_ascii_lowercase()) {
         return Some("");
     }
     let (first, terms) = text.split_once(char::is_whitespace)?;
     let engine = title.split_whitespace().next()?;
-    first
-        .eq_ignore_ascii_case(engine)
-        .then(|| terms.trim_start())
+    let addresses = first.eq_ignore_ascii_case(engine)
+        || (!alias.is_empty() && first.eq_ignore_ascii_case(alias));
+    addresses.then(|| terms.trim_start())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::MemorySettings;
+    use api::SettingsApi as _;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn plugin_with(
+        launch_url: impl Fn(&str) -> Result<(), ApiError> + 'static,
+    ) -> WebSearchesPlugin {
+        let settings = PluginSettings::new(Arc::new(MemorySettings::default()), &manifest());
+        WebSearchesPlugin::new(settings, launch_url)
+    }
+
+    #[test]
+    fn follows_the_settings() {
+        let store = Arc::new(MemorySettings::default());
+        let settings = PluginSettings::new(store.clone(), &manifest());
+        let plugin = WebSearchesPlugin::new(settings, |_| Ok(()));
+        let set = |key: &str, value| store.set_value("lumos.web-searches", key, Some(value));
+        let titles = |commands: Vec<Command>| -> Vec<String> {
+            commands.into_iter().map(|command| command.title).collect()
+        };
+        assert_eq!(
+            titles(plugin.fallbacks("rust")),
+            ["Google Search", "Bing", "DuckDuckGo"]
+        );
+        set("default_fallback", json!("duckduckgo"));
+        set("disabled_commands", json!(["bing"]));
+        let fallbacks = plugin.fallbacks(" rust ");
+        assert_eq!(fallbacks[0].action, "https://duckduckgo.com/?q=rust");
+        assert_eq!(titles(fallbacks), ["DuckDuckGo", "Google Search"]);
+        assert!(plugin.query("bing cats", 10).is_empty());
+
+        assert!(plugin.query("g cats", 10).is_empty());
+        set("aliases", json!({"google": "g"}));
+        assert_eq!(
+            plugin.query("g cats", 10)[0].action,
+            "https://www.google.com/search?q=cats"
+        );
+    }
     use crate::plugin_registry::FallbackEntry;
     use api::CommandProvider as _;
 
@@ -229,7 +299,7 @@ mod tests {
 
     #[test]
     fn query_filters() {
-        let plugin = WebSearchesPlugin::new(|_| Ok(()));
+        let plugin = plugin_with(|_| Ok(()));
         let results = plugin.query("google", 10);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Google Search");
@@ -237,7 +307,7 @@ mod tests {
 
     #[test]
     fn engine_name_selects_the_engine_and_is_not_searched_for() {
-        let plugin = WebSearchesPlugin::new(|_| Ok(()));
+        let plugin = plugin_with(|_| Ok(()));
         let actions = |text: &str| -> Vec<String> {
             let results = plugin.query(text, 10);
             results.into_iter().map(|command| command.action).collect()
@@ -257,7 +327,7 @@ mod tests {
     fn fallback_execution_injects_query() {
         let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
         let captured = url.clone();
-        let plugin = WebSearchesPlugin::new(move |u| {
+        let plugin = plugin_with(move |u| {
             captured.borrow_mut().push_str(u);
             Ok(())
         });
@@ -281,7 +351,7 @@ mod tests {
     fn direct_query_execution_preserves_query() {
         let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
         let captured = url.clone();
-        let plugin = WebSearchesPlugin::new(move |u| {
+        let plugin = plugin_with(move |u| {
             captured.borrow_mut().push_str(u);
             Ok(())
         });
@@ -300,7 +370,7 @@ mod tests {
         ] {
             let url = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
             let captured = url.clone();
-            let plugin = WebSearchesPlugin::new(move |u| {
+            let plugin = plugin_with(move |u| {
                 captured.borrow_mut().push_str(u);
                 Ok(())
             });
@@ -311,7 +381,7 @@ mod tests {
 
     #[test]
     fn unknown_engine_rejected() {
-        let plugin = WebSearchesPlugin::new(|_| Ok(()));
+        let plugin = plugin_with(|_| Ok(()));
         assert!(plugin.execute("nope").is_err());
         assert!(plugin.execute_query("nope", "q").is_err());
     }

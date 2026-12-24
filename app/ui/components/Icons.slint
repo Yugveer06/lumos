@@ -173,6 +173,14 @@ export component NamedIcon inherits Rectangle {
             : root.name == "color" ? IconSet.Palette
             : root.name == "paste" ? IconSet.ClipboardPaste
             : root.name == "copy" ? IconSet.Copy
+            : root.name == "settings" ? IconSet.Settings
+            : root.name == "about" ? IconSet.Info
+            : root.name == "package" ? IconSet.Package
+            : root.name == "calculator" ? IconSet.Calculator
+            : root.name == "clipboard" ? IconSet.Clipboard
+            : root.name == "file" ? IconSet.File
+            : root.name == "globe" ? IconSet.Globe
+            : root.name == "monitor" ? IconSet.Monitor
             : root.name == "delete" || root.name == "clear" ? IconSet.Trash2
             : IconSet.AppWindow;
         size: root.size;

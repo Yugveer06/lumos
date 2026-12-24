@@ -67,6 +67,7 @@ pub trait ApplicationsApi: Send {
 pub trait FileSearchApi: Send {
     fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError>;
     fn open_file(&self, path: &str) -> Result<(), ApiError>;
+    fn indexed_file_count(&self) -> usize;
 }
 
 /// A file surfaced from the file index. Wasm-safe (paths as `String`).
@@ -76,6 +77,13 @@ pub struct FileInfo {
     pub name: String,
     pub size: u64,
     pub modified_secs: u64,
+}
+
+/// User settings, grouped by plugin id.
+pub trait SettingsApi: Send + Sync {
+    fn value(&self, section: &str, key: &str) -> Option<serde_json::Value>;
+    /// `None` restores the default.
+    fn set_value(&self, section: &str, key: &str, value: Option<serde_json::Value>);
 }
 
 /// Small named documents that survive restarts.
@@ -112,6 +120,16 @@ pub trait CommandProvider {
     fn name(&self) -> &str;
     fn query(&self, text: &str, max_results: usize) -> Vec<Command>;
     fn execute(&self, command_id: &str) -> Result<(), ApiError>;
+
+    /// What to offer when nothing at all matches `text`.
+    fn fallbacks(&self, _text: &str) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// Label and value pairs shown on the plugin's settings page.
+    fn statistics(&self) -> Vec<MetadataItem> {
+        Vec::new()
+    }
 
     /// Execute a fallback command with the unmatched root-search `query`
     /// available for `{Query}` injection into URL templates (spec §9).

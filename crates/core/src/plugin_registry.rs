@@ -15,6 +15,7 @@ pub struct RegisteredPlugin {
 
 /// Widget provider entry with dispatch mode and keyword index metadata.
 pub struct RegisteredWidget {
+    pub plugin_id: String,
     pub mode: WidgetMode,
     pub source: PluginSource,
     pub keywords: Vec<String>,
@@ -110,8 +111,18 @@ impl PluginRegistry {
     /// only (built-in, <1 ms); first `Some` wins.
     #[must_use]
     pub fn evaluate_widget_sync(&self, query: &str) -> Option<WidgetDescriptor> {
+        self.evaluate_widget_sync_where(query, |_| true)
+    }
+
+    /// Like [`Self::evaluate_widget_sync`] for the plugins that `allows` accepts.
+    #[must_use]
+    pub fn evaluate_widget_sync_where(
+        &self,
+        query: &str,
+        allows: impl Fn(&str) -> bool,
+    ) -> Option<WidgetDescriptor> {
         for w in &self.widget_providers {
-            if w.mode != WidgetMode::Sync {
+            if w.mode != WidgetMode::Sync || !allows(&w.plugin_id) {
                 continue;
             }
             if let Some(desc) = w.provider.evaluate_sync(query) {
@@ -339,6 +350,7 @@ mod tests {
     fn sync_widget_dispatch() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            plugin_id: String::new(),
             mode: WidgetMode::Sync,
             source: PluginSource::Builtin,
             keywords: Vec::new(),
@@ -355,6 +367,7 @@ mod tests {
         // fire on the UI thread (sync dispatch is WidgetSync-only per §7/§8).
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            plugin_id: String::new(),
             mode: WidgetMode::Async,
             source: PluginSource::Builtin,
             keywords: vec!["play".into()],
@@ -369,6 +382,7 @@ mod tests {
     fn async_keyword_gated() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            plugin_id: String::new(),
             mode: WidgetMode::Async,
             source: PluginSource::Builtin,
             keywords: vec!["play".into(), "spotify".into()],
@@ -385,6 +399,7 @@ mod tests {
     fn keyword_index_case_insensitive() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            plugin_id: String::new(),
             mode: WidgetMode::Async,
             source: PluginSource::Builtin,
             keywords: vec!["Play".into()],
@@ -398,6 +413,7 @@ mod tests {
     fn keyword_index_unicode_and_punctuation() {
         let mut reg = PluginRegistry::new();
         reg.register_widget(RegisteredWidget {
+            plugin_id: String::new(),
             mode: WidgetMode::Async,
             source: PluginSource::Builtin,
             keywords: vec!["play".into(), "wi-fi".into(), "c++".into()],

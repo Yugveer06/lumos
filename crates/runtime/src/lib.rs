@@ -15,7 +15,8 @@ use api::{
     LauncherSystemApi, WindowInfo, WindowsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
-use indexer::{AppCache, FileIndexer};
+pub use config::SettingsFile;
+use indexer::{AppCache, CrawlScope, FileIndexer};
 use platform::image::RgbaImage;
 use platform::{
     ClipboardData, DiscoveredApp, KnownFolder, PlatformServices, create_platform_services,
@@ -26,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-pub use storage::FileStorage;
+pub use storage::{FileStorage, data_folder};
 
 mod storage;
 
@@ -125,34 +126,37 @@ impl LumosRuntime {
         self.replace_index(apps);
     }
 
-    /// Kick off a background crawl of the user's Documents, Desktop, and
-    /// Downloads folders. The crawl itself runs on the indexer's worker
-    /// thread; only the quick known-folder resolution happens here. Best
-    /// effort: any resolution or crawl failure is silently ignored (file
-    /// search is an enhancement, never a startup blocker).
+    /// Bring the file index in line with `selection` on a background thread.
     ///
-    /// Returns a receiver yielding, per walked root, whether the index changed.
-    /// The caller drains it off-thread and marshals [`Self::warm_file_search`]
-    /// back onto the UI thread if anything did. Returns `None` when no roots
-    /// are resolvable or the index is unavailable.
-    pub fn crawl_user_files_async(&self) -> Option<std::sync::mpsc::Receiver<bool>> {
+    /// Returns a receiver yielding whether each step changed the index. The
+    /// caller drains it off-thread and marshals [`Self::warm_file_search`]
+    /// back onto the UI thread if anything did. Returns `None` when the index
+    /// is unavailable.
+    pub fn crawl_files_async(
+        &self,
+        selection: FileSelection,
+    ) -> Option<std::sync::mpsc::Receiver<bool>> {
         let indexer = self.file_index.as_ref()?;
-        let roots = self.file_roots()?;
-        Some(indexer.crawl_async(roots))
+        Some(indexer.crawl_async(CrawlScope {
+            roots: self.searched_folders(selection.folders),
+            ignored_names: selection.ignored_names,
+            include_hidden: selection.include_hidden,
+        }))
     }
 
-    fn file_roots(&self) -> Option<Vec<PathBuf>> {
-        let mut roots = Vec::new();
-        for folder in [
+    /// The chosen folders, or the usual ones as long as none are chosen.
+    pub fn searched_folders(&self, chosen: Vec<PathBuf>) -> Vec<PathBuf> {
+        if !chosen.is_empty() {
+            return chosen;
+        }
+        [
             KnownFolder::Documents,
             KnownFolder::Desktop,
             KnownFolder::Downloads,
-        ] {
-            if let Ok(Some(path)) = self.platform.known_folder_path(folder) {
-                roots.push(path);
-            }
-        }
-        (!roots.is_empty()).then_some(roots)
+        ]
+        .into_iter()
+        .filter_map(|folder| self.platform.known_folder_path(folder).ok().flatten())
+        .collect()
     }
 
     /// Load the indexed files into the fuzzy search engine (nucleo + usage
@@ -264,6 +268,10 @@ impl FileSearchApi for LumosRuntime {
             .collect())
     }
 
+    fn indexed_file_count(&self) -> usize {
+        self.file_search.borrow().len()
+    }
+
     fn open_file(&self, path: &str) -> Result<(), ApiError> {
         // Record the hit for usage-based ranking, then launch.
         if let Some(indexer) = &self.file_index {
@@ -367,6 +375,14 @@ impl WindowsApi for LumosRuntime {
             .activate_window(id)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
+}
+
+/// Files the user wants to find.
+#[derive(Debug, Clone, Default)]
+pub struct FileSelection {
+    pub folders: Vec<PathBuf>,
+    pub ignored_names: Vec<String>,
+    pub include_hidden: bool,
 }
 
 impl LauncherSystemApi for LumosRuntime {

@@ -147,6 +147,11 @@ pub trait PlatformServices: Send + Sync {
     /// Calls back on a background thread whenever another program or Lumos
     /// copies something that is not marked private.
     fn watch_clipboard(&self, on_change: Box<dyn Fn(ClipboardCapture) + Send>);
+    fn launches_at_login(&self) -> bool;
+    fn set_launch_at_login(&self, enabled: bool) -> Result<(), PlatformError>;
+    /// Shows the system dialog; blocks until the user is done.
+    fn pick_folder(&self, title: &str) -> Option<PathBuf>;
+
     /// Pastes into whichever program takes focus after Lumos hides.
     fn paste_into_active_app(&self);
 
@@ -214,6 +219,15 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             }
             fn watch_clipboard(&self, _on_change: Box<dyn Fn(ClipboardCapture) + Send>) {}
             fn paste_into_active_app(&self) {}
+            fn launches_at_login(&self) -> bool {
+                false
+            }
+            fn set_launch_at_login(&self, _enabled: bool) -> Result<(), PlatformError> {
+                Ok(())
+            }
+            fn pick_folder(&self, _title: &str) -> Option<PathBuf> {
+                None
+            }
             fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError> {
                 Ok(Vec::new())
             }

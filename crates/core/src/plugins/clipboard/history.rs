@@ -5,7 +5,7 @@ use api::ClipboardContent;
 use jiff::ZonedDateTime;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-const MAX_ENTRIES: usize = 200;
+pub(super) const DEFAULT_MAX_ENTRIES: usize = 200;
 const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,7 @@ impl ClipboardHistory {
         content: ClipboardContent,
         source: Option<String>,
         copied_at: ZonedDateTime,
+        max_entries: usize,
     ) {
         let size = byte_size(&content);
         if is_blank(&content) || size > MAX_TOTAL_BYTES {
@@ -66,7 +67,7 @@ impl ClipboardHistory {
                 copied_at,
             },
         );
-        list.truncate(MAX_ENTRIES);
+        list.truncate(max_entries);
         let mut total = 0;
         list.retain(|entry| {
             total += byte_size(&entry.content);
@@ -191,7 +192,12 @@ mod tests {
     }
 
     fn record(history: &ClipboardHistory, content: ClipboardContent) {
-        history.record(content, Some("Notes".into()), ZonedDateTime::now());
+        history.record(
+            content,
+            Some("Notes".into()),
+            ZonedDateTime::now(),
+            DEFAULT_MAX_ENTRIES,
+        );
     }
 
     fn contents(history: &ClipboardHistory, query: &str) -> Vec<ClipboardContent> {
@@ -228,11 +234,11 @@ mod tests {
     #[test]
     fn drops_the_oldest_beyond_the_limits() {
         let history = ClipboardHistory::default();
-        for number in 0..=MAX_ENTRIES {
+        for number in 0..=DEFAULT_MAX_ENTRIES {
             record(&history, text(&number.to_string()));
         }
         let kept = contents(&history, "");
-        assert_eq!(kept.len(), MAX_ENTRIES);
+        assert_eq!(kept.len(), DEFAULT_MAX_ENTRIES);
         assert_eq!(kept.last(), Some(&text("1")));
 
         record(&history, image(MAX_TOTAL_BYTES - "200".len()));

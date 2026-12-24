@@ -3,7 +3,7 @@
 use crate::{
     DetailData, DetailRow, LauncherWindow, OPEN_PAGES, POPOVER_ACTION_SOURCE, PopoverActionSource,
     PopoverItem, PreviewKind, ResultItem, UNFILTERED_POPOVER_ITEMS, current_page, hide_window,
-    leave_page, parse_shortcut_keys, show_actions_popover, update_results,
+    leave_page, open_settings, parse_shortcut_keys, show_actions_popover, update_results,
 };
 use api::{AfterAction, ItemDetail, Preview};
 use launcher::{LauncherCore, ListView};
@@ -29,6 +29,14 @@ pub fn setup_callbacks(
     platform: &Arc<dyn PlatformServices>,
     is_visible: &Arc<AtomicBool>,
 ) {
+    let (weak, visible) = (window.as_weak(), is_visible.clone());
+    window.on_open_settings(move || {
+        if let Some(window) = weak.upgrade() {
+            hide_window(&window, &visible);
+            open_settings(&window);
+        }
+    });
+
     let (weak, core_clone) = (window.as_weak(), core.clone());
     window.on_selection_changed(move || {
         if let Some(window) = weak.upgrade() {
