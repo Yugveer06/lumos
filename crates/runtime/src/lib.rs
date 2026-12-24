@@ -10,7 +10,7 @@
 //! Phase 1 is single-threaded (UI thread), so `RefCell` interior mutability
 //! is acceptable; the api traits are `Send`-only for that reason.
 
-use api::{ApiError, FileInfo, FileSearchApi, LauncherSystemApi};
+use api::{ApiError, FileInfo, FileSearchApi, LauncherSystemApi, WindowInfo, WindowsApi};
 pub use api::{AppInfo, ApplicationsApi};
 use indexer::{AppCache, FileIndexer};
 use platform::{DiscoveredApp, KnownFolder, PlatformServices, create_platform_services};
@@ -255,6 +255,34 @@ impl FileSearchApi for LumosRuntime {
         }
         self.platform
             .launch_path(&PathBuf::from(path))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl WindowsApi for LumosRuntime {
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, ApiError> {
+        let windows = self
+            .platform
+            .list_open_windows()
+            .map_err(|e| ApiError::Platform(e.to_string()))?;
+        Ok(windows
+            .into_iter()
+            .map(|window| WindowInfo {
+                id: window.hwnd_id,
+                title: window.title,
+                app_name: window
+                    .exec_path
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                exec_path: window.exec_path.to_string_lossy().into_owned(),
+            })
+            .collect())
+    }
+
+    fn activate_window(&self, id: u64) -> Result<(), ApiError> {
+        self.platform
+            .activate_window(id)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }

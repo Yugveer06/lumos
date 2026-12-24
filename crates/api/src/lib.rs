@@ -71,6 +71,21 @@ pub struct FileInfo {
     pub modified_secs: u64,
 }
 
+/// Open top-level windows of other applications.
+pub trait WindowsApi {
+    /// Most recently used first.
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, ApiError>;
+    fn activate_window(&self, id: u64) -> Result<(), ApiError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    pub id: u64,
+    pub title: String,
+    pub app_name: String,
+    pub exec_path: String,
+}
+
 /// A source of commands. Lumos merges results from all providers and ranks
 /// them centrally (plan §5). No `Send` bound in Phase 1 (single-threaded
 /// UI); the bound returns when plugin providers run on background threads.
@@ -85,6 +100,16 @@ pub trait CommandProvider {
     /// Defaults to `execute` for providers that don't accept fallback queries.
     fn execute_query(&self, command_id: &str, _query: &str) -> Result<(), ApiError> {
         self.execute(command_id)
+    }
+
+    /// Items of the page opened by a `ListView` command, filtered by `text`.
+    fn view_items(&self, _command_id: &str, _text: &str, _max_results: usize) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// Run an item returned by [`Self::view_items`].
+    fn execute_view_item(&self, _command_id: &str, item_id: &str) -> Result<(), ApiError> {
+        self.execute(item_id)
     }
 }
 

@@ -3,6 +3,7 @@
 pub mod app_indexer;
 pub mod hotkey;
 pub mod icon_extractor;
+mod open_windows;
 pub mod tray;
 pub mod vibrancy;
 pub mod window;
@@ -245,11 +246,11 @@ impl PlatformServices for WindowsPlatformServices {
     }
 
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError> {
-        Ok(Vec::new())
+        open_windows::list()
     }
 
-    fn activate_window(&self, _window_id: u64) -> Result<(), PlatformError> {
-        Ok(())
+    fn activate_window(&self, window_id: u64) -> Result<(), PlatformError> {
+        open_windows::activate(window_id)
     }
 
     fn apply_window_vibrancy(

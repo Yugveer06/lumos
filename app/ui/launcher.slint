@@ -36,6 +36,8 @@ export component LauncherWindow inherits Window {
     height: 400px;
 
     in-out property <string> search-text: "";
+    // Title of the open page; empty at the root.
+    in property <string> page-title: "";
     in property <[ResultItem]> results: [];
     // -1 selects the widget card, which sits above the first result.
     in-out property <int> selected-index: 0;
@@ -61,6 +63,7 @@ export component LauncherWindow inherits Window {
     callback item-activated(int);
     callback widget-activated();
     callback escape-pressed();
+    callback leave-page();
     callback drag-window();
 
     callback open-lumos-popover();
@@ -69,6 +72,10 @@ export component LauncherWindow inherits Window {
     callback popover-search-changed(int, string);
 
     private property <length> row-height: LumosTheme.row-height;
+
+    public function move-cursor-to-end() {
+        main-input.move-cursor-to-end();
+    }
 
     function move-selection(delta: int) {
         root.selected-index = clamp(
@@ -182,7 +189,7 @@ export component LauncherWindow inherits Window {
                 // Search input
                 main-input := Input {
                     text <=> root.search-text;
-                    placeholder: "Search apps, commands, files...";
+                    placeholder: root.page-title == "" ? "Search apps, commands, files..." : root.page-title + "...";
                     input-enabled: !root.popover-open;
 
                     up-pressed => {
@@ -199,6 +206,10 @@ export component LauncherWindow inherits Window {
                         } else {
                             root.escape-pressed();
                         }
+                    }
+
+                    backspace-on-empty => {
+                        root.leave-page();
                     }
 
                     edited(t) => {
@@ -251,7 +262,7 @@ export component LauncherWindow inherits Window {
                         alignment: start;
 
                         Text {
-                            text: root.search-text == "" ? "Suggestions" : "Commands";
+                            text: root.page-title != "" ? root.page-title : (root.search-text == "" ? "Suggestions" : "Commands");
                             font-size: LumosTheme.font-xs;
                             font-weight: 600;
                             color: LumosTheme.text-muted;

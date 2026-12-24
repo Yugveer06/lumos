@@ -8,3 +8,4 @@ pub mod applications;
 pub mod calculator;
 pub mod file_search;
 pub mod web_searches;
+pub mod windows;

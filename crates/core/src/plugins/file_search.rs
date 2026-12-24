@@ -49,11 +49,11 @@ impl api::CommandProvider for FileSearchPlugin {
             .collect()
     }
 
+    fn view_items(&self, _command_id: &str, text: &str, max_results: usize) -> Vec<Command> {
+        self.query(text, max_results)
+    }
+
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        if command_id == "search-files" || command_id == "open-file-search" {
-            // Built-in manifest commands handled by host navigation / palette
-            return Ok(());
-        }
         self.runtime.open_file(command_id)
     }
 }

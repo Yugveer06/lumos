@@ -3,7 +3,7 @@
 slint::include_modules!();
 
 use api::{ActionTarget, WidgetAction, WidgetDescriptor, WidgetLayout};
-use launcher::LauncherCore;
+use launcher::{LauncherCore, ListView};
 use platform::PlatformServices;
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
@@ -30,9 +30,15 @@ thread_local! {
     static ICON_TX: RefCell<Option<Sender<PathBuf>>> = const { RefCell::new(None) };
     static UNFILTERED_POPOVER_ITEMS: RefCell<Vec<PopoverItem>> = const { RefCell::new(Vec::new()) };
     static POPOVER_ACTION_SOURCE: RefCell<Option<PopoverActionSource>> = const { RefCell::new(None) };
+    static OPEN_PAGES: RefCell<Vec<OpenPage>> = const { RefCell::new(Vec::new()) };
     static ACTIVE_WIDGET: RefCell<Option<WidgetDescriptor>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static TRAY_ICON: RefCell<Option<platform::windows::tray::SystemTrayIcon>> = const { RefCell::new(None) };
+}
+
+struct OpenPage {
+    view: ListView,
+    parent_query: SharedString,
 }
 
 #[derive(Clone)]
@@ -132,6 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let runtime = Rc::new(LumosRuntime::new());
     let core = Rc::new(RefCell::new(LauncherCore::new(
+        runtime.clone(),
         runtime.clone(),
         runtime.clone(),
     )));
@@ -489,10 +496,7 @@ fn setup_window_callbacks(
         if let Some(w) = window_weak.upgrade() {
             let results = w.get_results();
             if let Some(item) = results.row_data(idx as usize) {
-                if let Err(e) = core_clone.borrow().execute_item(item.id.as_str()) {
-                    eprintln!("Failed to launch {}: {}", item.title, e);
-                }
-                hide_window(&w, &is_visible_clone);
+                activate_item(&w, &core_clone, &is_visible_clone, &item.id, &item.title);
             }
         }
     });
@@ -514,11 +518,22 @@ fn setup_window_callbacks(
     });
 
     // Escape pressed callback.
+    let core_clone = core.clone();
     let window_weak = window.as_weak();
     let is_visible_clone = is_visible.clone();
     window.on_escape_pressed(move || {
-        if let Some(w) = window_weak.upgrade() {
+        if let Some(w) = window_weak.upgrade()
+            && !leave_page(&w, &core_clone)
+        {
             hide_window(&w, &is_visible_clone);
+        }
+    });
+
+    let core_clone = core.clone();
+    let window_weak = window.as_weak();
+    window.on_leave_page(move || {
+        if let Some(w) = window_weak.upgrade() {
+            leave_page(&w, &core_clone);
         }
     });
 
@@ -639,6 +654,57 @@ fn handle_open_lumos_popover(window: &LauncherWindow) {
     window.set_popover_selected_index(0);
     window.set_popover_search_text(SharedString::from(""));
     window.set_popover_open(true);
+}
+
+/// Opens the item's page, or runs the item and closes the palette.
+fn activate_item(
+    window: &LauncherWindow,
+    core: &Rc<RefCell<LauncherCore>>,
+    is_visible: &AtomicBool,
+    id: &str,
+    title: &str,
+) {
+    let page = current_page();
+    if page.is_none()
+        && let Some(view) = core.borrow().list_view(id)
+    {
+        window.set_page_title(SharedString::from(view.title.as_str()));
+        OPEN_PAGES.with_borrow_mut(|pages| {
+            pages.push(OpenPage {
+                view,
+                parent_query: window.get_search_text(),
+            });
+        });
+        window.set_search_text(SharedString::default());
+        update_results(window, core, "");
+        return;
+    }
+
+    let result = match page {
+        Some(view) => core.borrow().execute_view_item(&view, id),
+        None => core.borrow().execute_item(id),
+    };
+    if let Err(e) = result {
+        eprintln!("Failed to run {title}: {e}");
+    }
+    hide_window(window, is_visible);
+}
+
+fn current_page() -> Option<ListView> {
+    OPEN_PAGES.with_borrow(|pages| pages.last().map(|page| page.view.clone()))
+}
+
+/// Returns to the previous page and its query. `false` at the root.
+fn leave_page(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>) -> bool {
+    let Some(left) = OPEN_PAGES.with_borrow_mut(Vec::pop) else {
+        return false;
+    };
+    let title = current_page().map(|view| view.title).unwrap_or_default();
+    window.set_page_title(SharedString::from(title));
+    update_results(window, core, left.parent_query.as_str());
+    window.set_search_text(left.parent_query);
+    window.invoke_move_cursor_to_end();
+    true
 }
 
 fn run_action(
@@ -865,10 +931,7 @@ fn handle_popover_action_triggered(
         };
         match action_id {
             "open" => {
-                if let Err(e) = core.borrow().execute_item(id.as_str()) {
-                    eprintln!("Failed to launch {title}: {e}");
-                }
-                hide_window(window, is_visible);
+                activate_item(window, core, is_visible, &id, &title);
             }
             "copy-action" => {
                 if let Err(e) = platform.set_clipboard_text(icon_key.as_str()) {
@@ -945,7 +1008,10 @@ fn register_activation_hotkey(
 fn update_results(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, query: &str) {
     let (search_results, widget) = {
         let c = core.borrow();
-        (c.query(query, 50), c.widget_sync(query))
+        match current_page() {
+            Some(view) => (c.query_view(&view, query, 50), None),
+            None => (c.query(query, 50), c.widget_sync(query)),
+        }
     };
     let card = widget.as_ref().and_then(widget_card);
     let has_widget = card.is_some();
@@ -1047,6 +1113,8 @@ fn show_window(window: &LauncherWindow, core: &Rc<RefCell<LauncherCore>>, is_vis
     window.set_search_text(SharedString::from(""));
     window.set_popover_open(false);
     window.set_popover_search_text(SharedString::from(""));
+    OPEN_PAGES.take();
+    window.set_page_title(SharedString::default());
     update_results(window, core, "");
     window.window().request_redraw();
 

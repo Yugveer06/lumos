@@ -5,7 +5,9 @@
 //! with `std::core`; the crate lives at `crates/core/` per the workspace
 //! layout in the architecture plan §3.
 
-use api::{ApiError, ApplicationsApi, Command, FileSearchApi};
+use api::{
+    ApiError, ApplicationsApi, Command, CommandMode, CommandProvider, FileSearchApi, WindowsApi,
+};
 use std::rc::Rc;
 
 mod diagnostic;
@@ -19,12 +21,33 @@ pub use error::CoreError;
 pub use placeholder::{PlaceholderContext, PlaceholderResolver};
 pub use plugin_registry::{FallbackEntry, PluginRegistry, RegisteredPlugin, RegisteredWidget};
 
+/// A command whose title only matches in part must not displace the best apps.
+const PARTIAL_VIEW_MATCH_POSITION: usize = 3;
+
+/// A page opened by a `ListView` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListView {
+    plugin_id: String,
+    command_id: String,
+    pub title: String,
+}
+
+impl ListView {
+    fn item_id(&self) -> String {
+        format!("{}/{}", self.plugin_id, self.command_id)
+    }
+}
+
 pub struct LauncherCore {
     registry: PluginRegistry,
 }
 
 impl LauncherCore {
-    pub fn new(runtime: Rc<dyn ApplicationsApi>, file_search: Rc<dyn FileSearchApi>) -> Self {
+    pub fn new(
+        runtime: Rc<dyn ApplicationsApi>,
+        file_search: Rc<dyn FileSearchApi>,
+        windows: Rc<dyn WindowsApi>,
+    ) -> Self {
         let mut registry = PluginRegistry::new();
 
         // Built-in plugins (Phase 3a) — manifests embedded via include_str!().
@@ -46,6 +69,11 @@ impl LauncherCore {
             Ok(())
         });
         registry.register(web_manifest, Box::new(web_plugin));
+
+        registry.register(
+            plugins::windows::manifest(),
+            Box::new(plugins::windows::WindowsPlugin::new(windows)),
+        );
 
         let mut core = Self { registry };
         core.register_with_widget(
@@ -87,8 +115,69 @@ impl LauncherCore {
             let mut cmds = plugin.provider.query(text, remaining);
             commands.append(&mut cmds);
         }
+        for view in self.list_views() {
+            let position = match view_match(&view.title, text) {
+                Some(ViewMatch::Title) => 0,
+                Some(ViewMatch::Partial) => PARTIAL_VIEW_MATCH_POSITION.min(commands.len()),
+                None => continue,
+            };
+            commands.insert(
+                position,
+                Command {
+                    id: view.item_id(),
+                    title: view.title,
+                    subtitle: "Command".to_string(),
+                    icon: None,
+                    keywords: Vec::new(),
+                    action: String::new(),
+                },
+            );
+        }
         commands.truncate(max_results);
         commands
+    }
+
+    fn list_views(&self) -> impl Iterator<Item = ListView> {
+        self.registry.plugins().iter().flat_map(|plugin| {
+            plugin
+                .manifest
+                .commands
+                .iter()
+                .filter(|command| command.mode == CommandMode::ListView)
+                .map(|command| ListView {
+                    plugin_id: plugin.manifest.id.clone(),
+                    command_id: command.id.clone(),
+                    title: command.title.clone(),
+                })
+        })
+    }
+
+    /// The page that a root item opens, if it opens one instead of running.
+    #[must_use]
+    pub fn list_view(&self, item_id: &str) -> Option<ListView> {
+        self.list_views().find(|view| view.item_id() == item_id)
+    }
+
+    #[must_use]
+    pub fn query_view(&self, view: &ListView, text: &str, max_results: usize) -> Vec<Command> {
+        self.view_provider(view).map_or_else(Vec::new, |provider| {
+            provider.view_items(&view.command_id, text, max_results)
+        })
+    }
+
+    pub fn execute_view_item(&self, view: &ListView, item_id: &str) -> Result<(), CoreError> {
+        self.view_provider(view)
+            .ok_or_else(|| CoreError::ItemNotFound(item_id.to_string()))?
+            .execute_view_item(&view.command_id, item_id)
+            .map_err(|e| CoreError::Provider(e.to_string()))
+    }
+
+    fn view_provider(&self, view: &ListView) -> Option<&dyn CommandProvider> {
+        self.registry
+            .plugins()
+            .iter()
+            .find(|plugin| plugin.manifest.id == view.plugin_id)
+            .map(|plugin| plugin.provider.as_ref())
     }
 
     pub fn execute_item(&self, id: &str) -> Result<(), CoreError> {
@@ -165,9 +254,105 @@ impl LauncherCore {
     }
 }
 
+enum ViewMatch {
+    Title,
+    Partial,
+}
+
+fn view_match(title: &str, query: &str) -> Option<ViewMatch> {
+    let title = title.to_lowercase();
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return None;
+    }
+    if title.starts_with(&query) {
+        return Some(ViewMatch::Title);
+    }
+    query
+        .split_whitespace()
+        .all(|word| title.split_whitespace().any(|part| part.starts_with(word)))
+        .then_some(ViewMatch::Partial)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct MockWindows(RefCell<Vec<u64>>);
+    impl WindowsApi for MockWindows {
+        fn list_windows(&self) -> Result<Vec<api::WindowInfo>, ApiError> {
+            Ok([(7, "Inbox", "mail"), (9, "Notes on Rust", "editor")]
+                .map(|(id, title, app_name)| api::WindowInfo {
+                    id,
+                    title: title.into(),
+                    app_name: app_name.into(),
+                    exec_path: format!("C:\\{app_name}.exe"),
+                })
+                .into())
+        }
+        fn activate_window(&self, id: u64) -> Result<(), ApiError> {
+            self.0.borrow_mut().push(id);
+            Ok(())
+        }
+    }
+
+    fn core() -> LauncherCore {
+        LauncherCore::new(
+            Rc::new(MockApps),
+            Rc::new(MockFiles),
+            Rc::new(MockWindows::default()),
+        )
+    }
+
+    fn titles(commands: &[Command]) -> Vec<&str> {
+        commands.iter().map(|c| c.title.as_str()).collect()
+    }
+
+    #[test]
+    fn list_view_commands_appear_only_when_they_match() {
+        let core = core();
+        assert_eq!(titles(&core.query("swi", 10)), ["Switch Windows"]);
+        assert_eq!(titles(&core.query("windows", 10)), ["Switch Windows"]);
+        assert!(core.query("indows", 10).is_empty());
+        assert!(!titles(&core.query("", 10)).contains(&"Switch Windows"));
+    }
+
+    #[test]
+    fn partial_command_matches_stay_below_the_best_apps() {
+        let results = core().query("win", 10);
+        assert_eq!(
+            titles(&results)[..5],
+            ["App 0", "App 1", "App 2", "Switch Windows", "App 3"]
+        );
+        assert_eq!(results.len(), 10);
+    }
+
+    #[test]
+    fn window_page_filters_and_activates_through_its_own_plugin() {
+        let windows = Rc::new(MockWindows::default());
+        let core = LauncherCore::new(Rc::new(MockApps), Rc::new(MockFiles), windows.clone());
+        let id = core.query("switch", 10)[0].id.clone();
+        let view = core.list_view(&id).unwrap();
+
+        assert_eq!(
+            titles(&core.query_view(&view, "", 10)),
+            ["Inbox", "Notes on Rust"]
+        );
+        assert_eq!(titles(&core.query_view(&view, "", 1)), ["Inbox"]);
+        let found = core.query_view(&view, "rust EDITOR", 10);
+        assert_eq!(titles(&found), ["Notes on Rust"]);
+
+        core.execute_view_item(&view, &found[0].id).unwrap();
+        assert_eq!(*windows.0.borrow(), [9]);
+        assert!(core.execute_view_item(&view, "not a window").is_err());
+    }
+
+    #[test]
+    fn ordinary_items_do_not_open_a_page() {
+        assert!(core().list_view("app-1").is_none());
+    }
 
     struct MockApps;
     impl ApplicationsApi for MockApps {
@@ -179,7 +364,7 @@ mod tests {
             query: &str,
             max_results: usize,
         ) -> Result<Vec<api::AppInfo>, ApiError> {
-            if query == "only-apps" {
+            if query == "only-apps" || query == "win" {
                 let apps = (0..max_results.min(10))
                     .map(|i| api::AppInfo {
                         id: format!("app-{i}"),
@@ -214,14 +399,14 @@ mod tests {
 
     #[test]
     fn calculator_answers_root_queries() {
-        let core = LauncherCore::new(Rc::new(MockApps), Rc::new(MockFiles));
+        let core = core();
         assert!(core.widget_sync("note").is_none());
         assert!(core.widget_sync("2+2").is_some());
     }
 
     #[test]
     fn query_fills_remaining_quota() {
-        let core = LauncherCore::new(Rc::new(MockApps), Rc::new(MockFiles));
+        let core = core();
         // Even though files and web searches return 0, apps must fill up to requested max_results (10)
         let results = core.query("only-apps", 10);
         assert_eq!(results.len(), 10);
@@ -229,7 +414,7 @@ mod tests {
 
     #[test]
     fn query_respects_max_results() {
-        let core = LauncherCore::new(Rc::new(MockApps), Rc::new(MockFiles));
+        let core = core();
         assert!(core.query("only-apps", 0).is_empty());
         assert_eq!(core.query("only-apps", 1).len(), 1);
         // Over-requesting clamps to what the provider returns.

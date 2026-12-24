@@ -49,8 +49,7 @@ pub enum WindowBackdrop {
 pub struct OpenWindowInfo {
     pub hwnd_id: u64,
     pub title: String,
-    pub process_name: String,
-    pub icon_handle: usize,
+    pub exec_path: PathBuf,
 }
 
 #[derive(Debug)]
@@ -129,6 +128,7 @@ pub trait PlatformServices: Send + Sync {
     fn set_clipboard_text(&self, text: &str) -> Result<(), PlatformError>;
 
     /// Window Manager integration
+    /// Windows a user would expect in Alt+Tab, front to back, without our own.
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
 

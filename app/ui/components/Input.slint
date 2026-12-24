@@ -13,6 +13,11 @@ export component Input inherits FocusScope {
     callback up-pressed();
     callback down-pressed();
     callback escape-pressed();
+    callback backspace-on-empty();
+
+    public function move-cursor-to-end() {
+        input.set-selection-offsets(1000000, 1000000);
+    }
 
     public function focus-search() {
         if (root.input-enabled) {
@@ -90,6 +95,9 @@ export component Input inherits FocusScope {
                         return accept;
                     } else if (event.text == Key.Escape) {
                         root.escape-pressed();
+                        return accept;
+                    } else if (event.text == Key.Backspace && self.text == "") {
+                        root.backspace-on-empty();
                         return accept;
                     }
                     reject
