@@ -606,14 +606,17 @@ export component Grid inherits Rectangle {
                     width: root.tile-width;
                     height: LumosTheme.tile-height;
                     border-radius: LumosTheme.radius;
-                    background: touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
-                    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+                    property <bool> is-selected: Results.selected == row.first + column;
+                    background: self.is-selected ? LumosTheme.selection : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    animate background { duration: self.is-selected || touch.has-hover ? 0ms : LumosTheme.quick; }
 
                     Text {
                         // Emoji reach past their line, and what is cached
                         // ends where this does.
                         width: 40px;
                         height: 40px;
+                        // These fonts leave more room on one side of a line.
+                        y: (parent.height - self.height) / 2 + (tile.font == "Segoe UI Emoji" ? 3px : tile.font == "Segoe UI Symbol" ? -2px : 0px);
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         text: tile.text;
@@ -640,7 +643,7 @@ export component Grid inherits Rectangle {
             }
         }
 
-        // One highlight that slides from tile to tile.
+        // One frame that slides from tile to tile. It lies above them, so it is empty.
         if Results.items.length > 0: Rectangle {
             x: (Results.selected - root.current.first) * root.step;
             y: root.current.top + (root.current.section == "" ? 0px : LumosTheme.section-height);
@@ -649,7 +652,6 @@ export component Grid inherits Rectangle {
             border-radius: LumosTheme.radius;
             border-width: 1.5px;
             border-color: LumosTheme.selection-edge;
-            background: LumosTheme.selection;
             animate x, y {
                 duration: LumosTheme.quick;
                 easing: ease-out;
