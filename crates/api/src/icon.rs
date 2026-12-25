@@ -13,7 +13,7 @@ pub enum ImageFormat {
 
 macro_rules! icons {
     ($($variant:ident => $name:literal,)*) => {
-        /// Curated built-in icon identifiers (Lucide subset).
+        /// Curated built-in icon identifiers.
         ///
         /// Serialized by stable kebab-case name, never discriminant, and
         /// `#[non_exhaustive]` so newer SDKs can add icons without breaking older
@@ -126,12 +126,12 @@ impl<'de> Deserialize<'de> for Icon {
 ///
 /// Serializes as the tagged wire form (`{"type":"builtin","value":"package"}`).
 /// Deserialization also accepts the `plugin.toml` shorthand `icon = "package"`
-/// (a bare Lucide name, or a path relative to the plugin root for bundled
+/// (a bare icon name, or a path relative to the plugin root for bundled
 /// files).
 ///
 /// Bare-string heuristic: a value containing `/`, `\`, or a known image
 /// extension (`png`/`svg`/`ico`/`jpg`/`jpeg`) is treated as a bundled-file
-/// path; anything else is looked up as a Lucide name (unknown names fall back
+/// path; anything else is looked up as an icon name (unknown names fall back
 /// to `Builtin(Unknown)`). An extensionless bare filename without a separator
 /// (e.g. `"readme"`) therefore classifies as a builtin name, not a file.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -218,11 +218,11 @@ mod tests {
 
     #[test]
     fn test_icon_source_bare_strings() {
-        // Known Lucide identifier
+        // Known icon name
         let source: IconSource = serde_json::from_str("\"package\"").unwrap();
         assert_eq!(source, IconSource::Builtin(Icon::Package));
 
-        // Future / unknown Lucide identifier falls back to Builtin(Unknown)
+        // Future or unknown icon name falls back to Builtin(Unknown)
         let source_unknown: IconSource = serde_json::from_str("\"sparkles\"").unwrap();
         assert_eq!(source_unknown, IconSource::Builtin(Icon::Unknown));
 
