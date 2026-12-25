@@ -601,6 +601,12 @@ export component Grid inherits Rectangle {
                     background: touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
 
                     Text {
+                        // Emoji reach past their line, and what is cached
+                        // ends where this does.
+                        width: 40px;
+                        height: 40px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                         text: tile.text;
                         font-family: tile.font;
                         cache-rendering-hint: true;
