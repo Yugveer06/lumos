@@ -312,7 +312,7 @@ fn readable(value: &str, is_conversion: bool) -> String {
         return value.to_string();
     };
     let magnitude = parsed.abs();
-    let decimals = if is_conversion {
+    let decimals = if is_conversion && magnitude > 0.0 {
         if magnitude >= 1000.0 {
             2
         } else {
@@ -806,6 +806,7 @@ mod tests {
             ("0.3937007874 inches", true, "0.3937 inches"),
             ("0.0000001 m", true, "0.0000001 m"),
             ("22 °C", true, "22 °C"),
+            ("0 °C", true, "0 °C"),
             ("33.3333333333", false, "33.333333"),
             ("-1234567.5", false, "-1,234,567.5"),
             ("0.0000012345678", false, "0.0000012345678"),
