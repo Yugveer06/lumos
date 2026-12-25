@@ -11,6 +11,4 @@ pub mod github;
 pub mod http;
 
 pub use channel::Channel;
-pub use checker::{ReleaseInfo, UpdateChecker, UpdateState, staged_version};
-pub use error::UpdaterError;
-pub use github::GitHubRelease;
+pub use checker::{UpdateChecker, has_newer_stage};

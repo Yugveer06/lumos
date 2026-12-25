@@ -1,16 +1,16 @@
 use crate::error::UpdaterError;
 use semver::Version;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// GitHub release asset descriptor.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct GitHubAsset {
     pub name: String,
     pub browser_download_url: String,
 }
 
 /// GitHub release payload descriptor.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct GitHubRelease {
     pub tag_name: String,
     pub prerelease: bool,
@@ -18,15 +18,10 @@ pub struct GitHubRelease {
 }
 
 impl GitHubRelease {
-    /// Parse semver version from release tag name.
-    /// Handles prefixes such as `lumos-v1.0.0`, `v1.0.0`, `1.0.0`.
+    /// The version in a tag such as `lumos-v1.0.0`.
     pub fn parse_version(&self) -> Result<Version, UpdaterError> {
         let tag = self.tag_name.as_str();
-        let cleaned = tag
-            .strip_prefix("lumos-v")
-            .or_else(|| tag.strip_prefix("lumos-"))
-            .or_else(|| tag.strip_prefix('v'))
-            .unwrap_or(tag);
+        let cleaned = tag.strip_prefix("lumos-v").unwrap_or(tag);
 
         Version::parse(cleaned).map_err(|e| UpdaterError::Semver(self.tag_name.clone(), e))
     }

@@ -30,9 +30,6 @@ pub enum UpdaterError {
     #[error("Zip extraction error: {0}")]
     Zip(String),
 
-    #[error("No release asset found matching target platform")]
-    AssetNotFound,
-
     #[error("System error: {0}")]
     System(String),
 }

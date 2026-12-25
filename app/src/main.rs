@@ -23,7 +23,7 @@ use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
 use launcher::{HostServices, LauncherCore, PluginSettings};
 use palette::{Palette, update_results};
 use raw_window_handle::HasWindowHandle;
-use runtime::{FileSelection, FileStorage, LumosRuntime, SettingsFile};
+use runtime::{FileSelection, FileStorage, LumosRuntime, SettingsFile, data_folder};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -322,7 +322,7 @@ fn check_for_updates(on_done: impl FnOnce(String) + Send + 'static) {
     std::thread::spawn(move || {
         let version = env!("CARGO_PKG_VERSION");
         let channel = updater::Channel::for_version(version);
-        let result = match updater::UpdateChecker::new(updater::REPOSITORY, channel, version) {
+        let result = match updater::UpdateChecker::new(channel, version) {
             Ok(checker) => match checker.check_for_updates() {
                 Ok(Some(release)) => format!("Update available: {}", release.tag_name),
                 Ok(None) => format!("Lumos v{version} is up to date"),
@@ -338,9 +338,8 @@ fn init_updater() {
     std::thread::spawn(move || {
         let channel = updater::Channel::for_version(env!("CARGO_PKG_VERSION"));
         let version = env!("CARGO_PKG_VERSION");
-        let repo = updater::REPOSITORY;
 
-        let Ok(checker) = updater::UpdateChecker::new(repo, channel, version) else {
+        let Ok(checker) = updater::UpdateChecker::new(channel, version) else {
             eprintln!("[updater] Failed to initialize update checker");
             return;
         };
@@ -350,14 +349,11 @@ fn init_updater() {
             match checker.check_for_updates() {
                 Ok(Some(release)) => {
                     println!("[updater] Found new update: {}", release.tag_name);
-                    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-                        let base_dir = PathBuf::from(local_appdata).join("lumos").join("updates");
-                        match checker.download_and_stage(&release, &base_dir) {
-                            Ok(staged) => {
-                                println!("[updater] Update staged to {}", staged.display());
-                            }
-                            Err(e) => eprintln!("[updater] Staging update failed: {e}"),
+                    match checker.download_and_stage(&release, &updates_folder()) {
+                        Ok(staged) => {
+                            println!("[updater] Update staged to {}", staged.display());
                         }
+                        Err(e) => eprintln!("[updater] Staging update failed: {e}"),
                     }
                 }
                 Ok(None) => {}
@@ -368,41 +364,19 @@ fn init_updater() {
     });
 }
 
+fn updates_folder() -> PathBuf {
+    data_folder().join("updates")
+}
+
 fn check_and_spawn_updater_helper_on_exit() {
-    let Ok(local_appdata) = std::env::var("LOCALAPPDATA") else {
-        return;
-    };
     let Ok(exe_path) = std::env::current_exe() else {
         return;
     };
     let Some(target_dir) = exe_path.parent() else {
         return;
     };
-    let Ok(current_version) = updater::UpdateChecker::new(
-        updater::REPOSITORY,
-        updater::Channel::for_version(env!("CARGO_PKG_VERSION")),
-        env!("CARGO_PKG_VERSION"),
-    ) else {
-        return;
-    };
-
-    let staged_dir = PathBuf::from(local_appdata)
-        .join("lumos")
-        .join("updates")
-        .join("install");
-
-    // Swap only a complete stage for a version actually newer than the one
-    // running, and only when both binaries are present (the helper refuses
-    // anything else, but checking here avoids a pointless spawn).
-    let Some(staged_version) = updater::staged_version(&staged_dir) else {
-        return;
-    };
-    if staged_version <= *current_version.current_version() {
-        return;
-    }
-    if !staged_dir.join("lumos.exe").is_file()
-        || !staged_dir.join("auto-update-helper.exe").is_file()
-    {
+    let staged_dir = updates_folder().join("install");
+    if !updater::has_newer_stage(&staged_dir, env!("CARGO_PKG_VERSION")) {
         return;
     }
 
