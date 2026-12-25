@@ -23,6 +23,16 @@ pub enum Layout {
     Columns,
 }
 
+/// What shows how far something is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProgressSign {
+    Circle,
+    Outline,
+    Rays,
+    Number,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WindowCorners {
@@ -50,6 +60,7 @@ pub enum Accent {
 pub struct Theme {
     pub name: String,
     pub layout: Layout,
+    pub progress: ProgressSign,
     pub window_corners: WindowCorners,
     pub radius: u8,
     pub row_height: u8,
@@ -219,6 +230,7 @@ mod tests {
             ("name = 'a'\n[dark]\ntext = 'red'", "red is not a colour"),
             ("name = 'a'\nradios = 3", "radios"),
             ("name = 'a'\nlayout = 'grid'", "grid"),
+            ("name = 'a'\nprogress = 'bar'", "bar"),
             ("name = 'a'\nrow_height = 5", "row_height"),
         ] {
             let error = Theme::parse(text).unwrap_err();

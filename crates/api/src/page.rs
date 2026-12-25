@@ -4,12 +4,14 @@ use crate::navigation::{FormField, MetadataItem};
 use std::sync::Arc;
 
 /// The first action of an item runs on Enter.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PageAction {
     pub id: String,
     pub title: String,
     /// Key names separated by spaces, such as `Ctrl Shift X`.
     pub shortcut: String,
+    /// A question to answer before it runs.
+    pub confirm: Option<String>,
 }
 
 /// What the host does after an action ran.
@@ -28,8 +30,35 @@ pub enum AfterAction {
     Create,
     /// Go back to the root search with this text.
     Search(String),
-    /// Change nothing yet; the plugin reports the outcome later.
-    Wait,
+    /// Change nothing.
+    Stay,
+    /// Change nothing yet. The rest arrives as [`RunNews`] of this run.
+    Wait(u64),
+    Say(Outcome),
+}
+
+/// What came of an action, in words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub text: String,
+    pub is_failure: bool,
+    /// Name of what can be done now, which `run_next` does.
+    pub next: Option<String>,
+}
+
+/// How far an action has come.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Progress {
+    /// What it is doing; may be empty.
+    pub text: String,
+    /// From 0 to 1, if that is known.
+    pub part: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunNews {
+    Progress(Progress),
+    Ended(AfterAction),
 }
 
 /// Whether a page shows all there is to show.

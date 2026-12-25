@@ -1,4 +1,5 @@
 name = "Slate"
+progress = "number"
 radius = 2
 row_height = 25
 heading_font = "Segoe UI Variable Text"

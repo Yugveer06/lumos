@@ -7,7 +7,10 @@
 //! starting something is only printed. Settings come from the plugin's defaults
 //! or from variables such as `LUMOS_SETTING_token`.
 
-use api::{AfterAction, CommandMode, CommandProvider, PageStatus, PluginManifest, Preview};
+use api::{
+    AfterAction, CommandMode, CommandProvider, PageStatus, PluginManifest, Preview, Progress,
+    RunNews,
+};
 use launcher::plugins::installed::scan;
 use plugin_host::{HostActions, Permissions, ScriptPlugin, WORKER_ARGUMENT};
 use serde_json::{Map, Value};
@@ -63,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     if !has_page {
         let after = plugin.run(&format!("{}/{command}", plugin.id()))?;
-        return finish(&plugin, &news, after);
+        return finish(&plugin, &news, &after);
     }
     let search = rest.first().map_or("", String::as_str);
     let filters = plugin.page_filters(command);
@@ -91,7 +94,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let action = actions.get(action).ok_or("no such action")?;
         println!("{} > {}", item.title, action.title);
         let after = plugin.run_view_action(command, &item.id, &action.id)?;
-        return finish(&plugin, &news, after);
+        return finish(&plugin, &news, &after);
     }
     for (index, item) in items.iter().enumerate().take(40) {
         if let Some(section) = &item.section {
@@ -166,15 +169,22 @@ fn say(what: &str) -> Result<(), String> {
 fn finish(
     plugin: &ScriptPlugin,
     news: &Receiver<()>,
-    after: AfterAction,
+    after: &AfterAction,
 ) -> Result<(), Box<dyn Error>> {
-    let mut after = after;
-    while after == AfterAction::Wait {
+    let AfterAction::Wait(run) = after else {
+        println!("then {after:?}");
+        return Ok(());
+    };
+    loop {
         news.recv_timeout(LONGEST_WAIT)?;
-        if let Some(outcome) = plugin.take_outcomes().pop() {
-            after = outcome?;
+        for (_, news) in plugin.take_news().into_iter().filter(|(id, _)| *id == *run) {
+            match news {
+                RunNews::Progress(Progress { text, part }) => println!("{text} {part:?}"),
+                RunNews::Ended(after) => {
+                    println!("then {after:?}");
+                    return Ok(());
+                }
+            }
         }
     }
-    println!("then {after:?}");
-    Ok(())
 }

@@ -91,6 +91,10 @@ impl PlatformServices for WindowsPlatformServices {
         desktop::appearance()
     }
 
+    fn accepts_messages(&self) -> bool {
+        window::accepts_messages()
+    }
+
     fn style_window(&self, handle: RawWindowHandle, corners: Corners, is_dark: bool) {
         window::style(handle, corners, is_dark);
     }

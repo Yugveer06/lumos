@@ -74,6 +74,7 @@ enum Target {
     Layouts,
     Mode,
     Motion,
+    Progress,
     OpenThemesFolder,
     UseSpaceKeys,
     SpaceKey(String),
@@ -716,6 +717,7 @@ impl State {
             Some(Target::Layouts) => theme::has_own_layout(settings),
             Some(Target::Mode) => theme::mode(settings) != 0,
             Some(Target::Motion) => theme::motion(settings) != 0,
+            Some(Target::Progress) => theme::progress(settings) != 0,
             Some(Target::Field(field)) => self
                 .plugin()
                 .is_some_and(|(_, settings)| settings.value(&field.key) != field.default),
@@ -742,6 +744,7 @@ impl State {
             Some(Target::Layouts) => theme::reset_layout(settings.as_ref()),
             Some(Target::Mode) => theme::choose_mode(settings.as_ref(), 0),
             Some(Target::Motion) => theme::choose_motion(settings.as_ref(), 0),
+            Some(Target::Progress) => theme::choose_progress(settings.as_ref(), 0),
             _ => return,
         }
         self.apply_theme();
@@ -1000,9 +1003,10 @@ impl State {
             row
         };
         let settings = self.host.settings.as_ref();
-        let choice = |target, title, description, choices: [(&str, &str); 3], chosen: usize| {
+        let choice = |target, title, description, choices: &[(&str, &str)], chosen: usize| {
             let mut row = Row::new(target, SettingKind::Choice, title, description);
-            row.view.options = strings(&choices.map(|(_, name)| name.to_string()));
+            let names: Vec<String> = choices.iter().map(|(_, name)| name.to_string()).collect();
+            row.view.options = strings(&names);
             row.view.option = chosen as i32;
             row.value(choices[chosen].1)
         };
@@ -1031,15 +1035,22 @@ impl State {
                 Target::Mode,
                 "Light or Dark",
                 "Which colors of the theme to use",
-                theme::MODES,
+                &theme::MODES,
                 theme::mode(settings),
             ),
             choice(
                 Target::Motion,
                 "Animations",
                 "Windows turns them off with Animation Effects in its Accessibility settings",
-                theme::MOTIONS,
+                &theme::MOTIONS,
                 theme::motion(settings),
+            ),
+            choice(
+                Target::Progress,
+                "Progress",
+                "What shows how far something is",
+                &theme::PROGRESS_SIGNS,
+                theme::progress(settings),
             ),
             own,
         ]
@@ -1324,6 +1335,7 @@ impl State {
         match target {
             Target::Mode => theme::choose_mode(settings, option),
             Target::Motion => theme::choose_motion(settings, option),
+            Target::Progress => theme::choose_progress(settings, option),
             target => return self.choose_field(target, option),
         }
         self.apply_theme();
@@ -1610,6 +1622,7 @@ fn own_icon(target: &Target) -> &'static str {
         Target::Layouts => "window",
         Target::Mode => "eye",
         Target::Motion => "video",
+        Target::Progress => "clock",
         Target::UseSpaceKeys => "zap",
         Target::CheckForUpdates => "download",
         Target::OpenDataFolder => "folder",

@@ -42,6 +42,7 @@ updater = { path = "crates/updater", package = "lumos-updater" }
 # backbuffer, hiding the DWM backdrop. Skia (Direct3D) is the renderer that
 # composites with the Mica/Acrylic backdrop on Windows.
 slint = { version = "=1.17.1", default-features = false, features = [
+    "unstable-winit-030",
     "std",
     "backend-winit",
     "compat-1-2",

@@ -1,5 +1,6 @@
 //! Small parts that every screen is made of.
 import { LumosTheme } from "../tokens.slint";
+import { Progress } from "Progress.slint";
 
 // Lets a scrolling page keep what has the focus in view.
 export global FocusKeeper {
@@ -115,6 +116,9 @@ export component Keys inherits HorizontalLayout {
 export component Hint inherits HorizontalLayout {
     in property <string> text;
     in property <[string]> keys;
+    // It goes on right now, and `part` says how far it is.
+    in property <bool> is-running;
+    in property <float> part;
     callback clicked();
     spacing: 7px;
     Text {
@@ -124,7 +128,8 @@ export component Hint inherits HorizontalLayout {
         vertical-alignment: center;
         TouchArea { clicked => { root.clicked(); } }
     }
-    Keys { keys: root.keys; }
+    if root.is-running: Progress { part: root.part; }
+    if !root.is-running: Keys { keys: root.keys; }
 }
 
 // Floats above everything else, and appears gently.
@@ -159,6 +164,9 @@ export component Button inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;
     in property <bool> primary: false;
+    // It goes on right now, and `part` says how far it is.
+    in property <bool> is-running;
+    in property <float> part;
     callback clicked();
 
     height: 27px;
@@ -180,7 +188,8 @@ export component Button inherits Rectangle {
             color: root.primary ? LumosTheme.on-accent : LumosTheme.text;
             vertical-alignment: center;
         }
-        if root.keys.length > 0: Keys {
+        if root.is-running: Progress { part: root.part; }
+        if root.keys.length > 0 && !root.is-running: Keys {
             keys: root.keys;
             on-accent: root.primary;
         }

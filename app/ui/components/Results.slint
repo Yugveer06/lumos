@@ -1,8 +1,12 @@
 //! What the launcher shows, and the parts its layouts arrange.
 import { ScrollView } from "std-widgets.slint";
-import { LumosTheme } from "../tokens.slint";
-import { KindIcon } from "Icons.slint";
+import { LumosTheme, ProgressSign } from "../tokens.slint";
+import { KindIcon, CheckIcon } from "Icons.slint";
+import { Progress, ProgressOutline } from "Progress.slint";
 import { Heading, Caption, Line, Selectable, Keys, Button, Entrance, Hint } from "Controls.slint";
+
+// What an action of an item is doing, or what came of it.
+export enum JobSign { none, running, done, failed }
 
 export struct ResultItem {
     id: string,
@@ -22,6 +26,13 @@ export struct ResultItem {
     section: string,
     // Offset of the row, including its section heading, in the list.
     top: length,
+    // Tells the item from others, also after another search.
+    about: string,
+    sign: JobSign,
+    // From 0 to 1, or less than 0 while nobody knows.
+    part: float,
+    // What came of the action.
+    note: string,
 }
 
 export struct Action {
@@ -32,6 +43,9 @@ export struct Action {
     // Shown instead of an icon.
     glyph: string,
     is-chosen: bool,
+    // It goes on right now, and `part` says how far it is.
+    is-running: bool,
+    part: float,
 }
 
 export struct Fact {
@@ -80,6 +94,9 @@ export global Results {
     in-out property <int> selected;
     in property <Detail> detail;
     in property <[Action]> actions;
+    // What came of an action of the selected item, or a question about one.
+    in property <string> message;
+    in property <bool> is-failure;
     in property <string> empty-title;
     in property <string> empty-hint;
     in-out property <bool> interactive: true;
@@ -100,7 +117,7 @@ export global Results {
 }
 
 // The icon of a program or file, or a drawing until there is one.
-component ItemIcon inherits Rectangle {
+export component ItemIcon inherits Rectangle {
     in property <bool> has-image;
     in property <image> image;
     in property <string> name;
@@ -119,6 +136,8 @@ component ItemIcon inherits Rectangle {
         name: root.name;
         size: root.size;
     }
+
+    @children
 }
 
 component TitlePart inherits Text {
@@ -185,6 +204,7 @@ component ResultRow inherits Rectangle {
                 has-image: root.item.has-icon;
                 image: root.item.icon;
                 name: root.item.icon-name;
+                if root.item.sign == JobSign.running && LumosTheme.progress == ProgressSign.outline: ProgressOutline { part: root.item.part; }
             }
         }
 
@@ -208,13 +228,28 @@ component ResultRow inherits Rectangle {
             overflow: elide;
         }
 
-        Text {
-            width: root.has-columns ? 92px : self.preferred-width;
-            text: root.item.kind;
-            font-size: LumosTheme.small;
-            color: LumosTheme.text-muted;
-            vertical-alignment: center;
-            overflow: elide;
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            max-width: root.has-columns ? 92px : root.width * 0.45;
+            min-width: root.has-columns ? 92px : 0px;
+            alignment: root.has-columns ? start : end;
+            spacing: 5px;
+            if root.item.sign == JobSign.running && LumosTheme.progress != ProgressSign.outline: Progress { part: root.item.part; }
+            if root.item.sign == JobSign.done: VerticalLayout {
+                alignment: center;
+                CheckIcon {
+                    size: 12px;
+                    stroke: LumosTheme.text-secondary;
+                }
+            }
+            if root.item.sign != JobSign.running || LumosTheme.progress == ProgressSign.outline: Text {
+                min-width: 0px;
+                text: root.item.sign == JobSign.done || root.item.sign == JobSign.failed ? root.item.note : root.item.kind;
+                font-size: LumosTheme.small;
+                color: root.item.sign == JobSign.failed ? LumosTheme.error : root.item.sign == JobSign.done ? LumosTheme.text-secondary : LumosTheme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
 
@@ -328,7 +363,7 @@ component ActionRow inherits Rectangle {
 
     height: LumosTheme.row-height;
     border-radius: LumosTheme.radius;
-    background: root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : transparent);
+    background: root.primary ? LumosTheme.accent-fill : (touch.has-hover || root.action.is-running ? LumosTheme.raised : transparent);
     animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
     HorizontalLayout {
@@ -343,7 +378,8 @@ component ActionRow inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        Keys {
+        if root.action.is-running: Progress { part: root.action.part; }
+        if !root.action.is-running: Keys {
             keys: root.action.keys;
             on-accent: root.primary;
         }
@@ -459,6 +495,14 @@ component Facts inherits VerticalLayout {
     }
 }
 
+component Message inherits Text {
+    text: Results.message;
+    font-size: LumosTheme.small;
+    color: Results.is-failure ? LumosTheme.error : LumosTheme.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
 component Nothing inherits VerticalLayout {
     alignment: center;
     spacing: 4px;
@@ -497,11 +541,20 @@ export component SideView inherits Rectangle {
             Rectangle {
                 vertical-stretch: Results.detail.hero == HeroKind.text || Results.detail.hero == HeroKind.image ? 0 : 1;
             }
+            if Results.message != "": VerticalLayout {
+                padding-left: 15px;
+                padding-right: 15px;
+                padding-bottom: 6px;
+                Message {
+                    wrap: word-wrap;
+                    max-height: 66px;
+                }
+            }
             VerticalLayout {
                 padding: LumosTheme.inset;
                 for action[index] in Results.actions: ActionRow {
                     action: action;
-                    primary: index == 0;
+                    primary: index == 0 && !action.is-running;
                     clicked => { Results.run-action(action.id); }
                 }
             }
@@ -526,7 +579,11 @@ component ActionBar inherits Rectangle {
         padding-left: 13px;
         padding-right: 13px;
         spacing: 16px;
-        if root.title != "": Text {
+        if Results.message != "": Message {
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        if root.title != "" && Results.message == "": Text {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.title;
@@ -538,9 +595,11 @@ component ActionBar inherits Rectangle {
             horizontal-stretch: 0;
             text: action.title;
             keys: action.keys;
+            is-running: action.is-running;
+            part: action.part;
             clicked => { Results.run-action(action.id); }
         }
-        if root.title == "": Rectangle { }
+        if root.title == "" && Results.message == "": Rectangle { }
     }
 }
 
@@ -703,6 +762,10 @@ export component BestMatch inherits Rectangle {
                     image: self.is-detailed ? Results.detail.image : root.best.icon;
                     name: root.best.icon-name;
                     size: 38px;
+                    if root.best.sign == JobSign.running && LumosTheme.progress == ProgressSign.outline: ProgressOutline {
+                        size: 38px;
+                        part: root.best.part;
+                    }
                 }
             }
             VerticalLayout {
@@ -728,7 +791,9 @@ export component BestMatch inherits Rectangle {
                     alignment: center;
                     if index < 2: Button {
                         text: action.title;
-                        primary: index == 0;
+                        primary: index == 0 && !action.is-running;
+                        is-running: action.is-running;
+                        part: action.part;
                         clicked => { Results.run-action(action.id); }
                     }
                 }
@@ -806,7 +871,8 @@ export component Columns inherits Rectangle {
                     text: Results.detail.title;
                     font-size: Results.detail.hero == HeroKind.answer ? 20px : 14px;
                 }
-                Text {
+                if Results.message != "": Message { }
+                if Results.message == "": Text {
                     text: Results.detail.hero == HeroKind.icon && Results.detail.facts.length > 0 ? Results.detail.facts[0].value : Results.detail.text;
                     font-size: LumosTheme.small;
                     color: LumosTheme.text-secondary;
@@ -820,7 +886,9 @@ export component Columns inherits Rectangle {
                     alignment: center;
                     Button {
                         text: action.title;
-                        primary: index == 0;
+                        primary: index == 0 && !action.is-running;
+                        is-running: action.is-running;
+                        part: action.part;
                         clicked => { Results.run-action(action.id); }
                     }
                 }

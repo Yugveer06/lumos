@@ -187,6 +187,65 @@ pub fn center_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
     Ok(())
 }
 
+/// Shows a window of this size in pixels at the bottom of the primary screen,
+/// in the middle or beside the clock, without giving it the focus, now or when
+/// it is clicked.
+pub fn show_message(
+    handle: RawWindowHandle,
+    (width, height): (i32, i32),
+    is_aside: bool,
+) -> Result<(), PlatformError> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, SPI_GETWORKAREA,
+        SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
+        WS_EX_NOACTIVATE,
+    };
+    let hwnd = hwnd_from(handle)?;
+    // SAFETY: Reads and changes the style of a live window.
+    let was_visible = unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
+        IsWindowVisible(hwnd) != 0
+    };
+    if !was_visible {
+        cloak_until_painted(hwnd)?;
+    }
+    let mut area = RECT::default();
+    // SAFETY: The work area is written to a RECT, and the window is live.
+    let is_placed = unsafe {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) != 0 && {
+            let gap = height / 4;
+            let x = if is_aside {
+                area.right - width - gap
+            } else {
+                area.left + (area.right - area.left - width) / 2
+            };
+            let y = area.bottom - height - gap;
+            let flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, flags) != 0
+        }
+    };
+    if is_placed {
+        Ok(())
+    } else {
+        Err(PlatformError::Win32Failed(
+            "SetWindowPos failed".to_string(),
+        ))
+    }
+}
+
+/// Whether nobody plays a game, watches something in full screen or presents.
+pub(super) fn accepts_messages() -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, SHQueryUserNotificationState,
+    };
+    let mut state = 0;
+    // SAFETY: Writes the state to a live i32.
+    let result = unsafe { SHQueryUserNotificationState(&raw mut state) };
+    result < 0 || [QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP].contains(&state)
+}
+
 /// Show the window, position it, and steal foreground focus.
 /// Uses `SW_SHOW` without `SW_RESTORE` to prevent Windows Shell taskbar button creation.
 pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformError> {

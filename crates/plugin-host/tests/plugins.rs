@@ -2,8 +2,8 @@
 #![cfg(windows)]
 
 use api::{
-    AfterAction, CommandManifest, CommandMode, CommandProvider, PageFilter, PageStatus,
-    PluginManifest, PluginSource,
+    AfterAction, CommandManifest, CommandMode, CommandProvider, Outcome, PageFilter, PageStatus,
+    PluginManifest, PluginSource, Progress, RunNews,
 };
 use plugin_host::{HostActions, ScriptPlugin};
 use serde_json::{Map, json};
@@ -124,8 +124,14 @@ impl Bench {
 
     fn outcome(&self) -> Result<AfterAction, String> {
         loop {
-            if let Some(outcome) = self.plugin.take_outcomes().pop() {
-                return outcome.map_err(|e| e.to_string());
+            for (_, news) in self.plugin.take_news() {
+                match news {
+                    RunNews::Ended(AfterAction::Say(said)) if said.is_failure => {
+                        return Err(said.text);
+                    }
+                    RunNews::Ended(after) => return Ok(after),
+                    RunNews::Progress(_) => {}
+                }
             }
             self.wait();
         }
@@ -136,7 +142,7 @@ impl Bench {
         let items = self.plugin.view_items("search", query, 0, 1);
         let ran = self.plugin.run_view_action("search", &items[0].id, action);
         match ran {
-            Ok(AfterAction::Wait) => self.outcome(),
+            Ok(AfterAction::Wait(_)) => self.outcome(),
             other => other.map_err(|e| e.to_string()),
         }
     }
@@ -219,10 +225,8 @@ fn shows_items_and_does_what_their_actions_say() {
     let detail = bench.plugin.view_detail("search", &items[0].id).unwrap();
     assert_eq!(detail.metadata[0].value, "12");
 
-    assert_eq!(
-        bench.plugin.run("test.plugin/go").unwrap(),
-        AfterAction::Wait
-    );
+    let ran = bench.plugin.run("test.plugin/go").unwrap();
+    assert!(matches!(ran, AfterAction::Wait(_)));
     assert_eq!(bench.outcome(), Ok(AfterAction::Close));
     assert_eq!(bench.did.borrow().last().unwrap(), "copy went");
 }
@@ -371,7 +375,7 @@ fn results_of_an_earlier_search_do_nothing() {
     bench.search("Berlin").unwrap();
     let shown = bench.plugin.view_items("search", "Paris", 0, 9);
     let act = |id: &str| bench.plugin.run_view_action("search", id, "0").unwrap();
-    assert_eq!(act(&shown[0].id), AfterAction::Wait);
+    assert_eq!(act(&shown[0].id), AfterAction::Stay);
     assert!(bench.did.borrow().is_empty());
 
     bench.search("Paris").unwrap();
@@ -387,4 +391,98 @@ fn a_filter_ignores_case_in_every_alphabet() {
         &[],
     );
     assert_eq!(bench.search("ärger ÜBER").unwrap(), ["Über Ärger"]);
+}
+
+#[test]
+fn runs_report_their_own_progress_and_what_comes_next() {
+    let bench = Bench::new(
+        r#"
+        local tries = 0
+        return {
+            search = function(query: string)
+                return {
+                    {
+                        title = query,
+                        actions = {
+                            { title = "Get", confirm = "Really?", run = function()
+                                lumos.progress("Getting\nmore", 7)
+                                return {
+                                    done = "Got it",
+                                    action = { title = "Again", run = function() return { copy = "again" } end },
+                                }
+                            end },
+                            { run = function()
+                                lumos.progress("Trying")
+                                tries += 1
+                                if tries < 2 then error("no luck") end
+                                return { failed = `gave up after {tries}`, action = { title = "Look", open = "https://example.org" } }
+                            end },
+                        },
+                    },
+                    { title = query, id = "own" },
+                }
+            end,
+        }
+        "#,
+        &[],
+    );
+    bench.search("a").unwrap();
+    let items = bench.plugin.view_items("search", "a", 0, 9);
+    let actions = bench.plugin.view_actions("search", &items[0].id);
+    assert_eq!(actions[0].confirm.as_deref(), Some("Really?"));
+    assert_eq!(actions[1].confirm, None);
+    let start = |action: &str| {
+        let started = bench.plugin.run_view_action("search", &items[0].id, action);
+        run_of(started.unwrap())
+    };
+    let (get, fail) = (start("0"), start("1"));
+    assert_ne!(get, fail);
+    let mut news = Vec::new();
+    while news.len() < 4 {
+        bench.wait();
+        news.extend(bench.plugin.take_news());
+    }
+    let progress = |text: &str, part| {
+        let text = text.to_string();
+        RunNews::Progress(Progress { text, part })
+    };
+    let said = |text: &str, is_failure, next: &str| {
+        RunNews::Ended(AfterAction::Say(Outcome {
+            text: text.to_string(),
+            is_failure,
+            next: Some(next.to_string()),
+        }))
+    };
+    let expected = [
+        (get, progress("Getting", Some(1.0))),
+        (get, said("Got it", false, "Again")),
+        (fail, progress("Trying", None)),
+        (fail, said("main.luau:19: no luck", true, "Try Again")),
+    ];
+    assert_eq!(news, expected);
+
+    run_of(bench.plugin.run_next(get).unwrap());
+    assert_eq!(bench.outcome(), Ok(AfterAction::Close));
+    let second = run_of(bench.plugin.run_next(fail).unwrap());
+    assert_eq!(bench.outcome().unwrap_err(), "gave up after 2");
+    assert_eq!(bench.plugin.run_next(second).unwrap(), AfterAction::Close);
+    assert_eq!(
+        *bench.did.borrow(),
+        ["copy again", "open https://example.org"]
+    );
+    assert!(bench.plugin.run_next(second + 1).is_err());
+
+    bench.search("b").unwrap();
+    bench.search("a").unwrap();
+    let again = bench.plugin.view_items("search", "a", 0, 9);
+    assert_ne!(items[0].id, again[0].id);
+    assert_eq!(items[0].identity, again[0].identity);
+    assert_ne!(items[0].identity, items[1].identity);
+}
+
+fn run_of(after: AfterAction) -> u64 {
+    match after {
+        AfterAction::Wait(run) => run,
+        other => panic!("{other:?} is no run"),
+    }
 }

@@ -1,0 +1,84 @@
+//! The little window that speaks while Lumos is closed.
+import { LumosTheme, ProgressSign } from "tokens.slint";
+import { ItemIcon, JobSign } from "components/Results.slint";
+import { Progress, ProgressOutline } from "components/Progress.slint";
+import { Entrance } from "components/Controls.slint";
+
+export component MessageWindow inherits Window {
+    title: "Lumos Message";
+    no-frame: true;
+    always-on-top: true;
+    default-font-family: LumosTheme.font;
+    default-font-size: LumosTheme.body;
+    background: LumosTheme.menu.with-alpha(1.0);
+    preferred-width: root.wanted-width;
+    preferred-height: root.wanted-height;
+
+    in property <bool> has-image;
+    in property <image> image;
+    in property <string> icon-name;
+    in property <string> subject;
+    in property <string> words;
+    in property <JobSign> sign;
+    in property <float> part;
+    in property <bool> has-words;
+
+    out property <length> wanted-width: content.preferred-width;
+    out property <length> wanted-height: 36px;
+    out property <bool> is-pointed-at: touch.has-hover;
+
+    callback clicked();
+    callback pointed-at();
+    callback resized();
+
+    public function enter() { entrance.play(); }
+
+    changed is-pointed-at => { root.pointed-at(); }
+    changed wanted-width => { root.resized(); }
+
+    entrance := Entrance { }
+
+    content := HorizontalLayout {
+        x: 0px;
+        width: self.preferred-width;
+        height: root.wanted-height;
+        padding-left: 8px;
+        padding-right: root.has-words ? 12px : 8px;
+        spacing: 9px;
+        opacity: entrance.progress;
+
+        VerticalLayout {
+            alignment: center;
+            ItemIcon {
+                has-image: root.has-image;
+                image: root.image;
+                name: root.icon-name;
+                if root.sign == JobSign.running && LumosTheme.progress == ProgressSign.outline: ProgressOutline { part: root.part; }
+            }
+        }
+        if root.has-words: Text {
+            max-width: 240px;
+            text: root.subject;
+            color: LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.has-words: Text {
+            max-width: 260px;
+            text: root.words;
+            color: root.sign == JobSign.failed ? LumosTheme.error : LumosTheme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.sign == JobSign.running && (root.has-words || LumosTheme.progress != ProgressSign.outline): Progress { part: root.part; }
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: LumosTheme.line;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}

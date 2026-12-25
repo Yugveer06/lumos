@@ -187,6 +187,11 @@ pub trait PlatformServices: Send + Sync {
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
 
+    /// Whether something may appear on the screen that the user did not ask for.
+    fn accepts_messages(&self) -> bool {
+        true
+    }
+
     /// Corners, and whether what Windows draws around the window is dark.
     fn style_window(&self, handle: RawWindowHandle, corners: Corners, is_dark: bool);
 

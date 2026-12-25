@@ -1,7 +1,7 @@
 //! Reads what a plugin returned, and says what is wrong with it.
 
 use mlua::{Function, Table, Value};
-use protocol::{Action, Effect, Fact, Item};
+use protocol::{Action, Effect, Fact, Item, Reply, Told};
 
 const MAX_ITEMS: usize = 500;
 
@@ -51,6 +51,7 @@ fn read_item(value: Value) -> Result<(Item, Vec<Option<Function>>), String> {
         actions.push(Action {
             title: usual_title(&effect).to_string(),
             shortcut: None,
+            confirm: text(&table, "confirm")?,
             effect,
         });
         functions.push(function);
@@ -69,6 +70,7 @@ fn read_item(value: Value) -> Result<(Item, Vec<Option<Function>>), String> {
         None => Vec::new(),
     };
     let item = Item {
+        id: text(&table, "id")?,
         title,
         subtitle: text(&table, "subtitle")?.unwrap_or_default(),
         kind: text(&table, "kind")?.unwrap_or_default(),
@@ -88,25 +90,53 @@ fn read_action(table: &Table) -> Result<(Action, Option<Function>), String> {
     let action = Action {
         title,
         shortcut: text(table, "shortcut")?,
+        confirm: text(table, "confirm")?,
         effect,
     };
     Ok((action, function))
 }
 
-/// What a function returned that ran as an action or command.
-pub fn read_outcome(value: &Value) -> Result<Effect, String> {
-    match value {
-        Value::Nil => Ok(Effect::Close),
-        Value::String(name) if name == "reload" => Ok(Effect::Reload),
-        Value::Table(table) => match read_effect(table)? {
-            Some((_, Some(_))) => Err("an action cannot return another function".to_string()),
-            Some((effect, None)) => Ok(effect),
-            None => Ok(Effect::Close),
-        },
-        other => Err(format!(
-            "nothing, \"reload\" or a table was expected, not {}",
-            name_of(other)
-        )),
+/// What a function returned that ran as an action or command, and the function
+/// that what it offers next would run.
+pub fn read_outcome(value: &Value) -> Result<(Reply, Option<Function>), String> {
+    let table = match value {
+        Value::Nil => return Ok((Reply::Done(Effect::Close), None)),
+        Value::String(name) if name == "reload" => {
+            return Ok((Reply::Done(Effect::Reload), None));
+        }
+        Value::Table(table) => table,
+        other => {
+            return Err(format!(
+                "nothing, \"reload\" or a table was expected, not {}",
+                name_of(other)
+            ));
+        }
+    };
+    let done = text(table, "done")?.map(|text| (text, false));
+    let told = match done {
+        Some(done) => Some(done),
+        None => text(table, "failed")?.map(|text| (text, true)),
+    };
+    if let Some((words, is_failure)) = told {
+        let offered = match self::value(table, "action")? {
+            None => None,
+            Some(Value::Table(action)) => {
+                Some(read_action(&action).map_err(|e| format!("action: {e}"))?)
+            }
+            Some(other) => return Err(format!("action must be a table, not {}", name_of(&other))),
+        };
+        let (next, function) = offered.map_or((None, None), |(next, run)| (Some(next), run));
+        let told = Told {
+            text: words,
+            is_failure,
+            next,
+        };
+        return Ok((Reply::Told(told), function));
+    }
+    match read_effect(table)? {
+        Some((_, Some(_))) => Err("an action cannot return another function".to_string()),
+        Some((effect, None)) => Ok((Reply::Done(effect), None)),
+        None => Ok((Reply::Done(Effect::Close), None)),
     }
 }
 

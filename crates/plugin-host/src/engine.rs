@@ -8,7 +8,7 @@ use mlua::{
     Error, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, SerializeOptions, Table, Thread,
     ThreadStatus, UserData, Value, VmState,
 };
-use protocol::{Call, Reply, Start};
+use protocol::{Action, Call, Effect, Reply, Start, Told};
 use serde_json::{Map, Value as Json};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -25,10 +25,15 @@ const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 /// Searches whose actions can still be run.
 const REMEMBERED_SEARCHES: usize = 4;
+/// Runs whose offered next step can still be taken.
+const REMEMBERED_RUNS: usize = 32;
+/// More does not fit where it is shown.
+const MAX_PROGRESS_LETTERS: usize = 60;
 
 /// A script that waits for a website.
 pub struct Waiting {
     thread: Thread,
+    function: Function,
     pub request: WebRequest,
     pub call: Call,
 }
@@ -44,7 +49,9 @@ pub struct Engine {
     commands: Table,
     deadline: Rc<Cell<Instant>>,
     printed: Rc<RefCell<Vec<String>>>,
+    progress: Rc<RefCell<Option<Reply>>>,
     searches: VecDeque<(u64, Functions)>,
+    next: VecDeque<(u64, Function)>,
 }
 
 struct Prepared(WebRequest);
@@ -55,6 +62,7 @@ impl Engine {
         let lua = Lua::new();
         let deadline = Rc::new(Cell::new(Instant::now() + TIME_LIMIT));
         let printed = Rc::default();
+        let progress = Rc::default();
         let until = deadline.clone();
         lua.set_interrupt(move |_| {
             if Instant::now() < until.get() {
@@ -67,6 +75,7 @@ impl Engine {
         let prepared = lua
             .set_memory_limit(MAX_MEMORY)
             .and_then(|_| library(&lua, start, permissions, &printed, &deadline))
+            .and_then(|api| add_progress(&lua, &api, &progress).map(|()| api))
             .map_err(|e| readable(&e))?;
         let commands = module(&lua, &folder, MAIN).map_err(|e| readable(&e))?;
         let Value::Table(commands) = commands else {
@@ -78,7 +87,9 @@ impl Engine {
             commands,
             deadline,
             printed,
+            progress,
             searches: VecDeque::new(),
+            next: VecDeque::new(),
         })
     }
 
@@ -86,10 +97,14 @@ impl Engine {
         self.printed.take()
     }
 
+    pub fn take_progress(&self) -> Option<Reply> {
+        self.progress.take()
+    }
+
     pub fn call(&mut self, id: u64, settings: &Map<String, Json>, call: Call) -> Step {
         let thread = self.prepare(settings, &call);
         match thread {
-            Ok((thread, arguments)) => self.resume(id, thread, call, arguments),
+            Ok((function, thread, arguments)) => self.resume(id, function, thread, call, arguments),
             Err(e) => Step::Finished(Reply::Failed(e)),
         }
     }
@@ -98,7 +113,7 @@ impl Engine {
         &self,
         settings: &Map<String, Json>,
         call: &Call,
-    ) -> Result<(Thread, MultiValue), String> {
+    ) -> Result<(Function, Thread, MultiValue), String> {
         let explained = |e: Error| readable(&e);
         let settings = to_lua(&self.lua, settings).map_err(explained)?;
         self.api.set_readonly(false);
@@ -127,9 +142,17 @@ impl Engine {
                     .ok_or("this list is out of date, search again")?;
                 (function, nothing())
             }
+            Call::Next { run } => {
+                let next = self.next.iter().find(|(id, _)| id == run);
+                let (_, function) = next.ok_or("this was too long ago, start again")?;
+                (function.clone(), nothing())
+            }
         };
-        let thread = self.lua.create_thread(function).map_err(explained)?;
-        Ok((thread, arguments))
+        let thread = self
+            .lua
+            .create_thread(function.clone())
+            .map_err(explained)?;
+        Ok((function, thread, arguments))
     }
 
     fn command(&self, name: &str) -> Result<Function, String> {
@@ -149,7 +172,13 @@ impl Engine {
             Ok(table) => table,
             Err(e) => return Step::Finished(Reply::Failed(readable(&e))),
         };
-        self.resume(id, waiting.thread, waiting.call, Value::Table(table))
+        let Waiting {
+            thread,
+            function,
+            call,
+            ..
+        } = waiting;
+        self.resume(id, function, thread, call, Value::Table(table))
     }
 
     fn answer_table(&self, answer: Result<WebResponse, String>) -> mlua::Result<Table> {
@@ -167,6 +196,7 @@ impl Engine {
     fn resume(
         &mut self,
         id: u64,
+        function: Function,
         thread: Thread,
         call: Call,
         arguments: impl IntoLuaMulti,
@@ -174,7 +204,7 @@ impl Engine {
         self.deadline.set(Instant::now() + TIME_LIMIT);
         let result = match thread.resume::<Value>(arguments) {
             Ok(result) => result,
-            Err(e) => return Step::Finished(Reply::Failed(readable(&e))),
+            Err(e) => return Step::Finished(self.failed(id, function, &call, readable(&e))),
         };
         if thread.status() == ThreadStatus::Resumable {
             let request = result
@@ -184,6 +214,7 @@ impl Engine {
             return match request {
                 Some(request) => Step::Waits(Box::new(Waiting {
                     thread,
+                    function,
                     request,
                     call,
                 })),
@@ -199,9 +230,42 @@ impl Engine {
                 Reply::Items(items)
             })
         } else {
-            read_outcome(&result).map(Reply::Done)
+            read_outcome(&result).map(|(reply, next)| match reply {
+                Reply::Told(told) if told.is_failure && told.next.is_none() => {
+                    self.failed(id, function.clone(), &call, told.text)
+                }
+                reply => {
+                    self.remember(id, next);
+                    reply
+                }
+            })
         };
-        Step::Finished(reply.unwrap_or_else(Reply::Failed))
+        Step::Finished(reply.unwrap_or_else(|e| self.failed(id, function, &call, e)))
+    }
+
+    /// Commands and actions can be tried again.
+    fn failed(&mut self, id: u64, function: Function, call: &Call, text: String) -> Reply {
+        if matches!(call, Call::Search { .. }) {
+            return Reply::Failed(text);
+        }
+        self.remember(id, Some(function));
+        Reply::Told(Told {
+            text,
+            is_failure: true,
+            next: Some(Action {
+                title: "Try Again".to_string(),
+                shortcut: None,
+                confirm: None,
+                effect: Effect::Call,
+            }),
+        })
+    }
+
+    fn remember(&mut self, run: u64, next: Option<Function>) {
+        if let Some(next) = next {
+            self.next.push_front((run, next));
+            self.next.truncate(REMEMBERED_RUNS);
+        }
     }
 }
 
@@ -212,6 +276,25 @@ fn to_lua(lua: &Lua, value: &impl serde::Serialize) -> mlua::Result<Value> {
         .serialize_unit_to_null(false)
         .set_array_metatable(false);
     lua.to_value_with(value, options)
+}
+
+fn add_progress(lua: &Lua, api: &Table, progress: &Rc<RefCell<Option<Reply>>>) -> mlua::Result<()> {
+    let latest = progress.clone();
+    let report = lua.create_function(move |_, (text, part): (Option<String>, Option<f32>)| {
+        let line = text.unwrap_or_default();
+        let line = line.lines().next().unwrap_or_default();
+        latest.replace(Some(Reply::Progress {
+            text: line.chars().take(MAX_PROGRESS_LETTERS).collect(),
+            part: part
+                .filter(|part| part.is_finite())
+                .map(|part| part.clamp(0.0, 1.0)),
+        }));
+        Ok(())
+    })?;
+    api.set_readonly(false);
+    api.set("progress", report)?;
+    api.set_readonly(true);
+    Ok(())
 }
 
 /// Makes `lumos` and takes away what could reach around it.

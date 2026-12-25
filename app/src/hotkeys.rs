@@ -173,12 +173,10 @@ fn open(palette: &Palette, window: &LauncherWindow, item_id: Option<&str>) {
     }
     if let Some((id, Activation::Run)) = &activation {
         let ran = palette.core.borrow().execute_item(id);
-        match ran {
-            Ok(after) => palette.finish(window, &after),
-            Err(e) => {
-                palette.show(window);
-                palette.show_failure(window, id, "This", &e.to_string());
-            }
+        let has_failed = ran.is_err();
+        palette.after_run(window, palette.chosen_by_id(id, "This command"), ran);
+        if has_failed {
+            palette.show(window);
         }
         return;
     }

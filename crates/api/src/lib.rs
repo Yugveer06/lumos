@@ -17,7 +17,10 @@ pub use manifest::{
     ToolManifest, WidgetManifest, WidgetMode,
 };
 pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
-pub use page::{AfterAction, Form, FormError, ItemDetail, PageAction, PageStatus, Preview};
+pub use page::{
+    AfterAction, Form, FormError, ItemDetail, Outcome, PageAction, PageStatus, Preview, Progress,
+    RunNews,
+};
 pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
 pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
@@ -53,6 +56,10 @@ pub struct Command {
     #[serde(default)]
     pub section: Option<String>,
     pub action: String,
+    /// What the item is recognized by when its id changes with every search.
+    /// Unique among all plugins; empty if the id stays.
+    #[serde(default)]
+    pub identity: String,
 }
 
 /// The semantic application API. Both Lumos core and plugins call this —
@@ -195,9 +202,14 @@ pub trait CommandProvider {
         PageStatus::Ready
     }
 
-    /// What became of actions that answered [`AfterAction::Wait`].
-    fn take_outcomes(&self) -> Vec<Result<AfterAction, ApiError>> {
+    /// What happened since the last call in runs that answered [`AfterAction::Wait`].
+    fn take_news(&self) -> Vec<(u64, RunNews)> {
         Vec::new()
+    }
+
+    /// Does what the [`Outcome`] of a run offers.
+    fn run_next(&self, run: u64) -> Result<AfterAction, ApiError> {
+        Err(ApiError::ItemNotFound(run.to_string()))
     }
 
     /// Content of the side pane for an item; `None` for pages without one.
