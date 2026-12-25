@@ -15,28 +15,21 @@ use crate::{
     OpenWindowInfo, PlatformError, PlatformServices, SystemAppearance, WindowBackdrop,
 };
 use raw_window_handle::RawWindowHandle;
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 
+/// Where Windows keeps apps from the Store, by their id.
+const APPS_FOLDER: &str = "shell:AppsFolder\\";
+
 pub struct WindowsPlatformServices;
-
-impl WindowsPlatformServices {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl Default for WindowsPlatformServices {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 impl PlatformServices for WindowsPlatformServices {
     fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError> {
         Ok(app_indexer::discover_start_menu_apps())
     }
 
-    fn known_folder_path(&self, folder: KnownFolder) -> Result<Option<PathBuf>, PlatformError> {
+    fn known_folder_path(&self, folder: KnownFolder) -> Option<PathBuf> {
         use windows_sys::Win32::System::Com::CoTaskMemFree;
         use windows_sys::Win32::UI::Shell::{
             FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, KF_FLAG_DEFAULT,
@@ -60,7 +53,7 @@ impl PlatformServices for WindowsPlatformServices {
             )
         };
         if hr != 0 || path_ptr.is_null() {
-            return Ok(None);
+            return None;
         }
         // SAFETY: path_ptr points to a null-terminated UTF-16 string; we only
         // read up to the terminator and never write.
@@ -74,7 +67,7 @@ impl PlatformServices for WindowsPlatformServices {
         let path = PathBuf::from(os_string);
         // SAFETY: path_ptr was allocated by CoTaskMemAlloc inside SHGetKnownFolderPath.
         unsafe { CoTaskMemFree(path_ptr.cast()) };
-        Ok(Some(path))
+        Some(path)
     }
 
     fn register_global_hotkey(
@@ -83,10 +76,6 @@ impl PlatformServices for WindowsPlatformServices {
         callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<HotkeyHandle, PlatformError> {
         hotkey::register_hotkey(hotkey, callback).map_err(PlatformError::HotkeyFailed)
-    }
-
-    fn launch_app(&self, app: &DiscoveredApp) -> Result<(), PlatformError> {
-        self.launch_path(&app.exec_path)
     }
 
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError> {
@@ -106,16 +95,19 @@ impl PlatformServices for WindowsPlatformServices {
     }
 
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
-        match std::process::Command::new("explorer")
-            .arg("/select,")
-            .arg(path)
+        use std::os::windows::process::CommandExt as _;
+
+        // Explorer also splits its arguments at commas, unless they are quoted.
+        let mut selection = std::ffi::OsString::from("/select,\"");
+        selection.push(path);
+        selection.push("\"");
+        std::process::Command::new("explorer")
+            .raw_arg(selection)
             .spawn()
-        {
-            Ok(_) => Ok(()),
-            Err(e) => Err(PlatformError::LaunchFailed(format!(
-                "Failed to open Windows Explorer: {e}"
-            ))),
-        }
+            .map(drop)
+            .map_err(|e| {
+                PlatformError::LaunchFailed(format!("Failed to open Windows Explorer: {e}"))
+            })
     }
 
     fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError> {
@@ -166,48 +158,34 @@ impl PlatformServices for WindowsPlatformServices {
     }
 }
 
+/// Null-terminated, as Windows expects it.
+fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
+    let text = text.as_ref();
+    text.encode_wide().chain(std::iter::once(0)).collect()
+}
+
 fn launch(path: &Path, verb: &str) -> Result<(), PlatformError> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{
         SEE_MASK_FLAG_NO_UI, SEE_MASK_NO_CONSOLE, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    let path_os = path.as_os_str();
-
     // UWP apps are stored as `shell:AppsFolder\{aumid}` URIs. ShellExecute
     // does not tokenize lpFile, so the URI must go in lpParameters with
     // `explorer.exe` as the host binary.
-    let (file_wide, params_wide): (Vec<u16>, Option<Vec<u16>>) = match path_os.to_str() {
-        Some(s) if s.starts_with("shell:AppsFolder\\") => (
-            std::ffi::OsStr::new("explorer.exe")
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect(),
-            Some(
-                s.encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect::<Vec<u16>>(),
-            ),
-        ),
-        _ => (
-            path_os.encode_wide().chain(std::iter::once(0)).collect(),
-            None,
-        ),
+    let (file, parameters) = match path.to_str() {
+        Some(uri) if uri.starts_with(APPS_FOLDER) => (wide("explorer.exe"), Some(wide(uri))),
+        _ => (wide(path), None),
     };
-
-    let operation_wide: Vec<u16> = std::ffi::OsStr::new(verb)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let verb = wide(verb);
 
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NO_CONSOLE | SEE_MASK_FLAG_NO_UI;
-    info.lpVerb = operation_wide.as_ptr();
-    info.lpFile = file_wide.as_ptr();
-    if let Some(params) = &params_wide {
-        info.lpParameters = params.as_ptr();
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    if let Some(parameters) = &parameters {
+        info.lpParameters = parameters.as_ptr();
     }
     info.nShow = SW_SHOWNORMAL;
 

@@ -103,7 +103,7 @@ impl RgbaImage {
             }
         }
         // Most programs leave the fourth byte unset instead of storing opacity.
-        if pixels.chunks_exact(4).all(|pixel| pixel[3] == 0) {
+        if has_no_opacity(&pixels) {
             for pixel in pixels.chunks_exact_mut(4) {
                 pixel[3] = 255;
             }
@@ -170,6 +170,11 @@ impl RgbaImage {
             pixels,
         }
     }
+}
+
+/// Whether the fourth byte of every pixel was left unset.
+pub(crate) fn has_no_opacity(pixels: &[u8]) -> bool {
+    pixels.chunks_exact(4).all(|pixel| pixel[3] == 0)
 }
 
 #[cfg(test)]

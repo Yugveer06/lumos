@@ -1,4 +1,4 @@
-//! Platform abstraction: `PlatformServices` trait with windows/linux/macos implementations.
+//! Platform abstraction: `PlatformServices` trait, implemented for Windows. Elsewhere it does nothing yet.
 
 #[cfg(target_os = "windows")]
 pub mod windows;
@@ -8,10 +8,9 @@ pub mod image;
 pub use error::PlatformError;
 
 use raw_window_handle::RawWindowHandle;
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppType {
     Win32,
     Uwp,
@@ -19,7 +18,16 @@ pub enum AppType {
     Steam,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Starts the id of an entry of the Start Menu; the path of its file follows.
+pub const START_MENU_ID: &str = "win32:";
+
+/// What to open to start an application. A shortcut also holds the arguments
+/// and the folder that its program is started with.
+pub fn launch_target<'a>(app_id: &'a str, exec_path: &'a str) -> &'a Path {
+    Path::new(app_id.strip_prefix(START_MENU_ID).unwrap_or(exec_path))
+}
+
+#[derive(Debug, Clone)]
 pub struct DiscoveredApp {
     pub id: String,
     pub name: String,
@@ -36,12 +44,10 @@ pub enum KnownFolder {
 }
 
 /// Material applied to the native window backdrop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowBackdrop {
     /// Windows Acrylic backdrop (translucent blur behind).
     Acrylic,
-    /// Windows Mica backdrop (subtle desktop-tinted material).
-    Mica,
     /// Solid opaque background (system/theme surface fallback).
     Solid,
 }
@@ -69,16 +75,14 @@ pub struct OpenWindowInfo {
 
 #[derive(Debug)]
 pub struct HotkeyHandle {
-    pub id: u32,
     thread_id: u32,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl HotkeyHandle {
     #[cfg(target_os = "windows")]
-    pub(crate) fn new(id: u32, thread_id: u32, thread: std::thread::JoinHandle<()>) -> Self {
+    pub(crate) fn new(thread_id: u32, thread: std::thread::JoinHandle<()>) -> Self {
         Self {
-            id,
             thread_id,
             thread: Some(thread),
         }
@@ -130,13 +134,13 @@ pub enum Corners {
 }
 
 pub trait PlatformServices: Send + Sync {
-    /// Enumerate all installed applications asynchronously/synchronously.
+    /// Enumerate all installed applications.
     fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError>;
 
     /// Resolve a well-known OS folder (Documents, Desktop, Downloads) to its
-    /// absolute path. Returns `Ok(None)` when the folder does not exist on
+    /// absolute path. Returns `None` when the folder does not exist on
     /// this system (or the platform does not define it).
-    fn known_folder_path(&self, folder: KnownFolder) -> Result<Option<PathBuf>, PlatformError>;
+    fn known_folder_path(&self, folder: KnownFolder) -> Option<PathBuf>;
 
     /// Register global activation hotkey (e.g. Alt+Space).
     fn register_global_hotkey(
@@ -144,9 +148,6 @@ pub trait PlatformServices: Send + Sync {
         hotkey: &str,
         callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<HotkeyHandle, PlatformError>;
-
-    /// Launch application by `DiscoveredApp`.
-    fn launch_app(&self, app: &DiscoveredApp) -> Result<(), PlatformError>;
 
     /// Launch arbitrary executable or file path.
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError>;
@@ -160,7 +161,6 @@ pub trait PlatformServices: Send + Sync {
     /// Reveal a file in the OS file manager (e.g. Explorer's `/select,`).
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError>;
 
-    /// Clipboard history monitoring & management
     fn get_clipboard_text(&self) -> Result<Option<String>, PlatformError>;
     fn set_clipboard(&self, data: &ClipboardData) -> Result<(), PlatformError>;
     fn set_clipboard_text(&self, text: &str) -> Result<(), PlatformError> {
@@ -180,7 +180,6 @@ pub trait PlatformServices: Send + Sync {
     /// what was in the clipboard.
     fn paste_text(&self, text: &str);
 
-    /// Window Manager integration
     /// Windows a user would expect in Alt+Tab, front to back, without our own.
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
@@ -188,8 +187,7 @@ pub trait PlatformServices: Send + Sync {
     /// Corners, and whether what Windows draws around the window is dark.
     fn style_window(&self, handle: RawWindowHandle, corners: Corners, is_dark: bool);
 
-    /// Apply native OS window vibrancy/backdrop effects with fallback order:
-    /// Acrylic -> Mica -> Solid.
+    /// Apply native OS window vibrancy/backdrop effects.
     fn apply_window_vibrancy(
         &self,
         handle: RawWindowHandle,
@@ -200,7 +198,7 @@ pub trait PlatformServices: Send + Sync {
 pub fn create_platform_services() -> Box<dyn PlatformServices> {
     #[cfg(target_os = "windows")]
     {
-        Box::new(windows::WindowsPlatformServices::new())
+        Box::new(windows::WindowsPlatformServices)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -209,11 +207,8 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             fn discover_applications(&self) -> Result<Vec<DiscoveredApp>, PlatformError> {
                 Ok(Vec::new())
             }
-            fn known_folder_path(
-                &self,
-                _folder: KnownFolder,
-            ) -> Result<Option<PathBuf>, PlatformError> {
-                Ok(None)
+            fn known_folder_path(&self, _folder: KnownFolder) -> Option<PathBuf> {
+                None
             }
             fn register_global_hotkey(
                 &self,
@@ -222,11 +217,6 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             ) -> Result<HotkeyHandle, PlatformError> {
                 Err(PlatformError::HotkeyFailed(
                     "Hotkeys not implemented on non-windows platform".to_string(),
-                ))
-            }
-            fn launch_app(&self, _app: &DiscoveredApp) -> Result<(), PlatformError> {
-                Err(PlatformError::LaunchFailed(
-                    "App launch not implemented on non-windows platform".to_string(),
                 ))
             }
             fn launch_path(&self, _path: &Path) -> Result<(), PlatformError> {
@@ -282,5 +272,18 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             }
         }
         Box::new(DummyPlatform)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_menu_entries_start_through_their_shortcut() {
+        let (shortcut, program) = (r"C:\Menu\Discord.lnk", r"C:\Discord\Update.exe");
+        let id = format!("{START_MENU_ID}{shortcut}");
+        assert_eq!(launch_target(&id, program), Path::new(shortcut));
+        assert_eq!(launch_target("sys:Notepad", program), Path::new(program));
     }
 }

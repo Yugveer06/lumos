@@ -28,9 +28,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "windows")]
+use std::time::Duration;
+use std::time::Instant;
 
 const MAX_RESULTS: usize = 50;
 const MAX_PAGE_ITEMS: usize = 200;
+/// How long after another a click can still belong to it.
+#[cfg(target_os = "windows")]
+const CLICK_TIME: Duration = Duration::from_millis(500);
 /// Id of the row that shows what a widget such as the calculator answers.
 const ANSWER: &str = "answer";
 /// Prefix of actions carried out by the page an item comes from.
@@ -53,6 +59,10 @@ thread_local! {
     pub static OPEN_PAGES: RefCell<Vec<OpenPage>> = const { RefCell::new(Vec::new()) };
     static WIDGET: RefCell<Option<WidgetDescriptor>> = const { RefCell::new(None) };
     static SCOPE: Cell<usize> = const { Cell::new(0) };
+    static SHOWN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When another window took the focus from a palette that had been open for a while.
+    #[cfg(target_os = "windows")]
+    static LEFT_AT: Cell<Option<Instant>> = const { Cell::new(None) };
     /// What the open menu offers, before searching in it.
     static MENU: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
 }
@@ -824,7 +834,10 @@ impl Palette {
                 self.activate(window, &item.id, &item.title);
                 return;
             }
-            "run-as-administrator" => self.platform.launch_as_administrator(path),
+            "run-as-administrator" => {
+                let target = platform::launch_target(&item.id, &item.icon_key);
+                self.platform.launch_as_administrator(target)
+            }
             "show-in-folder" => self.platform.reveal_in_file_manager(path),
             "copy-path" => self.platform.set_clipboard_text(&item.icon_key),
             _ => return,
@@ -1116,6 +1129,28 @@ impl Palette {
         self.activate(window, id, &title);
     }
 
+    /// Another window has the focus now.
+    #[cfg(target_os = "windows")]
+    pub fn leave(&self, window: &LauncherWindow) {
+        let was_open = self.is_visible.load(Ordering::SeqCst)
+            && SHOWN_AT.get().is_some_and(|at| at.elapsed() > CLICK_TIME);
+        LEFT_AT.set(was_open.then(Instant::now));
+        self.hide(window);
+    }
+
+    /// Pressing the button takes the focus from the palette, so by the time of
+    /// the click it is closed already. The second click of two comes after a
+    /// palette that was open only for a moment.
+    #[cfg(target_os = "windows")]
+    pub fn toggle_from_tray(&self, window: &LauncherWindow) {
+        let has_closed = LEFT_AT.take().is_some_and(|at| at.elapsed() < CLICK_TIME);
+        if self.is_visible.load(Ordering::SeqCst) {
+            self.hide(window);
+        } else if !has_closed {
+            self.show(window);
+        }
+    }
+
     pub fn hide(&self, window: &LauncherWindow) {
         window.set_menu(MenuKind::Closed);
         window.set_awaits_letter(false);
@@ -1154,6 +1189,7 @@ impl Palette {
         #[cfg(not(target_os = "windows"))]
         let _ = window.show();
         self.is_visible.store(true, Ordering::SeqCst);
+        SHOWN_AT.set(Some(Instant::now()));
         // Afterwards, so that nobody waits for the disk.
         let _ = slint::invoke_from_event_loop(plugins::rescan);
     }

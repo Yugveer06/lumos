@@ -2703,7 +2703,6 @@ version = "0.1.4"
 dependencies = [
  "png",
  "raw-window-handle",
- "serde",
  "thiserror 2.0.20",
  "window-vibrancy",
  "windows-sys 0.61.2",

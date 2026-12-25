@@ -10,7 +10,6 @@ name = "platform"
 windows-sys.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true
-serde.workspace = true
 png.workspace = true
 
 [target.'cfg(windows)'.dependencies]

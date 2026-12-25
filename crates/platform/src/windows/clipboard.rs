@@ -1,10 +1,11 @@
 //! Reading, writing and watching the Windows clipboard.
 
 use super::open_windows::process_path;
+use super::wide;
 use crate::image::RgbaImage;
 use crate::{ClipboardCapture, ClipboardData, PlatformError};
 use std::ffi::{OsStr, OsString};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -169,13 +170,9 @@ fn is_private(clipboard: &OpenedClipboard) -> bool {
             .is_some_and(|flag| flag.iter().all(|byte| *byte == 0))
 }
 
-fn wide(text: &OsStr) -> Vec<u16> {
-    text.encode_wide().chain(std::iter::once(0)).collect()
-}
-
 fn registered_format(name: &str) -> u32 {
     // SAFETY: The name is null-terminated and copied by the call.
-    unsafe { RegisterClipboardFormatW(wide(OsStr::new(name)).as_ptr()) }
+    unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) }
 }
 
 pub fn text() -> Option<String> {
@@ -184,7 +181,7 @@ pub fn text() -> Option<String> {
 
 pub fn set(data: &ClipboardData) -> Result<(), PlatformError> {
     let contents = match data {
-        ClipboardData::Text(text) => vec![(CF_UNICODETEXT, le_bytes(&wide(OsStr::new(text))))],
+        ClipboardData::Text(text) => vec![(CF_UNICODETEXT, le_bytes(&wide(text)))],
         ClipboardData::Image(image) => {
             let mut contents = vec![(CF_DIB, image.to_dib())];
             contents.extend(image.to_png().map(|png| (registered_format("PNG"), png)));
@@ -193,7 +190,7 @@ pub fn set(data: &ClipboardData) -> Result<(), PlatformError> {
         ClipboardData::Files(files) => {
             let mut drop: Vec<u8> = DROP_HEADER.iter().flat_map(|v| v.to_le_bytes()).collect();
             for file in files {
-                drop.extend(le_bytes(&wide(file.as_os_str())));
+                drop.extend(le_bytes(&wide(file)));
             }
             drop.extend([0, 0]);
             vec![(CF_HDROP, drop)]
@@ -330,7 +327,7 @@ fn swap_and_paste(text: &str) -> Result<(), PlatformError> {
     let marker = |name: &str| (registered_format(name), vec![1]);
     let clipboard = OpenedClipboard::open()?;
     let mut previous = snapshot(&clipboard);
-    let text = (CF_UNICODETEXT, le_bytes(&wide(OsStr::new(text))));
+    let text = (CF_UNICODETEXT, le_bytes(&wide(text)));
     replace(&clipboard, &[text, marker(EXCLUDED_FORMAT)])?;
     drop(clipboard);
     // SAFETY: Plain query.

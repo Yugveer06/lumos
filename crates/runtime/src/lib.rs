@@ -21,6 +21,7 @@ use indexer::{AppCache, FileIndexer};
 use platform::image::RgbaImage;
 use platform::{
     ClipboardData, DiscoveredApp, KnownFolder, PlatformServices, create_platform_services,
+    launch_target,
 };
 use search::{SearchEngine, SearchItem};
 use std::{
@@ -200,7 +201,7 @@ impl LumosRuntime {
             KnownFolder::Downloads,
         ]
         .into_iter()
-        .filter_map(|folder| self.platform.known_folder_path(folder).ok().flatten())
+        .filter_map(|folder| self.platform.known_folder_path(folder))
         .collect()
     }
 
@@ -269,7 +270,7 @@ impl ApplicationsApi for LumosRuntime {
             .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
         self.apps.search.borrow_mut().record_item_usage(app_id);
         self.platform
-            .launch_path(&PathBuf::from(&app.exec_path))
+            .launch_path(launch_target(app_id, &app.exec_path))
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }

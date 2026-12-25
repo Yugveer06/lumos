@@ -273,7 +273,7 @@ fn set_tray_icon(window: &LauncherWindow, shown: bool) {
     let Ok(handle) = window_handle.window_handle() else {
         return;
     };
-    match platform::windows::tray::SystemTrayIcon::create(handle.as_raw(), "Lumos") {
+    match platform::windows::tray::SystemTrayIcon::create(handle.as_raw()) {
         Ok(icon) => TRAY_ICON.set(Some(icon)),
         Err(e) => eprintln!("Failed to create tray icon: {e}"),
     }
@@ -440,11 +440,9 @@ fn init_icon_worker(window: &LauncherWindow) {
 
         while let Ok(request) = icon_rx.recv() {
             #[cfg(target_os = "windows")]
-            let icon = platform::windows::icon_extractor::extract_app_icon_rgba(
-                &request.path,
-                request.size,
-            )
-            .map(|icon| (icon.width, icon.height, icon.rgba));
+            let icon =
+                platform::windows::icon_extractor::extract_app_icon(&request.path, request.size)
+                    .map(|icon| (icon.width, icon.height, icon.pixels));
             #[cfg(not(target_os = "windows"))]
             let icon: Option<(u32, u32, Vec<u8>)> = None;
 
@@ -541,14 +539,8 @@ fn connect_native_events(
             });
         })
     };
-    let hide = on_event(Palette::hide);
-    let toggle = on_event(|palette, window| {
-        if palette.is_visible.load(std::sync::atomic::Ordering::SeqCst) {
-            palette.hide(window);
-        } else {
-            palette.show(window);
-        }
-    });
-    let _ = platform::windows::window::setup_focus_loss_handler(handle, hide);
+    let leave = on_event(Palette::leave);
+    let toggle = on_event(Palette::toggle_from_tray);
+    let _ = platform::windows::window::setup_focus_loss_handler(handle, leave);
     let _ = platform::windows::window::setup_tray_click_handler(handle, toggle);
 }

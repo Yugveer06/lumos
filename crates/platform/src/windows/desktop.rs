@@ -1,9 +1,10 @@
 //! Starting with Windows, and the system folder picker.
 
 use super::icon_extractor::ComGuard;
+use super::wide;
 use crate::{PlatformError, SystemAppearance};
-use std::ffi::{OsStr, OsString};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -22,13 +23,6 @@ use windows_sys::core::BOOL;
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "Lumos";
-
-fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
-    text.as_ref()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
 
 /// The command Windows runs at login: this executable, quoted for spaces.
 fn login_command() -> Result<Vec<u16>, PlatformError> {

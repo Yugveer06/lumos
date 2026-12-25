@@ -1,36 +1,20 @@
 //! Win32 window management helpers: tool-window styling, centering,
 //! show/hide with foreground focus, and caption-drag initiation.
 
+use super::icon_extractor::ComGuard;
 use crate::{Corners, PlatformError};
 use raw_window_handle::RawWindowHandle;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, RemoveWindowSubclass, SUBCLASSPROC, SetWindowSubclass,
+};
 
-fn hwnd_from(handle: RawWindowHandle) -> Result<HWND, PlatformError> {
+type Callback = Box<dyn Fn() + Send + Sync>;
+
+pub(super) fn hwnd_from(handle: RawWindowHandle) -> Result<HWND, PlatformError> {
     match handle {
         RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as HWND),
         _ => Err(PlatformError::UnsupportedWindowHandle),
-    }
-}
-
-/// RAII guard ensuring `CoInitializeEx` and `CoUninitialize` are paired symmetrically on the current thread.
-struct ComGuard(bool);
-
-impl ComGuard {
-    fn new() -> Self {
-        use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: CoInitializeEx initializes COM library for current thread.
-        let hr = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED as u32) };
-        Self(hr >= 0)
-    }
-}
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            use windows_sys::Win32::System::Com::CoUninitialize;
-            // SAFETY: Balance CoInitializeEx call.
-            unsafe { CoUninitialize() };
-        }
     }
 }
 
@@ -102,9 +86,7 @@ pub fn setup_tool_window_style(handle: RawWindowHandle) -> Result<(), PlatformEr
     let hwnd = hwnd_from(handle)?;
     // SAFETY: Window style modification on valid HWND.
     unsafe {
-        if let Some(fns) = get_comctl_fns() {
-            (fns.set_window_subclass)(hwnd, Some(subclass_proc_tool_window), 203, 0);
-        }
+        SetWindowSubclass(hwnd, Some(subclass_proc_tool_window), 203, 0);
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let new_style = (ex_style & !(WS_EX_APPWINDOW as isize)) | (WS_EX_TOOLWINDOW as isize);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
@@ -164,12 +146,9 @@ fn set_cloaked(hwnd: HWND, cloaked: bool) -> Result<(), PlatformError> {
 
 /// Showing the window before its first paint flashes the bare backdrop.
 fn cloak_until_painted(hwnd: HWND) -> Result<(), PlatformError> {
-    let Some(fns) = get_comctl_fns() else {
-        return set_cloaked(hwnd, false);
-    };
     set_cloaked(hwnd, true)?;
     // SAFETY: Installs a stateless subclass procedure on a live HWND owned by this thread.
-    if unsafe { (fns.set_window_subclass)(hwnd, Some(subclass_proc_reveal), 202, 0) } == 0 {
+    if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc_reveal), 202, 0) } == 0 {
         return set_cloaked(hwnd, false);
     }
     Ok(())
@@ -293,7 +272,7 @@ pub fn replace_title_bar(handle: RawWindowHandle, height: u16, buttons: u16) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
     };
-    let (Ok(hwnd), Some(fns)) = (hwnd_from(handle), get_comctl_fns()) else {
+    let Ok(hwnd) = hwnd_from(handle) else {
         return;
     };
     let sizes = usize::from(height) << 16 | usize::from(buttons);
@@ -301,12 +280,11 @@ pub fn replace_title_bar(handle: RawWindowHandle, height: u16, buttons: u16) {
     // SAFETY: Installs a stateless procedure on a live window of this thread and
     // has its frame worked out again.
     unsafe {
-        (fns.set_window_subclass)(hwnd, Some(subclass_proc_title_bar), 204, sizes);
+        SetWindowSubclass(hwnd, Some(subclass_proc_title_bar), 204, sizes);
         SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, flags);
     }
 }
 
-/// Hide the window from the taskbar.
 pub fn hide_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
     let hwnd = hwnd_from(handle)?;
@@ -333,99 +311,10 @@ pub fn begin_drag_move(handle: RawWindowHandle) -> Result<(), PlatformError> {
     Ok(())
 }
 
-type PfnSubclassProc = unsafe extern "system" fn(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-    uid_subclass: usize,
-    ref_data: usize,
-) -> isize;
-
-type FnSetWindowSubclass = unsafe extern "system" fn(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    pfn_subclass: Option<PfnSubclassProc>,
-    u_id_subclass: usize,
-    dw_ref_data: usize,
-) -> i32;
-
-type FnGetWindowSubclass = unsafe extern "system" fn(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    pfn_subclass: Option<PfnSubclassProc>,
-    u_id_subclass: usize,
-    pdw_ref_data: *mut usize,
-) -> i32;
-
-type FnRemoveWindowSubclass = unsafe extern "system" fn(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    pfn_subclass: Option<PfnSubclassProc>,
-    u_id_subclass: usize,
-) -> i32;
-
-type FnDefSubclassProc = unsafe extern "system" fn(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize;
-
-struct ComCtlFns {
-    set_window_subclass: FnSetWindowSubclass,
-    get_window_subclass: FnGetWindowSubclass,
-    remove_window_subclass: FnRemoveWindowSubclass,
-    def_subclass_proc: FnDefSubclassProc,
-}
-
-fn get_comctl_fns() -> Option<&'static ComCtlFns> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use std::sync::OnceLock;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-
-    static FNS: OnceLock<Option<ComCtlFns>> = OnceLock::new();
-
-    FNS.get_or_init(|| unsafe {
-        let name_wide: Vec<u16> = OsStr::new("comctl32.dll")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let hmodule = LoadLibraryW(name_wide.as_ptr());
-        if hmodule.is_null() {
-            return None;
-        }
-
-        let get_fn = |name: &str, ordinal: usize| -> Option<*const ()> {
-            let name_c = std::ffi::CString::new(name).ok()?;
-            if let Some(proc_fn) = GetProcAddress(hmodule, name_c.as_ptr().cast()) {
-                return Some(proc_fn as usize as *const ());
-            }
-            if let Some(ord_fn) = GetProcAddress(hmodule, ordinal as *const u8) {
-                return Some(ord_fn as usize as *const ());
-            }
-            None
-        };
-
-        let set_ptr = get_fn("SetWindowSubclass", 410)?;
-        let get_ptr = get_fn("GetWindowSubclass", 411)?;
-        let rem_ptr = get_fn("RemoveWindowSubclass", 412)?;
-        let def_ptr = get_fn("DefSubclassProc", 413)?;
-
-        Some(ComCtlFns {
-            set_window_subclass: std::mem::transmute::<*const (), FnSetWindowSubclass>(set_ptr),
-            get_window_subclass: std::mem::transmute::<*const (), FnGetWindowSubclass>(get_ptr),
-            remove_window_subclass: std::mem::transmute::<*const (), FnRemoveWindowSubclass>(
-                rem_ptr,
-            ),
-            def_subclass_proc: std::mem::transmute::<*const (), FnDefSubclassProc>(def_ptr),
-        })
-    })
-    .as_ref()
-}
-
 /// winit rewrites the extended style whenever it changes the window, which
 /// would bring back the taskbar button.
 unsafe extern "system" fn subclass_proc_tool_window(
-    hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: HWND,
     msg: u32,
     wparam: usize,
     lparam: isize,
@@ -436,26 +325,21 @@ unsafe extern "system" fn subclass_proc_tool_window(
         GWL_EXSTYLE, STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
-    let Some(fns) = get_comctl_fns() else {
-        return 0;
-    };
     // SAFETY: Delegates to the next procedure with the arguments it was given.
-    let result = unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) };
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     if msg == WM_STYLECHANGING && wparam as i32 == GWL_EXSTYLE && lparam != 0 {
         // SAFETY: For this message lparam points to a STYLESTRUCT to adjust.
         let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
         styles.styleNew = (styles.styleNew & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
     } else if msg == WM_NCDESTROY {
         // SAFETY: Removes the subclass this procedure was installed with.
-        unsafe {
-            (fns.remove_window_subclass)(hwnd, Some(subclass_proc_tool_window), uid_subclass)
-        };
+        unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc_tool_window), uid_subclass) };
     }
     result
 }
 
 unsafe extern "system" fn subclass_proc_title_bar(
-    hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: HWND,
     msg: u32,
     wparam: usize,
     lparam: isize,
@@ -469,9 +353,6 @@ unsafe extern "system" fn subclass_proc_title_bar(
         SM_CYFRAME, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
     };
 
-    let Some(fns) = get_comctl_fns() else {
-        return 0;
-    };
     // SAFETY: Plain queries of a live window.
     let (dpi, is_maximized) = unsafe { (GetDpiForWindow(hwnd), IsZoomed(hwnd) != 0) };
     // SAFETY: As above.
@@ -483,7 +364,7 @@ unsafe extern "system" fn subclass_proc_title_bar(
         unsafe { (*(lparam as *const NCCALCSIZE_PARAMS)).rgrc[0].top }
     });
     // SAFETY: Delegates to the next procedure with the arguments it was given.
-    let result = unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) };
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     if let Some(top) = proposed {
         // A maximized window reaches past the screen by the width of its border.
         let top = if is_maximized { top + border } else { top };
@@ -494,9 +375,10 @@ unsafe extern "system" fn subclass_proc_title_bar(
         // SAFETY: Fills in a live RECT.
         unsafe { GetWindowRect(hwnd, &raw mut window) };
         let scaled = |size: usize| (size & 0xFFFF) as i32 * dpi as i32 / 96;
+        let hidden = if is_maximized { border } else { 0 };
         let (x, y) = (
             i32::from(lparam as i16),
-            i32::from((lparam >> 16) as i16) - window.top,
+            i32::from((lparam >> 16) as i16) - window.top - hidden,
         );
         let is_button = x >= window.right - border - scaled(sizes);
         if y < border && !is_maximized {
@@ -506,13 +388,13 @@ unsafe extern "system" fn subclass_proc_title_bar(
         }
     } else if msg == WM_NCDESTROY {
         // SAFETY: Removes the subclass this procedure was installed with.
-        unsafe { (fns.remove_window_subclass)(hwnd, Some(subclass_proc_title_bar), uid_subclass) };
+        unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc_title_bar), uid_subclass) };
     }
     result
 }
 
 unsafe extern "system" fn subclass_proc_reveal(
-    hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: HWND,
     msg: u32,
     wparam: usize,
     lparam: isize,
@@ -521,15 +403,11 @@ unsafe extern "system" fn subclass_proc_reveal(
 ) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_NCDESTROY, WM_PAINT};
 
-    let Some(fns) = get_comctl_fns() else {
-        return 0;
-    };
-
     // SAFETY: Delegate first so that WM_PAINT has presented its frame below.
-    let result = unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) };
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     if msg == WM_PAINT || msg == WM_NCDESTROY {
         // SAFETY: Removes the subclass this procedure was installed with.
-        unsafe { (fns.remove_window_subclass)(hwnd, Some(subclass_proc_reveal), uid_subclass) };
+        unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc_reveal), uid_subclass) };
     }
     if msg == WM_PAINT {
         let _ = set_cloaked(hwnd, false);
@@ -538,7 +416,7 @@ unsafe extern "system" fn subclass_proc_reveal(
 }
 
 unsafe extern "system" fn subclass_proc_focus(
-    hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: HWND,
     msg: u32,
     wparam: usize,
     lparam: isize,
@@ -547,127 +425,77 @@ unsafe extern "system" fn subclass_proc_focus(
 ) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY};
 
-    let Some(fns) = get_comctl_fns() else {
-        return 0;
-    };
-
-    // SAFETY: ref_data points to a thin-pointer Box<Box<dyn Fn()>>. Called on UI thread.
-    if msg == WM_ACTIVATE {
-        let is_inactive = (wparam & 0xFFFF) == WA_INACTIVE as usize;
-        if is_inactive && ref_data != 0 {
-            let cb = unsafe { &*(ref_data as *const Box<dyn Fn() + Send + Sync + 'static>) };
-            cb();
-        }
+    if msg == WM_ACTIVATE && (wparam & 0xFFFF) == WA_INACTIVE as usize {
+        // SAFETY: `install` passed a boxed callback, which lives until WM_NCDESTROY.
+        unsafe { (*(ref_data as *const Callback))() };
     } else if msg == WM_NCDESTROY {
-        // SAFETY: Remove subclass proc and reclaim thin-pointer heap allocation.
+        // SAFETY: Nothing uses the callback after the subclass is gone.
         unsafe {
-            (fns.remove_window_subclass)(hwnd, Some(subclass_proc_focus), uid_subclass);
-            if ref_data != 0 {
-                let _ = Box::from_raw(ref_data as *mut Box<dyn Fn() + Send + Sync + 'static>);
-            }
+            RemoveWindowSubclass(hwnd, Some(subclass_proc_focus), uid_subclass);
+            drop(Box::from_raw(ref_data as *mut Callback));
         }
     }
     // SAFETY: Delegate to default subclass procedure.
-    unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 unsafe extern "system" fn subclass_proc_tray(
-    hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: HWND,
     msg: u32,
     wparam: usize,
     lparam: isize,
     uid_subclass: usize,
     ref_data: usize,
 ) -> isize {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCDESTROY,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_LBUTTONUP, WM_NCDESTROY};
 
-    let Some(fns) = get_comctl_fns() else {
-        return 0;
-    };
-
-    // SAFETY: Process WM_TRAYICON events for tray clicks.
-    if msg == crate::windows::tray::WM_TRAYICON {
-        let event = lparam as u32;
-        if (event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK) && ref_data != 0 {
-            let cb = unsafe { &*(ref_data as *const Box<dyn Fn() + Send + Sync + 'static>) };
-            cb();
-        }
+    if msg == super::tray::WM_TRAYICON && lparam as u32 == WM_LBUTTONUP {
+        // SAFETY: `install` passed a boxed callback, which lives until WM_NCDESTROY.
+        unsafe { (*(ref_data as *const Callback))() };
+    } else if msg == super::tray::taskbar_created() {
+        super::tray::restore(hwnd);
     } else if msg == WM_NCDESTROY {
-        // SAFETY: Remove subclass proc and reclaim thin-pointer heap allocation.
+        // SAFETY: Nothing uses the callback after the subclass is gone.
         unsafe {
-            (fns.remove_window_subclass)(hwnd, Some(subclass_proc_tray), uid_subclass);
-            if ref_data != 0 {
-                let _ = Box::from_raw(ref_data as *mut Box<dyn Fn() + Send + Sync + 'static>);
-            }
+            RemoveWindowSubclass(hwnd, Some(subclass_proc_tray), uid_subclass);
+            drop(Box::from_raw(ref_data as *mut Callback));
         }
     }
     // SAFETY: Delegate to default subclass procedure.
-    unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
-/// Install a Win32 subclass handler to invoke a callback when the window loses focus (`WM_ACTIVATE` deactivation).
+/// Calls back when the window loses focus.
 pub fn setup_focus_loss_handler(
     handle: RawWindowHandle,
-    callback: Box<dyn Fn() + Send + Sync + 'static>,
+    callback: Callback,
 ) -> Result<(), PlatformError> {
-    let fns = get_comctl_fns().ok_or_else(|| {
-        PlatformError::Win32Failed("comctl32 subclassing APIs unavailable".to_string())
-    })?;
-
-    let hwnd = hwnd_from(handle)?;
-    let callback_ptr = Box::into_raw(Box::new(callback)) as usize;
-
-    // SAFETY: If subclass 200 was previously installed, reclaim old callback heap memory first.
-    unsafe {
-        let mut old_ref = 0usize;
-        if (fns.get_window_subclass)(hwnd, Some(subclass_proc_focus), 200, &raw mut old_ref) != 0
-            && old_ref != 0
-        {
-            let _ = Box::from_raw(old_ref as *mut Box<dyn Fn() + Send + Sync + 'static>);
-        }
-        let set_res = (fns.set_window_subclass)(hwnd, Some(subclass_proc_focus), 200, callback_ptr);
-        if set_res == 0 {
-            // SAFETY: SetWindowSubclass failed; reclaim the callback heap
-            // allocation we would otherwise leak.
-            let _ = Box::from_raw(callback_ptr as *mut Box<dyn Fn() + Send + Sync + 'static>);
-            return Err(PlatformError::Win32Failed(
-                "SetWindowSubclass (focus loss) failed".to_string(),
-            ));
-        }
-    }
-    Ok(())
+    install(handle, Some(subclass_proc_focus), 200, callback)
 }
 
-/// Install a Win32 subclass handler to invoke a callback when clicked in the System Tray (`WM_TRAYICON`).
+/// Calls back on a click on the tray icon, and keeps the icon when Explorer restarts.
 pub fn setup_tray_click_handler(
     handle: RawWindowHandle,
-    callback: Box<dyn Fn() + Send + Sync + 'static>,
+    callback: Callback,
 ) -> Result<(), PlatformError> {
-    let fns = get_comctl_fns().ok_or_else(|| {
-        PlatformError::Win32Failed("comctl32 subclassing APIs unavailable".to_string())
-    })?;
+    install(handle, Some(subclass_proc_tray), 201, callback)
+}
 
+fn install(
+    handle: RawWindowHandle,
+    procedure: SUBCLASSPROC,
+    id: usize,
+    callback: Callback,
+) -> Result<(), PlatformError> {
     let hwnd = hwnd_from(handle)?;
-    let callback_ptr = Box::into_raw(Box::new(callback)) as usize;
-
-    // SAFETY: If subclass 201 was previously installed, reclaim old callback heap memory first.
+    let callback = Box::into_raw(Box::new(callback));
+    // SAFETY: The procedure owns the callback from here on, unless this fails.
     unsafe {
-        let mut old_ref = 0usize;
-        if (fns.get_window_subclass)(hwnd, Some(subclass_proc_tray), 201, &raw mut old_ref) != 0
-            && old_ref != 0
-        {
-            let _ = Box::from_raw(old_ref as *mut Box<dyn Fn() + Send + Sync + 'static>);
-        }
-        let set_res = (fns.set_window_subclass)(hwnd, Some(subclass_proc_tray), 201, callback_ptr);
-        if set_res == 0 {
-            // SAFETY: SetWindowSubclass failed; reclaim the callback heap
-            // allocation we would otherwise leak.
-            let _ = Box::from_raw(callback_ptr as *mut Box<dyn Fn() + Send + Sync + 'static>);
-            return Err(PlatformError::Win32Failed(
-                "SetWindowSubclass (tray click) failed".to_string(),
-            ));
+        if SetWindowSubclass(hwnd, procedure, id, callback as usize) == 0 {
+            drop(Box::from_raw(callback));
+            return Err(PlatformError::Win32Failed(format!(
+                "SetWindowSubclass({id}) failed"
+            )));
         }
     }
     Ok(())
