@@ -998,6 +998,8 @@ export component SettingsWindow inherits Window {
                         viewport-height: max(self.visible-height, content.preferred-height);
 
                         content := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
                             width: pane.visible-width;
                             height: self.preferred-height;
                             visible: Results.items.length > 0;
