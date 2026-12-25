@@ -1,10 +1,14 @@
 //! Applies the chosen theme, and follows Windows where the theme does.
 
-use crate::{LauncherWindow, LayoutKind, LumosTheme, SettingsWindow};
+#[cfg(target_os = "windows")]
+use crate::MessageWindow;
+use crate::{LauncherWindow, LayoutKind, LumosTheme, ProgressSign, SettingsWindow};
 use api::SettingsApi;
 use platform::{Corners, PlatformServices};
 use raw_window_handle::HasWindowHandle;
-use runtime::theme::{Accent, DEFAULT_THEME, GLASS, Layout, Palette, Rgba, Theme, WindowCorners};
+use runtime::theme::{
+    self as themes, Accent, DEFAULT_THEME, GLASS, Layout, Palette, Rgba, Theme, WindowCorners,
+};
 use serde_json::{Value, json};
 use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -15,6 +19,7 @@ const THEME: &str = "theme";
 const LAYOUT: &str = "layout";
 const MODE: &str = "mode";
 const MOTION: &str = "animations";
+const PROGRESS: &str = "progress";
 const QUICK_MS: i64 = 90;
 const CALM_MS: i64 = 140;
 
@@ -33,11 +38,21 @@ pub const MODES: [(&str, &str); 3] = [
 /// Like [`MODES`], for animations.
 pub const MOTIONS: [(&str, &str); 3] = [("system", "Match Windows"), ("on", "On"), ("off", "Off")];
 
+/// Like [`MODES`], for how far something is; the first follows the theme.
+pub const PROGRESS_SIGNS: [(&str, &str); 5] = [
+    ("theme", "Match Theme"),
+    ("circle", "Circle"),
+    ("outline", "Outline"),
+    ("rays", "Rays"),
+    ("number", "Number"),
+];
+
 /// Everything that decides how the windows look right now.
 #[derive(Clone, PartialEq)]
 pub struct Look {
     pub theme: Theme,
     pub layout: Layout,
+    progress: ProgressSign,
     pub is_dark: bool,
     has_motion: bool,
     system_accent: Option<[u8; 3]>,
@@ -77,6 +92,18 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
     let system = platform.appearance();
     Look {
         layout: layout.map_or(theme.layout, |(layout, ..)| *layout),
+        progress: match text(PROGRESS).as_deref() {
+            Some("circle") => ProgressSign::Circle,
+            Some("outline") => ProgressSign::Outline,
+            Some("rays") => ProgressSign::Rays,
+            Some("number") => ProgressSign::Number,
+            _ => match theme.progress {
+                themes::ProgressSign::Circle => ProgressSign::Circle,
+                themes::ProgressSign::Outline => ProgressSign::Outline,
+                themes::ProgressSign::Rays => ProgressSign::Rays,
+                themes::ProgressSign::Number => ProgressSign::Number,
+            },
+        },
         is_dark: match text(MODE).as_deref() {
             Some("light") => false,
             Some("dark") => true,
@@ -140,6 +167,14 @@ pub fn choose_motion(settings: &dyn SettingsApi, index: usize) {
     choose(settings, MOTION, &MOTIONS, index);
 }
 
+pub fn progress(settings: &dyn SettingsApi) -> usize {
+    choice(settings, PROGRESS, &PROGRESS_SIGNS)
+}
+
+pub fn choose_progress(settings: &dyn SettingsApi, index: usize) {
+    choose(settings, PROGRESS, &PROGRESS_SIGNS, index);
+}
+
 /// The window that the look was applied to has changed underneath.
 pub fn forget_applied() {
     APPLIED.set(None);
@@ -157,12 +192,7 @@ pub fn refresh(
     }
     set_tokens(&window.global::<LumosTheme>(), &look);
     if let Ok(handle) = window.window().window_handle().window_handle() {
-        let corners = match look.theme.window_corners {
-            WindowCorners::Square => Corners::Square,
-            WindowCorners::Small => Corners::Small,
-            WindowCorners::Round => Corners::Round,
-        };
-        platform.style_window(handle.as_raw(), corners, look.is_dark);
+        platform.style_window(handle.as_raw(), look.corners(), look.is_dark);
         APPLIED.set(Some(look));
     }
 }
@@ -174,7 +204,20 @@ pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn Pl
     }
 }
 
+#[cfg(target_os = "windows")]
+pub fn apply_to_message(window: &MessageWindow, look: &Look) {
+    set_tokens(&window.global::<LumosTheme>(), look);
+}
+
 impl Look {
+    pub fn corners(&self) -> Corners {
+        match self.theme.window_corners {
+            WindowCorners::Square => Corners::Square,
+            WindowCorners::Small => Corners::Small,
+            WindowCorners::Round => Corners::Round,
+        }
+    }
+
     pub fn palette_of<'a>(&self, theme: &'a Theme) -> &'a Palette {
         if self.is_dark {
             &theme.dark
@@ -220,6 +263,7 @@ fn set_tokens(tokens: &LumosTheme, look: &Look) {
     let accent = look.accent_of(theme);
     tokens.set_is_dark(look.is_dark);
     tokens.set_layout(layout_kind(look.layout));
+    tokens.set_progress(look.progress);
     tokens.set_background(color(palette.background));
     tokens.set_layer(color(palette.layer));
     tokens.set_raised(color(palette.raised));

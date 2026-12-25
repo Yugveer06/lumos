@@ -1,10 +1,13 @@
 import { Palette } from "std-widgets.slint";
-import { LumosTheme, LayoutKind } from "tokens.slint";
-export { LumosTheme, LayoutKind }
+import { LumosTheme, LayoutKind, ProgressSign } from "tokens.slint";
+export { LumosTheme, LayoutKind, ProgressSign }
 export { SettingsWindow, Controls } from "settings.slint";
 import { SearchBar } from "components/Input.slint";
-import { Results, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
-export { Results }
+export { MessageWindow } from "message.slint";
+import { Results, JobSign, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
+export { Results, JobSign }
+import { Drawing } from "components/Progress.slint";
+export { Drawing }
 import { FormPage, FormInput } from "components/FormPage.slint";
 import { Popover } from "components/Popover.slint";
 import { Icons } from "components/Icons.slint";
@@ -41,9 +44,6 @@ export component LauncherWindow inherits Window {
     in property <string> form-submit-title;
     // Enter starts a new line in one of the inputs.
     in property <bool> form-has-text: false;
-
-    // What went wrong last; empty when nothing did.
-    in-out property <string> notice;
 
     in-out property <MenuKind> menu;
     in property <[Action]> menu-actions;
@@ -108,14 +108,6 @@ export component LauncherWindow inherits Window {
         Palette.color-scheme = root.is-dark ? ColorScheme.dark : ColorScheme.light;
     }
 
-    function escape() {
-        if (root.notice != "") {
-            root.notice = "";
-        } else {
-            root.escape-pressed();
-        }
-    }
-
     forward-focus: search;
 
     FocusScope {
@@ -133,7 +125,7 @@ export component LauncherWindow inherits Window {
                 Results.open-actions();
                 return accept;
             } else if (event.text == Key.Escape) {
-                root.escape();
+                root.escape-pressed();
                 return accept;
             }
             reject
@@ -156,12 +148,10 @@ export component LauncherWindow inherits Window {
                 awaits-letter: root.awaits-letter;
 
                 edited(text) => {
-                    root.notice = "";
                     root.query-changed(text);
                 }
                 accepted => { Results.activate(Results.selected); }
                 moved(delta, wraps) => {
-                    root.notice = "";
                     if (Results.is-grid && abs(delta) <= 8) {
                         Results.selected = Results.neighbor(Results.selected, 0, wraps ? delta : Results.page(delta / 8));
                     } else {
@@ -170,10 +160,9 @@ export component LauncherWindow inherits Window {
                 }
                 has-tiles: Results.is-grid && !root.form-open;
                 moved-across(delta) => {
-                    root.notice = "";
                     Results.selected = Results.neighbor(Results.selected, delta, 0);
                 }
-                escaped => { root.escape(); }
+                escaped => { root.escape-pressed(); }
                 backspace-on-empty => { root.leave-page(); }
                 mark-clicked => {
                     if (root.page-title != "") {
@@ -238,43 +227,6 @@ export component LauncherWindow inherits Window {
                     if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.side-view: SideView { }
                     if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.best-match: BestMatch { }
                     if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.columns: Columns { }
-                }
-            }
-
-            Rectangle {
-                height: root.notice == "" ? 0px : 40px;
-                animate height {
-                    duration: LumosTheme.calm;
-                    easing: ease-out;
-                }
-                clip: true;
-                background: LumosTheme.menu;
-                Line { y: 0px; }
-                Rectangle {
-                    x: 12px;
-                    width: 3px;
-                    height: 22px;
-                    border-radius: 1.5px;
-                    background: LumosTheme.error;
-                }
-                HorizontalLayout {
-                    padding-left: 27px;
-                    padding-right: 12px;
-                    spacing: 12px;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: root.notice;
-                        color: LumosTheme.text;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Button {
-                            text: "Dismiss";
-                            clicked => { root.notice = ""; }
-                        }
-                    }
                 }
             }
         }

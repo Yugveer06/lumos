@@ -39,6 +39,8 @@ pub enum Call {
         item: usize,
         action: usize,
     },
+    /// The function that the outcome of an earlier request offers.
+    Next { run: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,13 +54,30 @@ pub struct Response {
 pub enum Reply {
     Items(Vec<Item>),
     Done(Effect),
+    Told(Told),
     Failed(String),
+    /// Of a command or action that goes on.
+    Progress {
+        text: String,
+        part: Option<f32>,
+    },
     /// Printed by the plugin while it worked on the request.
     Printed(String),
 }
 
+/// What came of a command or action, in words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub text: String,
+    pub is_failure: bool,
+    /// Runs with [`Call::Next`] if its effect is [`Effect::Call`].
+    pub next: Option<Action>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
+    /// What it is recognized by in another search.
+    pub id: Option<String>,
     pub title: String,
     pub subtitle: String,
     pub kind: String,
@@ -80,6 +99,8 @@ pub struct Fact {
 pub struct Action {
     pub title: String,
     pub shortcut: Option<String>,
+    /// A question to answer before it runs.
+    pub confirm: Option<String>,
     pub effect: Effect,
 }
 
@@ -98,7 +119,7 @@ pub enum Effect {
         program: String,
         arguments: Vec<String>,
     },
-    /// Ask the plugin what to do, with [`Call::Act`].
+    /// Ask the plugin what to do, with [`Call::Act`] or [`Call::Next`].
     Call,
 }
 

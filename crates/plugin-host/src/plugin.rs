@@ -3,13 +3,13 @@
 use crate::permissions::{Permissions, full_path};
 use crate::process::{Event, Process};
 use api::{
-    AfterAction, ApiError, Command, CommandProvider, ItemDetail, MetadataItem, PageAction,
-    PageFilter, PageStatus, PluginManifest, Preview,
+    AfterAction, ApiError, Command, CommandProvider, ItemDetail, MetadataItem, Outcome, PageAction,
+    PageFilter, PageStatus, PluginManifest, Preview, Progress, RunNews,
 };
-use protocol::{Call, Effect, Item, Reply, Request, Start};
+use protocol::{Call, Effect, Item, Reply, Request, Start, Told};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -54,9 +54,11 @@ struct State {
     /// The scripts the process was started with, and when each was changed.
     scripts: Vec<(PathBuf, SystemTime)>,
     pages: HashMap<String, Page>,
-    /// The action or command that runs right now.
-    running: Option<u64>,
-    outcomes: Vec<Result<AfterAction, ApiError>>,
+    /// Actions and commands that go on right now.
+    running: HashSet<u64>,
+    news: Vec<(u64, RunNews)>,
+    /// What the outcomes of ended runs offer.
+    next: HashMap<u64, Effect>,
 }
 
 #[derive(Default)]
@@ -98,7 +100,7 @@ impl ScriptPlugin {
     fn restart_if_changed(&self, state: &mut State) {
         let mut scripts = Vec::new();
         find_scripts(&self.folder, &mut scripts);
-        if state.scripts != scripts {
+        if state.scripts != scripts && state.running.is_empty() {
             state.scripts = scripts;
             state.process = None;
         }
@@ -117,6 +119,7 @@ impl ScriptPlugin {
             return Ok(request.id);
         }
         // It ends by itself when it is not used for a while.
+        end_runs(state, STOPPED);
         state.process_number += 1;
         let (number, events) = (state.process_number, self.events.clone());
         let on_news = self.host.on_news.clone();
@@ -146,18 +149,14 @@ impl ScriptPlugin {
                 Event::Response(response) => self.take(state, response.id, response.reply),
                 Event::Ended => {
                     state.process = None;
-                    let message = "it stopped unexpectedly";
                     for page in state.pages.values_mut() {
                         if let Some(asked) = page.asked.take() {
                             page.items.clear();
                             page.shown = Some(asked);
-                            page.failure = Some(message.to_string());
+                            page.failure = Some(STOPPED.to_string());
                         }
                     }
-                    if state.running.take().is_some() {
-                        let failure = ApiError::Plugin(message.to_string());
-                        state.outcomes.push(Err(failure));
-                    }
+                    end_runs(state, STOPPED);
                 }
             }
         }
@@ -168,14 +167,22 @@ impl ScriptPlugin {
             println!("[{}] {line}", self.manifest.id);
             return;
         }
-        if state.running == Some(id) {
-            state.running = None;
-            let outcome = match reply {
-                Reply::Done(effect) => self.perform(state, &effect),
-                Reply::Failed(e) => Err(ApiError::Plugin(e)),
-                Reply::Items(_) | Reply::Printed(_) => Ok(AfterAction::Close),
+        if state.running.contains(&id) {
+            let after = match reply {
+                Reply::Progress { text, part } => {
+                    let progress = Progress { text, part };
+                    state.news.push((id, RunNews::Progress(progress)));
+                    return;
+                }
+                Reply::Done(effect) => self
+                    .perform(state, &effect)
+                    .unwrap_or_else(|e| failure(e.to_string())),
+                Reply::Told(told) => say(state, id, told),
+                Reply::Failed(e) => failure(e),
+                Reply::Items(_) | Reply::Printed(_) => AfterAction::Close,
             };
-            state.outcomes.push(outcome);
+            state.running.remove(&id);
+            state.news.push((id, RunNews::Ended(after)));
             return;
         }
         let is_awaited =
@@ -195,7 +202,7 @@ impl ScriptPlugin {
                 page.shown = asked;
                 page.failure = Some(e);
             }
-            Reply::Done(_) | Reply::Printed(_) => {}
+            Reply::Done(_) | Reply::Told(_) | Reply::Printed(_) | Reply::Progress { .. } => {}
         }
     }
 
@@ -233,8 +240,21 @@ impl ScriptPlugin {
         let state = &mut *self.state.borrow_mut();
         self.restart_if_changed(state);
         let command = command.to_string();
-        state.running = Some(self.send(state, Call::Run { command })?);
-        Ok(AfterAction::Wait)
+        self.start_run(state, Call::Run { command })
+    }
+
+    fn start_run(&self, state: &mut State, call: Call) -> Result<AfterAction, ApiError> {
+        let run = self.send(state, call)?;
+        state.running.insert(run);
+        Ok(AfterAction::Wait(run))
+    }
+
+    fn identity(&self, command: &str, item: &Item) -> String {
+        let plugin = &self.manifest.id;
+        match &item.id {
+            Some(id) => format!("{plugin}/{command}\n{id}"),
+            None => format!("{plugin}/{command}\n{}\n{}", item.title, item.subtitle),
+        }
     }
 
     /// The item with an id made by [`item_id`].
@@ -247,6 +267,35 @@ impl ScriptPlugin {
             .as_ref()
             .is_some_and(|(shown, _)| *shown == search);
         is_shown.then(|| page.items.get(index).map(read))?
+    }
+}
+
+const STOPPED: &str = "it stopped unexpectedly";
+
+fn failure(text: String) -> AfterAction {
+    AfterAction::Say(Outcome {
+        text,
+        is_failure: true,
+        next: None,
+    })
+}
+
+fn say(state: &mut State, run: u64, told: Told) -> AfterAction {
+    let next = told.next.map(|action| {
+        state.next.insert(run, action.effect);
+        action.title
+    });
+    AfterAction::Say(Outcome {
+        text: told.text,
+        is_failure: told.is_failure,
+        next,
+    })
+}
+
+fn end_runs(state: &mut State, reason: &str) {
+    for run in state.running.drain() {
+        let ended = RunNews::Ended(failure(reason.to_string()));
+        state.news.push((run, ended));
     }
 }
 
@@ -324,10 +373,21 @@ impl CommandProvider for ScriptPlugin {
         }
     }
 
-    fn take_outcomes(&self) -> Vec<Result<AfterAction, ApiError>> {
+    fn take_news(&self) -> Vec<(u64, RunNews)> {
         let state = &mut *self.state.borrow_mut();
         self.listen(state);
-        std::mem::take(&mut state.outcomes)
+        std::mem::take(&mut state.news)
+    }
+
+    fn run_next(&self, run: u64) -> Result<AfterAction, ApiError> {
+        let state = &mut *self.state.borrow_mut();
+        let effect = state.next.get(&run).cloned();
+        let effect = effect.ok_or_else(|| ApiError::ItemNotFound(run.to_string()))?;
+        if effect == Effect::Call {
+            self.start_run(state, Call::Next { run })
+        } else {
+            self.perform(state, &effect)
+        }
     }
 
     /// What is known by now. The rest follows with the next news.
@@ -378,6 +438,7 @@ impl CommandProvider for ScriptPlugin {
                 kind: item.kind.clone(),
                 icon: item.icon.clone().or_else(|| Some(icon.to_string())),
                 section: item.section.clone(),
+                identity: self.identity(command_id, item),
                 ..Command::default()
             })
             .collect()
@@ -413,6 +474,7 @@ impl CommandProvider for ScriptPlugin {
                         1 => "Ctrl Enter".to_string(),
                         _ => action.shortcut.clone().unwrap_or_default(),
                     },
+                    confirm: action.confirm.clone(),
                 })
                 .collect::<Vec<_>>()
         });
@@ -422,6 +484,7 @@ impl CommandProvider for ScriptPlugin {
                 id: "copy-title".to_string(),
                 title: "Copy".to_string(),
                 shortcut: "Enter".to_string(),
+                confirm: None,
             }],
         }
     }
@@ -442,7 +505,7 @@ impl CommandProvider for ScriptPlugin {
             .get(command_id)
             .is_some_and(is_outdated)
         {
-            return Ok(AfterAction::Wait);
+            return Ok(AfterAction::Stay);
         }
         let effect = self
             .with_item(command_id, item_id, |item| {
@@ -465,7 +528,6 @@ impl CommandProvider for ScriptPlugin {
             item,
             action,
         };
-        state.running = Some(self.send(state, call)?);
-        Ok(AfterAction::Wait)
+        self.start_run(state, call)
     }
 }

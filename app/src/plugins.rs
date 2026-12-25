@@ -147,7 +147,7 @@ pub fn rescan() {
             })
         })
         .collect();
-    core.borrow_mut().registry_mut().replace_installed(plugins);
+    core.borrow_mut().replace_installed(plugins);
     if let Some(hotkeys) = HOTKEYS.with_borrow(Clone::clone) {
         hotkeys.follow_commands();
     }

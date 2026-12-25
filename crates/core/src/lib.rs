@@ -12,15 +12,17 @@ use api::{
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
 use plugins::installed::CheckPermissions;
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 use usage::Usage;
 
 mod error;
 mod file_kind;
+mod jobs;
 pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
@@ -29,7 +31,10 @@ mod space_keys;
 mod stored;
 mod usage;
 
+use jobs::Next;
+
 pub use error::CoreError;
+pub use jobs::{Chosen, JOB_ID, Job, JobState, Jobs, Message, SIGN_DELAY, Session, about};
 pub use placeholder::{PlaceholderContext, PlaceholderResolver};
 pub use plugin_registry::{PluginRegistry, RegisteredPlugin, RegisteredWidget};
 pub use settings::PluginSettings;
@@ -55,6 +60,11 @@ pub struct ListView {
 }
 
 impl ListView {
+    #[must_use]
+    pub fn plugin_id(&self) -> &str {
+        &self.plugin_id
+    }
+
     fn of(manifest: &PluginManifest, command: &CommandManifest) -> Self {
         Self {
             plugin_id: manifest.id.clone(),
@@ -123,6 +133,7 @@ pub struct LauncherCore {
     sources: RefCell<HashMap<String, String>>,
     /// Pages that the root search is searching.
     addressed: RefCell<Vec<ListView>>,
+    jobs: RefCell<Jobs>,
 }
 
 impl LauncherCore {
@@ -222,6 +233,7 @@ impl LauncherCore {
             shown: RefCell::default(),
             sources: RefCell::default(),
             addressed: RefCell::default(),
+            jobs: RefCell::default(),
         };
         let calculator_manifest = plugins::calculator::manifest();
         let plugin_id = calculator_manifest.id.clone();
@@ -246,9 +258,19 @@ impl LauncherCore {
         &self.registry
     }
 
-    #[must_use]
-    pub fn registry_mut(&mut self) -> &mut PluginRegistry {
-        &mut self.registry
+    /// Puts `plugins` in place of all that are not part of Lumos.
+    pub fn replace_installed(&mut self, plugins: Vec<RegisteredPlugin>) {
+        let is_installed = |id: &str| {
+            let manifest = self.manifest(id);
+            manifest.is_none_or(|manifest| manifest.source != PluginSource::Builtin)
+        };
+        let now = Instant::now();
+        self.jobs.borrow_mut().lose_runs(is_installed, now);
+        self.registry.replace_installed(plugins);
+    }
+
+    pub fn jobs(&self) -> RefMut<'_, Jobs> {
+        self.jobs.borrow_mut()
     }
 
     pub fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
@@ -258,7 +280,7 @@ impl LauncherCore {
     pub fn query_in(&self, scope: Scope, text: &str, max_results: usize) -> Vec<Command> {
         let mut found = self.find(scope, text, max_results);
         if text.trim().is_empty() && scope == Scope::All {
-            found = self.recent_before(found);
+            found = self.happening_before(self.recent_before(found));
             found.truncate(max_results);
         }
         let addressed = if scope == Scope::All {
@@ -277,6 +299,23 @@ impl LauncherCore {
         }
         self.shown.replace(found.clone());
         found
+    }
+
+    fn happening_before(&self, others: Vec<Command>) -> Vec<Command> {
+        let now = self.jobs.borrow().results();
+        if now.is_empty() {
+            return others;
+        }
+        let is_listed = |other: &Command| {
+            let about = about(None, other);
+            now.iter().any(|job| job.identity == about)
+        };
+        let mut others: Vec<Command> = others.into_iter().filter(|c| !is_listed(c)).collect();
+        for other in &mut others {
+            let section = other.section.take();
+            other.section = section.or_else(|| Some("Everything Else".to_string()));
+        }
+        in_section("Happening Now", now).chain(others).collect()
     }
 
     /// Puts what the user opened lately above everything else.
@@ -628,16 +667,62 @@ impl LauncherCore {
             })
     }
 
-    /// What became of actions that took a while, with the name of the plugin.
+    /// Takes in what plugins report about actions that take a while, and
+    /// returns what is left to do now.
     #[must_use]
-    pub fn take_outcomes(&self) -> Vec<(String, Result<AfterAction, ApiError>)> {
+    pub fn follow_jobs(&self, session: Session) -> Vec<AfterAction> {
+        let mut jobs = self.jobs.borrow_mut();
+        let now = Instant::now();
         let plugins = self.registry.plugins().iter();
-        plugins
-            .flat_map(|plugin| {
-                let outcomes = plugin.provider.take_outcomes().into_iter();
-                outcomes.map(|outcome| (plugin.manifest.name.clone(), outcome))
-            })
+        let news = plugins.flat_map(|plugin| {
+            let news = plugin.provider.take_news().into_iter();
+            news.map(|(run, news)| (plugin.manifest.id.as_str(), run, news))
+        });
+        news.filter_map(|(plugin, run, news)| jobs.hear(plugin, run, news, session, now))
             .collect()
+    }
+
+    /// Does what an ended job offers, such as trying again.
+    pub fn run_next(&self, about: &str, session: Session) -> Result<AfterAction, CoreError> {
+        let not_found = || CoreError::ItemNotFound(about.to_string());
+        let next = self.jobs.borrow_mut().take_next(about);
+        let (chosen, run) = match next.ok_or_else(not_found)? {
+            Next::Held(held) => return Ok(held),
+            Next::Run(chosen, run) => (*chosen, run),
+        };
+        let plugin = self.plugin(&chosen.plugin_id).ok_or_else(not_found)?;
+        let after = plugin.provider.run_next(run);
+        let mut jobs = self.jobs.borrow_mut();
+        let now = Instant::now();
+        match after {
+            Ok(AfterAction::Wait(run)) => jobs.begin(chosen, run, session, now),
+            Ok(after) => return Ok(after),
+            Err(e) => jobs.fail(chosen, e.to_string(), session, now),
+        }
+        Ok(AfterAction::Stay)
+    }
+
+    /// A command as the root search shows it.
+    #[must_use]
+    pub fn root_command(&self, id: &str) -> Option<Command> {
+        let mut commands = self.root_commands();
+        commands
+            .find(|command| command.result.id == id)
+            .map(|command| command.result)
+    }
+
+    /// The plugin that a result with this id belongs to, if its id says so.
+    #[must_use]
+    pub fn plugin_of(&self, item_id: &str) -> Option<&str> {
+        let ids = self
+            .registry
+            .plugins()
+            .iter()
+            .map(|p| p.manifest.id.as_str());
+        ids.into_iter().find(|id| {
+            let rest = item_id.strip_prefix(id);
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        })
     }
 
     pub fn execute_view_item(&self, view: &ListView, item_id: &str) -> Result<(), CoreError> {
@@ -992,11 +1077,10 @@ mod tests {
         };
         let mut core = core();
         core.settings_of(&manifest).set_enabled(true);
-        core.registry_mut()
-            .replace_installed(vec![RegisteredPlugin {
-                manifest,
-                provider: Box::new(notes),
-            }]);
+        core.registry.replace_installed(vec![RegisteredPlugin {
+            manifest,
+            provider: Box::new(notes),
+        }]);
         core
     }
 

@@ -114,6 +114,9 @@ impl Worker {
                 let reply = Reply::Printed(line);
                 write_line(&mut out, &Response { id, reply })?;
             }
+            if let Some(reply) = engine.take_progress() {
+                write_line(&mut out, &Response { id, reply })?;
+            }
         }
         match step {
             Step::Finished(reply) => write_line(&mut out, &Response { id, reply }),

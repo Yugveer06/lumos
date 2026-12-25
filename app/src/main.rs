@@ -8,9 +8,12 @@ mod grid;
 mod home_row;
 mod hotkeys;
 mod icons;
+#[cfg(target_os = "windows")]
+mod messages;
 mod page;
 mod palette;
 mod plugins;
+mod progress;
 mod settings_window;
 mod theme;
 
@@ -185,8 +188,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     CORE_STATE.set(Some(core.clone()));
     RUNTIME_STATE.set(Some(runtime.clone()));
 
+    // A new window must not take the focus from what the user is doing; those
+    // that may ask for it.
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|attributes| attributes.with_active(false))
+        .select()?;
     let window = LauncherWindow::new()?;
     icons::provide(&window.global());
+    icons::provide_drawing(&window.global());
 
     rediscover_applications(&runtime, &window);
     refresh_file_index(&runtime, &core.borrow());

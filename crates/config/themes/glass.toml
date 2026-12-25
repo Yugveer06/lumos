@@ -5,6 +5,10 @@ name = "Glass"
 # "side-view", "best-match" or "columns". The user can choose another one.
 layout = "side-view"
 
+# How far something is: "circle", "outline" around its icon, "rays" or
+# "number". The user can choose another one.
+progress = "circle"
+
 # "small", "round" or "square" window corners.
 window_corners = "small"
 # Rounding of rows, buttons and fields, and the height of a row, in pixels.

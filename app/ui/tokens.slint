@@ -1,10 +1,12 @@
 //! How Lumos looks. Everything here is set from the chosen theme.
 
 export enum LayoutKind { side-view, best-match, columns }
+export enum ProgressSign { circle, outline, rays, number }
 
 export global LumosTheme {
     in property <bool> is-dark: true;
     in property <LayoutKind> layout;
+    in property <ProgressSign> progress;
 
     in property <color> background;
     in property <color> layer;             // panes and bars

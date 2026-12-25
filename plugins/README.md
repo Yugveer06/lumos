@@ -107,6 +107,7 @@ forecast = function(query: string, filter: string)
 | `section` | Heading; items of one section must follow each other |
 | `text` | Longer text for the side pane |
 | `facts` | `{ { label = "By", value = "Sam" } }`, shown below it |
+| `id` | What it is recognized by in the next search. Only needed if its title or subtitle changes |
 | `actions` | What can be done with it. The first runs on Enter, the second on Ctrl+Enter |
 
 ### Actions
@@ -123,8 +124,30 @@ belong to Lumos), and one of these:
 | `launch = { program, ... }` | Starts a program with arguments; needs `run:` |
 | `run = function` | Calls the function |
 
+With `confirm = "Delete report.pdf?"`, Lumos asks that before it does anything.
+
 A function can return `"reload"` to search again, one of the effects above, or nothing to close
 Lumos. An item with a single action can hold it directly: `{ title = "Hi", copy = "Hi" }`.
+
+### Things that take a while
+
+Lumos shows by itself that a function is still running, and lets the user do something else in the
+meantime. The function can say how far it is and what came of it:
+
+```lua
+run = function()
+	for index, part in parts do
+		lumos.progress("Downloading", (index - 1) / #parts)
+		lumos.fetch(part)
+	end
+	return { done = "Downloaded", action = { title = "Open", open = address } }
+end
+```
+
+Leave out the number where nobody can know it. Return `{ failed = "No connection" }` if it did not
+work out. `action` is what Enter does next, and can be anything from the table above; after a failure it
+is Try Again unless you say otherwise. A word or two are enough for `done` and `failed`. Where all this
+appears, also while Lumos is closed, is up to Lumos and the theme of the user.
 
 ### Icons
 
@@ -145,6 +168,7 @@ Plugins, commands, items and filters use the same names; filters also take an em
 | `lumos.fetch(options)` | `{ status, text }` |
 | `lumos.filter(items, query)` | The items that contain every word |
 | `lumos.lower(text)` | In small letters, also for letters such as `Ü`, which `string.lower` leaves alone |
+| `lumos.progress(text?, part?)` | Says what an action is doing, and how far it is from 0 to 1 |
 | `lumos.settings` | The plugin's settings |
 | `lumos.storage.get(key)`, `.set(key, value)` | Remembers values between runs |
 | `lumos.readFile(path)` | The content, or `nil` if there is no such file; an error if it cannot be read |

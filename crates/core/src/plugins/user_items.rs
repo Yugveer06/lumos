@@ -286,6 +286,7 @@ pub fn action(id: &str, title: &str, shortcut: &str) -> PageAction {
         id: id.to_string(),
         title: title.to_string(),
         shortcut: shortcut.to_string(),
+        ..PageAction::default()
     }
 }
 

@@ -3,18 +3,21 @@
 
 use crate::grid;
 use crate::home_row;
+#[cfg(target_os = "windows")]
+use crate::messages;
 use crate::page::{self, FormTarget};
 use crate::plugins;
+use crate::progress;
 use crate::{
-    Action, CORE_STATE, Detail, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest, LARGE_ICON_SIZE,
-    LauncherWindow, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem, Results, SETTINGS,
-    SMALL_ICON_SIZE, open_settings, rediscover_applications, theme,
+    Action, CORE_STATE, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest,
+    LARGE_ICON_SIZE, LauncherWindow, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem, Results,
+    SETTINGS, SMALL_ICON_SIZE, open_settings, rediscover_applications, theme,
 };
 use api::{
     ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageFilter, PageStatus, Preview,
     WidgetAction, WidgetDescriptor, WidgetLayout,
 };
-use launcher::{Activation, LauncherCore, ListView, Scope};
+use launcher::{Activation, Chosen, CoreError, LauncherCore, ListView, SIGN_DELAY, Scope, about};
 use platform::PlatformServices;
 use platform::image::RgbaImage;
 #[cfg(target_os = "windows")]
@@ -112,14 +115,8 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     results.on_neighbor(grid::neighbor);
     results.on_page(grid::page);
     window.on_open_lumos_menu(on(|_, window| open_lumos_menu(window)));
-    window.on_selection_changed(on(|palette, window| {
-        refresh_selected(window, &palette.core);
-    }));
-    window.on_escape_pressed(on(|palette, window| {
-        if !leave_page(window, &palette.core) {
-            palette.hide(window);
-        }
-    }));
+    window.on_selection_changed(on(Palette::follow_selection));
+    window.on_escape_pressed(on(Palette::escape));
     window.on_leave_page(on(|palette, window| {
         leave_page(window, &palette.core);
     }));
@@ -298,11 +295,18 @@ pub fn search_for(window: &LauncherWindow, core: &Core, text: &str) {
 }
 
 pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
-    let results = window.global::<Results>();
+    progress::take_question();
     if page::is_form_open() {
+        let results = window.global::<Results>();
         results.set_items(ModelRc::default());
         return;
     }
+    let items = found(window, core, query);
+    show_results(window, core, items);
+}
+
+/// Searches, and shows what belongs to the search beside its results.
+fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
     let filter = current_filter();
     let (commands, filters) = {
         let core = core.borrow();
@@ -337,10 +341,17 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     show_empty_hint(window, core, query);
 
     let query = query.trim().to_lowercase();
-    let mut items: Vec<ResultItem> = commands
-        .into_iter()
-        .map(|command| result_item(command, &query))
-        .collect();
+    let page = current_page();
+    let items = commands.into_iter().map(|command| {
+        let mut item = result_item(command, page.as_ref(), &query);
+        progress::mark(core, &mut item);
+        item
+    });
+    items.collect()
+}
+
+fn show_results(window: &LauncherWindow, core: &Core, mut items: Vec<ResultItem>) {
+    let results = window.global::<Results>();
     let is_grid = is_grid_open();
     results.set_is_grid(is_grid);
     if is_grid {
@@ -354,16 +365,51 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     refresh_selected(window, core);
 }
 
-/// Updates the results and keeps the same one selected, or its place if it is gone.
-fn update_in_place(window: &LauncherWindow, core: &Core) {
+/// Searches again. The same result stays selected, or its place if it is gone.
+/// `is_new` is for results that were awaited: the first row, which nobody
+/// chose, then only said that a search is on.
+fn update_in_place(window: &LauncherWindow, core: &Core, is_new: bool) {
+    if page::is_form_open() {
+        return;
+    }
     let results = window.global::<Results>();
     let selected = results.get_selected();
     let id = selected_item(window).map(|item| item.id);
-    update_results(window, core, &window.get_search_text());
+    let found = found(window, core, &window.get_search_text());
+    if patch_results(window, &found) {
+        refresh_selected(window, core);
+        return;
+    }
+    show_results(window, core, found);
+    if is_new && selected == 0 {
+        return;
+    }
     let items = results.get_items();
     let last = items.row_count() as i32 - 1;
     let same = items.iter().position(|item| Some(&item.id) == id.as_ref());
     results.set_selected(same.map_or(selected.min(last).max(0), |row| row as i32));
+}
+
+/// Changes only what is different, if the results are still the same ones. A
+/// new list would scroll back to the selected row.
+fn patch_results(window: &LauncherWindow, found: &[ResultItem]) -> bool {
+    let results = window.global::<Results>();
+    let shown = results.get_items();
+    let is_same = shown.row_count() == found.len()
+        && shown.iter().zip(found).all(|(old, new)| old.id == new.id);
+    if !is_same {
+        return false;
+    }
+    let mut found = found.to_vec();
+    if !is_grid_open() {
+        lay_out(&window.global(), &results, &mut found);
+    }
+    for (row, item) in found.into_iter().enumerate() {
+        if shown.row_data(row).as_ref() != Some(&item) {
+            shown.set_row_data(row, item);
+        }
+    }
+    true
 }
 
 fn is_grid_open() -> bool {
@@ -391,10 +437,11 @@ fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
     results.set_empty_hint(hint.into());
 }
 
-fn result_item(command: Command, query: &str) -> ResultItem {
+fn result_item(command: Command, page: Option<&ListView>, query: &str) -> ResultItem {
     let (before, matching, after) = split_at_match(&command.title, query);
     let (icon, has_icon) = small_icon(&command);
     ResultItem {
+        about: about(page, &command).into(),
         id: command.id.into(),
         before: before.into(),
         matching: matching.into(),
@@ -408,6 +455,7 @@ fn result_item(command: Command, query: &str) -> ResultItem {
         icon_name: command.icon.unwrap_or_default().into(),
         section: command.section.unwrap_or_default().into(),
         top: 0.0,
+        ..ResultItem::default()
     }
 }
 
@@ -443,6 +491,13 @@ fn small_icon(command: &Command) -> (Image, bool) {
     let icon = icon(&command.action, SMALL_ICON_SIZE);
     let has_icon = icon.is_some();
     (icon.unwrap_or_default(), has_icon)
+}
+
+/// The icon of its own that an item has, if it was shown before.
+#[cfg(target_os = "windows")]
+pub fn known_icon(item: &Command) -> Option<Image> {
+    let (icon, has_icon) = small_icon(item);
+    has_icon.then_some(icon)
 }
 
 /// The icon if it was extracted before; otherwise it is requested.
@@ -524,17 +579,33 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
     results.set_selected_row(grid::row_of(selected) as i32);
     let Some(item) = selected_item(window) else {
         results.set_actions(ModelRc::default());
+        results.set_message(SharedString::default());
         return;
     };
     let core = core.borrow();
     results.set_detail(detail(&core, &item));
+    let part = {
+        let jobs = core.jobs();
+        let job = jobs.of(&item.about);
+        let (message, is_failure) = progress::message(&item.about, job);
+        results.set_message(message.into());
+        results.set_is_failure(is_failure);
+        job.map(progress::part)
+    };
 
     let mut actions = actions(&core, &item);
     if actions.len() > 2 {
         actions.truncate(2);
         actions.push(action("more", "More Actions", "Ctrl K"));
     }
-    let actions: Vec<Action> = actions.iter().map(shown_action).collect();
+    let actions: Vec<Action> = actions
+        .iter()
+        .map(|action| Action {
+            is_running: action.id == progress::RUNNING,
+            part: part.unwrap_or_default(),
+            ..shown_action(action)
+        })
+        .collect();
     results.set_actions(ModelRc::new(VecModel::from(actions)));
 }
 
@@ -543,6 +614,7 @@ pub fn action(id: &str, title: &str, shortcut: &str) -> PageAction {
         id: id.to_string(),
         title: title.to_string(),
         shortcut: shortcut.to_string(),
+        ..PageAction::default()
     }
 }
 
@@ -583,6 +655,7 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
             "Snippet" => "Text",
             "Window" => "App",
             "Answer" => "Calculation",
+            _ if is_of_job(item) => "Details",
             _ => "Where",
         };
         facts.push(fact(label, item.subtitle.clone()));
@@ -699,8 +772,22 @@ fn widget_actions() -> Vec<WidgetAction> {
     })
 }
 
-/// Everything that can be done with an item. Enter runs the first.
+/// A row that is only there because its action goes on or has just ended.
+fn is_of_job(item: &ResultItem) -> bool {
+    item.id.starts_with(launcher::JOB_ID)
+}
+
+/// Everything that can be done with an item now. Enter runs the first.
 fn actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
+    let usual = if is_of_job(item) {
+        Vec::new()
+    } else {
+        usual_actions(core, item)
+    };
+    progress::offered(&item.about, usual, core.jobs().of(&item.about))
+}
+
+fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
     if let Some(view) = current_page() {
         let actions = core.view_actions(&view, &item.id);
         if !actions.is_empty() {
@@ -782,6 +869,25 @@ fn path_actions(item: &ResultItem) -> Vec<PageAction> {
     }
 }
 
+/// Remembers which action of an item was chosen, for when it ends.
+fn chosen(item: &ResultItem, plugin_id: &str, action: &PageAction) -> Chosen {
+    Chosen {
+        about: item.about.to_string(),
+        item: Command {
+            id: item.id.to_string(),
+            title: item.title.to_string(),
+            subtitle: item.subtitle.to_string(),
+            kind: item.kind.to_string(),
+            icon: Some(item.icon_name.to_string()),
+            action: item.icon_key.to_string(),
+            ..Command::default()
+        },
+        plugin_id: plugin_id.to_string(),
+        action_id: action.id.clone(),
+        action_title: action.title.clone(),
+    }
+}
+
 impl Palette {
     /// The core stays on the thread of the event loop, so events from other
     /// threads bring only the rest.
@@ -798,6 +904,21 @@ impl Palette {
         })
     }
 
+    fn follow_selection(&self, window: &LauncherWindow) {
+        if selected_item(window).is_some_and(|item| !progress::is_asked(&item.about)) {
+            progress::take_question();
+        }
+        refresh_selected(window, &self.core);
+    }
+
+    fn escape(&self, window: &LauncherWindow) {
+        if progress::take_question().is_some() {
+            refresh_selected(window, &self.core);
+        } else if !leave_page(window, &self.core) {
+            self.hide(window);
+        }
+    }
+
     fn run_nth_action(&self, window: &LauncherWindow, index: usize) {
         let Some(item) = selected_item(window) else {
             return;
@@ -812,28 +933,136 @@ impl Palette {
         let Some(item) = selected_item(window) else {
             return;
         };
-        window.set_notice(SharedString::default());
         if id == "more" {
             self.open_actions_menu(window);
             return;
         }
+        if self.answer_job(window, &item, id) || self.is_busy_with(&item.about, id) {
+            return;
+        }
+        let offered = actions(&self.core.borrow(), &item);
+        let Some(action) = offered.into_iter().find(|action| action.id == id) else {
+            return;
+        };
+        if action.confirm.is_some() {
+            progress::ask(&item.about, action);
+            refresh_selected(window, &self.core);
+            return;
+        }
+        self.run_now(window, &item, &action);
+    }
+
+    /// Whether `id` was about an action from before, which is dealt with then.
+    fn answer_job(&self, window: &LauncherWindow, item: &ResultItem, id: &str) -> bool {
+        match id {
+            progress::RUNNING => {}
+            progress::NEXT => {
+                let session = self.session();
+                let core = self.core.borrow();
+                let is_ready = core
+                    .jobs()
+                    .of(&item.about)
+                    .is_some_and(|job| job.takes_presses(Instant::now()));
+                if !is_ready {
+                    return true;
+                }
+                let after = core.run_next(&item.about, session);
+                drop(core);
+                match after {
+                    Ok(after) => self.finish(window, &after),
+                    Err(e) => eprintln!("{id} failed: {e}"),
+                }
+                self.follow_jobs(window);
+            }
+            progress::CLEAR => {
+                self.core.borrow().jobs().dismiss(&item.about);
+                update_results(window, &self.core, &window.get_search_text());
+            }
+            progress::CANCEL => {
+                progress::take_question();
+                refresh_selected(window, &self.core);
+            }
+            progress::CONFIRM => {
+                if let Some(action) = progress::take_question() {
+                    self.run_now(window, item, &action);
+                    refresh_selected(window, &self.core);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether the action runs already, or ended while the user pressed the key.
+    fn is_busy_with(&self, about: &str, id: &str) -> bool {
+        let core = self.core.borrow();
+        let jobs = core.jobs();
+        let id = id.strip_prefix(ON_PAGE).unwrap_or(id);
+        jobs.of(about).is_some_and(|job| {
+            let chosen = &job.chosen.action_id;
+            chosen.strip_prefix(ON_PAGE).unwrap_or(chosen) == id
+                && !job.takes_presses(Instant::now())
+        })
+    }
+
+    pub fn session(&self) -> launcher::Session {
+        progress::session(self.is_visible.load(Ordering::SeqCst))
+    }
+
+    /// Follows `run`, which began with `chosen`.
+    fn begin(&self, window: &LauncherWindow, chosen: Chosen, run: u64) {
+        let session = self.session();
+        let now = Instant::now();
+        self.core.borrow().jobs().begin(chosen, run, session, now);
+        self.follow_jobs(window);
+    }
+
+    /// Says at the item why its action did nothing.
+    fn fail(&self, window: &LauncherWindow, chosen: Chosen, reason: &str) {
+        let (session, now) = (self.session(), Instant::now());
+        let reason = reason.to_string();
+        self.core.borrow().jobs().fail(chosen, reason, session, now);
+        self.follow_jobs(window);
+    }
+
+    /// Shows how the running actions are doing, wherever the user can see it.
+    fn follow_jobs(&self, window: &LauncherWindow) {
+        self.refresh_jobs(window);
+        // Quick ones show no sign, so this is when a new one would.
+        let palette = self.clone();
+        slint::Timer::single_shot(SIGN_DELAY, move || {
+            if let Some(window) = palette.window.upgrade() {
+                palette.refresh_jobs(&window);
+            }
+        });
+    }
+
+    fn refresh_jobs(&self, window: &LauncherWindow) {
+        let is_visible = self.is_visible.load(Ordering::SeqCst);
+        progress::refresh(window, &self.core, is_visible);
+        #[cfg(target_os = "windows")]
+        messages::refresh(self);
+    }
+
+    fn run_now(&self, window: &LauncherWindow, item: &ResultItem, action: &PageAction) {
+        let id = action.id.as_str();
         if let Some(view) = current_page() {
             let has_own_actions = !self.core.borrow().view_actions(&view, &item.id).is_empty();
             if has_own_actions {
-                self.run_page_action(window, &view, &item.id, id);
+                self.run_page_action(window, &view, &item.id, item, action);
                 return;
             }
         } else if item.id == ANSWER {
-            self.run_widget_action(window, id);
+            self.run_widget_action(window, item, action);
             return;
-        } else if let Some(id) = id.strip_prefix(ON_PAGE) {
+        } else if id.starts_with(ON_PAGE) {
             let core = self.core.borrow();
             let page = core
                 .page_of_item(&item.id)
                 .or_else(|| core.page_of_user_command(&item.id));
             drop(core);
             if let Some((view, key)) = page {
-                self.run_page_action(window, &view, &key, id);
+                self.run_page_action(window, &view, &key, item, action);
             }
             return;
         }
@@ -855,13 +1084,14 @@ impl Palette {
             Ok(()) => self.hide(window),
             Err(e) => {
                 eprintln!("{id} failed: {e}");
-                window.set_notice(slint::format!("{} was not started.", item.title));
+                self.fail(window, chosen(item, "", action), "It was not started");
             }
         }
     }
 
-    fn run_widget_action(&self, window: &LauncherWindow, id: &str) {
-        let Some(action) = widget_actions().into_iter().find(|action| action.id == id) else {
+    fn run_widget_action(&self, window: &LauncherWindow, item: &ResultItem, run: &PageAction) {
+        let mut actions = widget_actions().into_iter();
+        let Some(action) = actions.find(|action| action.id == run.id) else {
             return;
         };
         let done = match &action.target {
@@ -880,7 +1110,7 @@ impl Palette {
             other => Err(format!("unsupported action {other:?}")),
         };
         if let Err(e) = done {
-            window.set_notice(slint::format!("That did not work: {e}"));
+            self.fail(window, chosen(item, "", run), &e);
             return;
         }
         let core = self.core.borrow();
@@ -888,23 +1118,38 @@ impl Palette {
         self.hide(window);
     }
 
-    fn run_page_action(&self, window: &LauncherWindow, view: &ListView, item: &str, id: &str) {
-        let outcome = self.core.borrow().run_view_action(view, item, id);
+    /// `key` is the id that `item` has on the page.
+    fn run_page_action(
+        &self,
+        window: &LauncherWindow,
+        view: &ListView,
+        key: &str,
+        item: &ResultItem,
+        action: &PageAction,
+    ) {
+        let id = action.id.strip_prefix(ON_PAGE).unwrap_or(&action.id);
+        let outcome = self.core.borrow().run_view_action(view, key, id);
         match outcome {
             Ok(AfterAction::Reload) => {
-                update_in_place(window, &self.core);
+                update_in_place(window, &self.core, false);
                 page::user_commands_changed();
             }
             Ok(AfterAction::Edit) => {
-                page::open_form(window, &self.core, view.clone(), Some(item.to_string()));
+                page::open_form(window, &self.core, view.clone(), Some(key.to_string()));
             }
             Ok(AfterAction::Create) => page::open_form(window, &self.core, view.clone(), None),
             Ok(AfterAction::Search(text)) => {
                 close_pages(window);
                 search_for(window, &self.core, &text);
             }
+            Ok(AfterAction::Wait(run)) => {
+                self.begin(window, chosen(item, view.plugin_id(), action), run);
+            }
             Ok(after) => self.finish(window, &after),
-            Err(e) => window.set_notice(slint::format!("That did not work: {e}")),
+            Err(e) => {
+                let chosen = chosen(item, view.plugin_id(), action);
+                self.fail(window, chosen, &e.to_string());
+            }
         }
     }
 
@@ -936,18 +1181,54 @@ impl Palette {
                 None => self.core.borrow().execute_item(id),
             },
         };
-        match result {
-            Ok(after) => self.finish(window, &after),
-            Err(e) => self.show_failure(window, id, title, &e.to_string()),
+        let item = selected_item(window).filter(|item| item.id == id);
+        let chosen = match item {
+            Some(item) => {
+                let plugin = self.core.borrow().plugin_of(id).map(String::from);
+                chosen(
+                    &item,
+                    &plugin.unwrap_or_default(),
+                    &action("open", title, ""),
+                )
+            }
+            None => self.chosen_by_id(id, title),
+        };
+        self.after_run(window, chosen, result);
+    }
+
+    /// For a command that was not chosen from the results.
+    pub fn chosen_by_id(&self, id: &str, title: &str) -> Chosen {
+        let core = self.core.borrow();
+        let item = core.root_command(id).unwrap_or_else(|| Command {
+            id: id.to_string(),
+            title: title.to_string(),
+            ..Command::default()
+        });
+        Chosen {
+            about: about(None, &item),
+            plugin_id: core.plugin_of(id).unwrap_or_default().to_string(),
+            action_id: "open".to_string(),
+            action_title: "Running".to_string(),
+            item,
         }
     }
 
-    pub fn show_failure(&self, window: &LauncherWindow, id: &str, title: &str, reason: &str) {
-        eprintln!("Failed to open {title}: {reason}");
-        self.core.borrow().forget_use(id);
-        window.set_notice(slint::format!(
-            "{title} could not be opened. It may have been moved or deleted."
-        ));
+    pub fn after_run(
+        &self,
+        window: &LauncherWindow,
+        chosen: Chosen,
+        result: Result<AfterAction, CoreError>,
+    ) {
+        match result {
+            Ok(AfterAction::Wait(run)) => self.begin(window, chosen, run),
+            Ok(after) => self.finish(window, &after),
+            Err(e) => {
+                eprintln!("{} was not opened: {e}", chosen.item.title);
+                self.core.borrow().forget_use(&chosen.item.id);
+                let reason = "It could not be opened. It may have been moved or deleted";
+                self.fail(window, chosen, reason);
+            }
+        }
     }
 
     /// Commands that concern the application itself rather than a plugin.
@@ -974,7 +1255,7 @@ impl Palette {
 
     /// Closes the palette, then pastes if that is what was asked for.
     pub fn finish(&self, window: &LauncherWindow, after: &AfterAction) {
-        if *after == AfterAction::Wait {
+        if matches!(after, AfterAction::Stay | AfterAction::Wait(_)) {
             return;
         }
         if self.is_visible.load(Ordering::SeqCst) {
@@ -989,23 +1270,17 @@ impl Palette {
 
     /// A plugin found something, or an action of it has ended.
     pub fn show_news(&self, window: &LauncherWindow) {
-        let outcomes = self.core.borrow().take_outcomes();
-        for (plugin, outcome) in outcomes {
-            match outcome {
-                Ok(AfterAction::Reload) => {}
-                Ok(after) => self.finish(window, &after),
-                Err(e) => window.set_notice(slint::format!("{plugin}: {e}")),
-            }
+        let left_to_do = self.core.borrow().follow_jobs(self.session());
+        for after in left_to_do {
+            self.finish(window, &after);
         }
-        let is_awaited = current_page().is_some() || self.core.borrow().is_searching_pages();
+        let lists_jobs = window.get_search_text().is_empty();
+        let is_awaited =
+            lists_jobs || current_page().is_some() || self.core.borrow().is_searching_pages();
         if is_awaited && !page::is_form_open() {
-            if window.global::<Results>().get_selected() == 0 {
-                // Nobody chose the first row, which so far only said that a search is on.
-                update_results(window, &self.core, &window.get_search_text());
-            } else {
-                update_in_place(window, &self.core);
-            }
+            update_in_place(window, &self.core, true);
         }
+        self.refresh_jobs(window);
     }
 
     /// Runs what this combination stands for, if anything.
@@ -1156,7 +1431,8 @@ impl Palette {
     pub fn hide(&self, window: &LauncherWindow) {
         window.set_menu(MenuKind::Closed);
         window.set_awaits_letter(false);
-        window.set_notice(SharedString::default());
+        window.global::<Drawing>().set_is_visible(false);
+        progress::take_question();
         #[cfg(target_os = "windows")]
         if let Ok(handle) = window.window().window_handle().window_handle() {
             let _ = platform::windows::window::hide_window(handle.as_raw());
@@ -1165,7 +1441,11 @@ impl Palette {
         }
         #[cfg(not(target_os = "windows"))]
         let _ = window.hide();
-        self.is_visible.store(false, Ordering::SeqCst);
+        if self.is_visible.swap(false, Ordering::SeqCst) {
+            self.core.borrow().jobs().palette_closed();
+            #[cfg(target_os = "windows")]
+            messages::refresh(self);
+        }
     }
 
     pub fn show(&self, window: &LauncherWindow) {
@@ -1179,6 +1459,7 @@ impl Palette {
             window.set_search_text(SharedString::default());
             update_results(window, &self.core, "");
         }
+        window.global::<Drawing>().set_is_visible(true);
         window.window().request_redraw();
         window.invoke_enter();
 
@@ -1191,6 +1472,10 @@ impl Palette {
         #[cfg(not(target_os = "windows"))]
         let _ = window.show();
         self.is_visible.store(true, Ordering::SeqCst);
+        progress::start_session();
+        if !self.core.borrow().jobs().is_empty() {
+            self.refresh_jobs(window);
+        }
         SHOWN_AT.set(Some(Instant::now()));
         // Afterwards, so that nobody waits for the disk.
         let _ = slint::invoke_from_event_loop(plugins::rescan);
