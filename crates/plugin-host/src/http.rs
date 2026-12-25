@@ -38,12 +38,15 @@ impl WebRequest {
         if !self.method.chars().all(|c| c.is_ascii_uppercase()) || self.method.is_empty() {
             return Err(format!("{} is not a method", self.method));
         }
-        if self
-            .headers
-            .iter()
-            .any(|(name, value)| has_break(name) || has_break(value) || name.contains(':'))
-        {
-            return Err("a header is not valid".to_string());
+        let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+        for (name, value) in &self.headers {
+            if name.is_empty() || !name.chars().all(is_name) || has_break(value) {
+                return Err("a header is not valid".to_string());
+            }
+            // Servers for many hosts would answer as the one named here.
+            if name.eq_ignore_ascii_case("host") {
+                return Err("the header Host cannot be set".to_string());
+            }
         }
         Ok(())
     }
@@ -120,7 +123,8 @@ impl<'a> Address<'a> {
 
 #[cfg(windows)]
 fn redirected(from: &Address, target: &str) -> String {
-    if target.contains("://") {
+    let scheme = target.split_once("://").map(|(scheme, _)| scheme);
+    if scheme.is_some_and(|scheme| scheme.chars().all(|c| c.is_ascii_alphanumeric())) {
         return target.to_string();
     }
     if let Some(rest) = target.strip_prefix("//") {
@@ -131,6 +135,9 @@ fn redirected(from: &Address, target: &str) -> String {
         return format!("{origin}{target}");
     }
     let path = from.path.split('?').next().unwrap_or_default();
+    if target.starts_with('?') {
+        return format!("{origin}{path}{target}");
+    }
     let folder = path.rfind('/').map_or("/", |end| &path[..=end]);
     format!("{origin}{folder}{target}")
 }
@@ -381,6 +388,12 @@ mod tests {
         let mut sneaky = request("https://api.github.com/");
         sneaky.headers = vec![("A".into(), "b\r\nHost: evil.net".into())];
         assert!(sneaky.check(&allowed).is_err());
+        for name in ["Host", "host", "Host ", "A: b", ""] {
+            sneaky.headers = vec![(name.into(), "evil.net".into())];
+            assert!(sneaky.check(&allowed).is_err(), "{name}");
+        }
+        sneaky.headers = vec![("X-Api_Key".into(), "a b".into())];
+        assert_eq!(sneaky.check(&allowed), Ok(()));
     }
 
     #[cfg(windows)]
@@ -392,6 +405,11 @@ mod tests {
             ("//b.org/z", "https://b.org/z"),
             ("/z", "https://a.org:443/z"),
             ("z", "https://a.org:443/x/z"),
+            ("?page=2", "https://a.org:443/x/y?page=2"),
+            (
+                "/login?next=https://b.org/",
+                "https://a.org:443/login?next=https://b.org/",
+            ),
         ] {
             assert_eq!(redirected(&from, target), expected);
         }

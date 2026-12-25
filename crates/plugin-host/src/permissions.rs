@@ -30,10 +30,10 @@ impl Permissions {
                 Some(domain) => format!("Connect to {domain} and everything below it"),
                 None => format!("Connect to {host}"),
             },
-            Permission::Read(path) if path == "*" => "Read all your files".to_string(),
+            Permission::Read(path) if is_everything(path) => "Read all your files".to_string(),
             Permission::Read(path) => format!("Read {}", described(path)),
             Permission::See => "See which files and folders exist".to_string(),
-            Permission::Run(path) if path == "*" => "Start any program".to_string(),
+            Permission::Run(path) if is_everything(path) => "Start any program".to_string(),
             Permission::Run(path) => format!("Start {}", described(path)),
         };
         self.0.iter().map(describe).collect()
@@ -102,11 +102,26 @@ fn parse_one(name: &str) -> Result<Permission, String> {
         return Err(format!("\"{name}\" does not say what for"));
     }
     match kind {
-        "network" => Ok(Permission::Network(target.to_ascii_lowercase())),
+        "network" if is_host_pattern(target) => {
+            Ok(Permission::Network(target.to_ascii_lowercase()))
+        }
+        "network" => Err(format!(
+            "\"{name}\" must name a host, such as example.com or *.example.com"
+        )),
         "files.read" => Ok(Permission::Read(with_folders(target)?)),
         "run" => Ok(Permission::Run(with_folders(target)?)),
         _ => Err(unknown()),
     }
+}
+
+fn is_host_pattern(target: &str) -> bool {
+    let host = target.strip_prefix("*.").unwrap_or(target);
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+    target == "*" || (host.starts_with(|c: char| c != '.') && host.chars().all(is_plain))
+}
+
+fn is_everything(pattern: &str) -> bool {
+    pattern.trim_matches(['*', '\\']).is_empty()
 }
 
 /// Folders that are somewhere else for every user, by the name plugins use.
@@ -134,7 +149,7 @@ fn described(pattern: &str) -> String {
     let below_home = pattern
         .strip_prefix(&home)
         .and_then(|rest| rest.strip_prefix('\\'))
-        .filter(|_| !home.is_empty());
+        .filter(|rest| !home.is_empty() && !is_everything(rest));
     let path = below_home.unwrap_or(pattern).trim_end_matches('\\');
     match path.strip_prefix("*\\") {
         Some(rest) => format!("{rest} in any folder"),
@@ -173,10 +188,12 @@ pub fn full_path(path: &str) -> Result<PathBuf, String> {
 
 fn matches_path(pattern: &str, path: &Path) -> bool {
     let path = path.to_string_lossy().to_lowercase();
-    let pattern = pattern.to_lowercase();
+    let mut pattern = pattern.to_lowercase();
     // A folder stands for everything in it.
-    let is_inside = pattern.ends_with('\\') && !pattern.contains('*') && path.starts_with(&pattern);
-    is_inside || matches_pattern(&pattern, &path)
+    if pattern.ends_with('\\') {
+        pattern.push('*');
+    }
+    matches_pattern(&pattern, &path)
 }
 
 fn matches_pattern(pattern: &str, text: &str) -> bool {
@@ -224,6 +241,13 @@ mod tests {
         }
         assert!(permissions(&["network:*"]).allows_host("any.where"));
         assert!(!Permissions::default().allows_host("api.github.com"));
+        for name in ["*example.org", "*.", "a.*", "https://a.org", "a.org:80"] {
+            let name = format!("network:{name}");
+            assert!(
+                Permissions::parse(std::slice::from_ref(&name)).is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -251,6 +275,14 @@ mod tests {
         assert!(allowed.visible("C:\\other.txt").is_err());
         assert!(permissions(&["files.see"]).visible("C:\\other.txt").is_ok());
         assert!(allowed.runnable("C:\\Data\\a.exe").is_err());
+
+        let folders = permissions(&["files.read:*/.git/", "files.read:C:/App*/"]);
+        for path in ["D:\\x\\.git\\refs\\a", "C:\\App 2\\a.txt"] {
+            assert!(folders.readable(path).is_ok(), "{path}");
+        }
+        for path in ["D:\\x\\.gitignore", "D:\\x\\.git", "C:\\Apps.txt"] {
+            assert!(folders.readable(path).is_err(), "{path}");
+        }
     }
 
     #[test]
@@ -267,6 +299,15 @@ mod tests {
             permissions(&["files.read:*/.git/HEAD", "files.read:{home}/Notes/"]).descriptions(),
             ["Read .git\\HEAD in any folder", "Read Notes"]
         );
+        let home = std::env::var("USERPROFILE").unwrap();
+        for (name, description) in [
+            ("files.read:{home}/", format!("Read {home}")),
+            ("run:{home}/*", format!("Start {home}\\*")),
+            ("files.read:*/", "Read all your files".to_string()),
+            ("run:*", "Start any program".to_string()),
+        ] {
+            assert_eq!(permissions(&[name]).descriptions(), [description]);
+        }
         for name in ["everything", "network:", "files.write:C:/", "run:{nope}/a"] {
             assert!(Permissions::parse(&[name.to_string()]).is_err(), "{name}");
         }

@@ -23,7 +23,6 @@ pub struct Request {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum Call {
     /// Items of a page. Replaces a search of the same command that still runs.
     Search {
@@ -50,7 +49,6 @@ pub struct Response {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum Reply {
     Items(Vec<Item>),
     Done(Effect),
@@ -87,7 +85,6 @@ pub struct Action {
 
 /// What Lumos does for the plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum Effect {
     Close,
     /// Keep the page open and search again.

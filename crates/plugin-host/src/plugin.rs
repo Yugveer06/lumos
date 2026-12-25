@@ -51,7 +51,8 @@ struct State {
     /// Tells the events of the running process from those of earlier ones.
     process_number: u32,
     last_id: u64,
-    changed_at: Option<SystemTime>,
+    /// The scripts the process was started with, and when each was changed.
+    scripts: Vec<(PathBuf, SystemTime)>,
     pages: HashMap<String, Page>,
     /// The action or command that runs right now.
     running: Option<u64>,
@@ -95,9 +96,10 @@ impl ScriptPlugin {
 
     /// The process keeps its script, so a changed one needs a new process.
     fn restart_if_changed(&self, state: &mut State) {
-        let changed_at = last_change(&self.folder);
-        if state.changed_at != changed_at {
-            state.changed_at = changed_at;
+        let mut scripts = Vec::new();
+        find_scripts(&self.folder, &mut scripts);
+        if state.scripts != scripts {
+            state.scripts = scripts;
             state.process = None;
         }
     }
@@ -255,13 +257,20 @@ fn parse_item_id(id: &str) -> Option<(u64, usize)> {
     Some((search.parse().ok()?, index.parse().ok()?))
 }
 
-fn last_change(folder: &Path) -> Option<SystemTime> {
-    fs::read_dir(folder)
-        .ok()?
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "luau"))
-        .filter_map(|entry| entry.metadata().ok()?.modified().ok())
-        .max()
+/// Scripts in the folder and below, where `require` finds them as well.
+fn find_scripts(folder: &Path, found: &mut Vec<(PathBuf, SystemTime)>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if !entry.file_name().to_string_lossy().starts_with('.') {
+                find_scripts(&path, found);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "luau")
+            && let Ok(changed) = entry.metadata().and_then(|metadata| metadata.modified())
+        {
+            found.push((path, changed));
+        }
+    }
 }
 
 impl CommandProvider for ScriptPlugin {
@@ -362,9 +371,7 @@ impl CommandProvider for ScriptPlugin {
                 }
             }
         }
-        let Some(page) = state.pages.get(command_id) else {
-            return Vec::new();
-        };
+        let page = &state.pages[command_id];
         let search = page.shown.as_ref().map_or(0, |(search, _)| *search);
         let icon = self.manifest.icon_name(Some(command_id));
         let items = page.items.iter().take(max_results).enumerate();

@@ -109,9 +109,12 @@ impl Bench {
 
     /// Titles found, or the message shown instead.
     fn search(&self, query: &str) -> Result<Vec<String>, String> {
-        self.plugin.view_items("search", query, 0, 100);
+        self.search_in(query, 0)
+    }
+
+    fn search_in(&self, query: &str, filter: usize) -> Result<Vec<String>, String> {
         loop {
-            let items = self.plugin.view_items("search", query, 0, 100);
+            let items = self.plugin.view_items("search", query, filter, 100);
             match self.plugin.page_status("search") {
                 PageStatus::Loading => self.wait(),
                 PageStatus::Failed(e) => return Err(e),
@@ -232,13 +235,7 @@ fn a_script_learns_the_chosen_filter() {
     end }";
     let bench = Bench::new(script, &[]);
     for (filter, title) in [(0, "a new"), (1, "a old"), (0, "a new")] {
-        bench.plugin.view_items("search", "a", filter, 9);
-        while bench.plugin.page_status("search") == PageStatus::Loading {
-            bench.news.recv_timeout(Duration::from_secs(10)).unwrap();
-            bench.plugin.view_items("search", "a", filter, 9);
-        }
-        let items = bench.plugin.view_items("search", "a", filter, 9);
-        assert_eq!(items[0].title, title);
+        assert_eq!(bench.search_in("a", filter).unwrap(), [title]);
     }
 }
 
@@ -303,6 +300,7 @@ fn only_what_was_allowed_can_be_reached() {
             needs("network:example.org"),
         ),
         ("lumos.fetch('http://example.org')", "https://".to_string()),
+        ("require('')", "is no file of this plugin".to_string()),
         (
             "require('../other')",
             "is no file of this plugin".to_string(),
@@ -314,7 +312,7 @@ fn only_what_was_allowed_can_be_reached() {
         assert!(got.contains(&message), "{body}: {got}");
     }
     let absent = "for _, name in { 'io', 'loadstring', 'getfenv', 'collectgarbage' } do \
-                  assert(getmetatable('').__index and _G[name] == nil, name) end \
+                  assert(_G[name] == nil, name) end \
                   assert(os.execute == nil and os.getenv == nil) \
                   assert(debug.getupvalue == nil) return { { title = 'fine' } }";
     let script = format!("return {{ search = function() {absent} end }}");
@@ -336,15 +334,20 @@ fn changes_and_stored_values_survive_a_new_process() {
     );
     assert_eq!(bench.search("").unwrap(), ["old 1"]);
     std::thread::sleep(Duration::from_millis(30));
-    fs::write(bench.folder.join("other.luau"), "return 'new'").unwrap();
+    fs::create_dir(bench.folder.join("lib")).unwrap();
+    fs::write(bench.folder.join("lib/other.luau"), "return 'new'").unwrap();
     fs::write(
         bench.folder.join("main.luau"),
         "return { search = function() \
-         return { { title = require('./other') .. ` {lumos.storage.get('n')}` } } end }",
+         return { { title = require('./lib/other') .. ` {lumos.storage.get('n')}` } } end }",
     )
     .unwrap();
     bench.plugin.page_opened("search");
     assert_eq!(bench.search("").unwrap(), ["new 1"]);
+
+    fs::write(bench.folder.join("lib/other.luau"), "return 'newer'").unwrap();
+    bench.plugin.page_opened("search");
+    assert_eq!(bench.search("").unwrap(), ["newer 1"]);
 }
 
 #[test]

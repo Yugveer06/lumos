@@ -13,6 +13,7 @@ use serde_json::{Map, Value as Json};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -65,7 +66,7 @@ impl Engine {
         let folder = PathBuf::from(&start.folder);
         let prepared = lua
             .set_memory_limit(MAX_MEMORY)
-            .and_then(|_| library(&lua, start, permissions, &printed))
+            .and_then(|_| library(&lua, start, permissions, &printed, &deadline))
             .map_err(|e| readable(&e))?;
         let commands = module(&lua, &folder, MAIN).map_err(|e| readable(&e))?;
         let Value::Table(commands) = commands else {
@@ -99,7 +100,7 @@ impl Engine {
         call: &Call,
     ) -> Result<(Thread, MultiValue), String> {
         let explained = |e: Error| readable(&e);
-        let settings = self.to_lua(settings).map_err(explained)?;
+        let settings = to_lua(&self.lua, settings).map_err(explained)?;
         self.api.set_readonly(false);
         self.api.set("settings", settings).map_err(explained)?;
         self.api.set_readonly(true);
@@ -202,10 +203,6 @@ impl Engine {
         };
         Step::Finished(reply.unwrap_or_else(Reply::Failed))
     }
-
-    fn to_lua(&self, value: &impl serde::Serialize) -> mlua::Result<Value> {
-        to_lua(&self.lua, value)
-    }
 }
 
 /// Missing values become `nil`, which scripts expect.
@@ -223,6 +220,7 @@ fn library(
     start: &Start,
     permissions: &Rc<Permissions>,
     printed: &Rc<RefCell<Vec<String>>>,
+    deadline: &Rc<Cell<Instant>>,
 ) -> mlua::Result<Table> {
     let api = lua.create_table()?;
     let folders = lua.create_table()?;
@@ -249,7 +247,7 @@ fn library(
         "encodeUrl",
         lua.create_function(|_, text: mlua::String| Ok(encoded(&text.to_string_lossy())))?,
     )?;
-    add_files(lua, &api, permissions)?;
+    add_files(lua, &api, permissions, deadline)?;
     api.set("storage", storage(lua, PathBuf::from(&start.storage_file))?)?;
 
     let allowed = permissions.clone();
@@ -282,7 +280,7 @@ fn library(
             let is_plain = file
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/'));
-            if !is_plain || file.starts_with('/') {
+            if !is_plain || file.is_empty() || file.starts_with('/') {
                 return Err(Error::runtime(format!(
                     "\"{name}\" is no file of this plugin; write require(\"./file\")"
                 )));
@@ -312,22 +310,29 @@ fn module(lua: &Lua, folder: &Path, name: &str) -> mlua::Result<Value> {
         .eval()
 }
 
-fn add_files(lua: &Lua, api: &Table, permissions: &Rc<Permissions>) -> mlua::Result<()> {
+fn add_files(
+    lua: &Lua,
+    api: &Table,
+    permissions: &Rc<Permissions>,
+    deadline: &Rc<Cell<Instant>>,
+) -> mlua::Result<()> {
     let allowed = permissions.clone();
     api.set(
         "readFile",
         lua.create_function(move |lua, path: String| {
             let path = allowed.readable(&path).map_err(Error::runtime)?;
-            let Ok(metadata) = fs::metadata(&path) else {
-                return Ok(Value::Nil);
+            let unreadable =
+                |e: std::io::Error| Error::runtime(format!("the file could not be read: {e}"));
+            let metadata = match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_dir() => return Ok(Value::Nil),
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Value::Nil),
+                other => other.map_err(unreadable)?,
             };
             if metadata.len() > MAX_FILE_BYTES {
                 return Err(Error::runtime("the file is larger than 8 MB"));
             }
-            match fs::read(&path) {
-                Ok(content) => lua.create_string(content).map(Value::String),
-                Err(_) => Ok(Value::Nil),
-            }
+            let content = fs::read(&path).map_err(unreadable)?;
+            lua.create_string(content).map(Value::String)
         })?,
     )?;
     let allowed = permissions.clone();
@@ -338,7 +343,7 @@ fn add_files(lua: &Lua, api: &Table, permissions: &Rc<Permissions>) -> mlua::Res
             Ok(path.exists())
         })?,
     )?;
-    let allowed = permissions.clone();
+    let (allowed, deadline) = (permissions.clone(), deadline.clone());
     api.set(
         "queryDatabase",
         lua.create_function(
@@ -351,7 +356,8 @@ fn add_files(lua: &Lua, api: &Table, permissions: &Rc<Permissions>) -> mlua::Res
                         .collect::<mlua::Result<_>>()?,
                     None => Vec::new(),
                 };
-                let rows = sqlite::query(&path, &sql, &values).map_err(Error::runtime)?;
+                let rows =
+                    sqlite::query(&path, &sql, &values, deadline.get()).map_err(Error::runtime)?;
                 to_lua(lua, &rows)
             },
         )?,

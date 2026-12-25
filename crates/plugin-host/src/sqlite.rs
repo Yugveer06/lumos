@@ -1,10 +1,15 @@
 //! Reads `SQLite` databases of other programs with the copy that is part of
 //! Windows.
 
+#[cfg(not(windows))]
 use serde_json::Value;
+#[cfg(not(windows))]
 use std::path::Path;
 
 const MAX_ROWS: usize = 10_000;
+
+#[cfg(windows)]
+pub use imp::query;
 
 #[cfg(windows)]
 mod native {
@@ -13,6 +18,7 @@ mod native {
     pub const OK: c_int = 0;
     pub const ROW: c_int = 100;
     pub const DONE: c_int = 101;
+    pub const INTERRUPT: c_int = 9;
     pub const OPEN_READONLY: c_int = 1;
     pub const LIMIT_ATTACHED: c_int = 7;
     pub const INTEGER: c_int = 1;
@@ -32,6 +38,13 @@ mod native {
         pub fn sqlite3_close_v2(database: *mut c_void) -> c_int;
         pub fn sqlite3_busy_timeout(database: *mut c_void, ms: c_int) -> c_int;
         pub fn sqlite3_limit(database: *mut c_void, id: c_int, value: c_int) -> c_int;
+        /// Calls back every so many `steps`, and stops the query unless that returns 0.
+        pub fn sqlite3_progress_handler(
+            database: *mut c_void,
+            steps: c_int,
+            callback: Option<unsafe extern "system" fn(*mut c_void) -> c_int>,
+            context: *mut c_void,
+        );
         pub fn sqlite3_errmsg(database: *mut c_void) -> *const c_char;
         pub fn sqlite3_prepare_v2(
             database: *mut c_void,
@@ -69,6 +82,7 @@ mod imp {
     use std::ffi::{CStr, CString, c_int, c_void};
     use std::path::Path;
     use std::ptr;
+    use std::time::Instant;
 
     struct Database(*mut c_void);
 
@@ -207,8 +221,24 @@ mod imp {
         }
     }
 
-    pub fn query(path: &Path, sql: &str, values: &[Value]) -> Result<Vec<Value>, String> {
+    unsafe extern "system" fn is_late(until: *mut c_void) -> c_int {
+        // SAFETY: `query` passes an `Instant` that outlives its database.
+        c_int::from(Instant::now() >= unsafe { *until.cast::<Instant>() })
+    }
+
+    /// Rows as objects. Never changes the database.
+    pub fn query(
+        path: &Path,
+        sql: &str,
+        values: &[Value],
+        mut until: Instant,
+    ) -> Result<Vec<Value>, String> {
         let database = Database::open(path)?;
+        // SAFETY: The database is open and closed before `until` goes away.
+        unsafe {
+            let until = (&raw mut until).cast();
+            native::sqlite3_progress_handler(database.0, 10_000, Some(is_late), until);
+        }
         let sql = CString::new(sql).map_err(|_| "the query is not valid".to_string())?;
         let mut statement = Statement(ptr::null_mut());
         // SAFETY: The query ends in a null byte, which a length of -1 relies on.
@@ -221,8 +251,11 @@ mod imp {
                 ptr::null_mut(),
             )
         };
-        if result != native::OK || statement.0.is_null() {
+        if result != native::OK {
             return Err(database.error());
+        }
+        if statement.0.is_null() {
+            return Err("the query is empty".to_string());
         }
         // SAFETY: The statement is prepared.
         let expected = unsafe { native::sqlite3_bind_parameter_count(statement.0) };
@@ -242,21 +275,44 @@ mod imp {
                 native::DONE => return Ok(rows),
                 native::ROW if rows.len() < MAX_ROWS => rows.push(Value::Object(statement.row())),
                 native::ROW => return Err(format!("more than {MAX_ROWS} rows")),
+                native::INTERRUPT => return Err("the query took too long".to_string()),
                 _ => return Err(database.error()),
             }
         }
     }
 }
 
-/// Rows as objects. Never changes the database.
-#[cfg(windows)]
-pub fn query(path: &Path, sql: &str, values: &[Value]) -> Result<Vec<Value>, String> {
-    imp::query(path, sql, values)
-}
-
 #[cfg(not(windows))]
-pub fn query(_path: &Path, _sql: &str, _values: &[Value]) -> Result<Vec<Value>, String> {
+pub fn query(
+    _path: &Path,
+    _sql: &str,
+    _values: &[Value],
+    _until: std::time::Instant,
+) -> Result<Vec<Value>, String> {
     Err(format!(
         "reading databases (up to {MAX_ROWS} rows) needs Windows"
     ))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn hopeless_queries_end_with_a_reason() {
+        // An empty file is a database without tables.
+        let file = std::env::temp_dir().join(format!("lumos-sqlite-{}.db", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let run = |sql: &str| {
+            let until = Instant::now() + Duration::from_millis(200);
+            query(&file, sql, &[], until)
+        };
+        assert_eq!(run("select 1 as a").unwrap()[0]["a"], 1);
+        let endless = "with recursive t(x) as (select 1 union all select x + 1 from t) \
+                       select count(*) from t";
+        assert_eq!(run(endless).unwrap_err(), "the query took too long");
+        assert_eq!(run("-- nothing").unwrap_err(), "the query is empty");
+        std::fs::remove_file(file).unwrap();
+    }
 }
