@@ -1,6 +1,9 @@
 //! Standalone update helper binary: swaps app files while the app is not
 //! running, with bounded retries and rollback (Windows-first).
 
+// Lumos starts this in the background; a console program would open a window.
+#![windows_subsystem = "windows"]
+
 use std::env;
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -11,6 +14,10 @@ use std::time::Duration;
 
 const MOVE_RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+/// Holds the replaced programs until the update is complete.
+const BACKUP_FOLDER: &str = ".lumos-update-backup";
+/// Come with the programs, but Lumos runs without them.
+const NOTICES: [&str; 2] = ["lumos-license.txt", "lumos-credits.md"];
 #[cfg(target_os = "windows")]
 const PARENT_WAIT_TIMEOUT_MS: u32 = 10_000;
 
@@ -84,7 +91,7 @@ fn wait_for_parent_pid(pid: u32) -> bool {
     }
 
     // SAFETY: `handle` is a valid open process handle for the duration of this
-    // call, which passes an infinite-style timeout in milliseconds.
+    // call.
     let result = unsafe { WaitForSingleObject(handle, PARENT_WAIT_TIMEOUT_MS) };
     // SAFETY: `handle` is still a valid open handle; `CloseHandle` consumes it.
     unsafe {
@@ -106,20 +113,18 @@ fn wait_for_parent_pid(_pid: u32) -> bool {
     true
 }
 
-struct SwapOperation {
-    from: PathBuf,
-    to: PathBuf,
-}
-
 /// Move `from` to `to` with a bounded retry loop, absorbing transient locks
 /// (antivirus scans, Explorer). A last-attempt failure propagates to the
 /// caller, which decides on the copy+delete fallback. Cross-volume failures
-/// skip the retry loop entirely: retrying cannot fix them.
+/// and missing files skip the retry loop entirely: retrying cannot fix them.
 fn move_with_retry(from: &Path, to: &Path) -> Result<(), String> {
     let mut attempt = 0;
     loop {
         match fs::rename(from, to) {
             Ok(()) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Err(format!("{} is missing: {e}", from.display()));
+            }
             // EXDEV: source and destination are on different volumes (e.g.
             // a staged update on D: swapped into C:). Waiting 2s per retry
             // would waste the whole budget; fail fast so the caller's
@@ -146,21 +151,30 @@ fn move_with_retry(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-fn rollback_moves(target_dir: &Path, moves: &[SwapOperation]) {
+fn rollback_moves(target_dir: &Path, moves: &[(&PathBuf, &PathBuf)]) {
     log_message(target_dir, "Rolling back completed moves...");
-    for op in moves.iter().rev() {
-        if op.to.exists() {
+    for (from, to) in moves.iter().rev() {
+        if to.exists() {
             log_message(
                 target_dir,
-                &format!("Rollback: {} -> {}", op.to.display(), op.from.display()),
+                &format!("Rollback: {} -> {}", to.display(), from.display()),
             );
-            if let Err(e) = fs::rename(&op.to, &op.from) {
-                let _ = fs::copy(&op.to, &op.from);
-                let _ = fs::remove_file(&op.to);
-                log_message(
+            let Err(e) = move_with_retry(to, from) else {
+                continue;
+            };
+            log_message(target_dir, &e);
+            match fs::copy(to, from) {
+                Ok(_) => {
+                    let _ = fs::remove_file(to);
+                }
+                Err(e) => log_message(
                     target_dir,
-                    &format!("Rollback error restoring {}: {e}", op.from.display()),
-                );
+                    &format!(
+                        "Could not restore {}: {e}. It is kept as {}",
+                        from.display(),
+                        to.display()
+                    ),
+                ),
             }
         }
     }
@@ -180,6 +194,12 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
         ));
     }
 
+    // After a failed rollback the backup can be the only working copy.
+    let lumos_target = target_dir.join("lumos.exe");
+    if !lumos_target.is_file() {
+        return Err(format!("{} is missing", lumos_target.display()));
+    }
+
     // Fail loudly up front when the install dir cannot be written (e.g. an
     // unelevated install under Program Files), instead of discovering it
     // half-way through when the old binaries are already moved aside.
@@ -196,18 +216,15 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
         }
     }
 
-    let old_dir = target_dir.join("old");
+    let old_dir = target_dir.join(BACKUP_FOLDER);
     if old_dir.exists() {
         let _ = fs::remove_dir_all(&old_dir);
     }
     fs::create_dir_all(&old_dir).map_err(|e| format!("Failed to create old dir: {e}"))?;
 
-    let lumos_target = target_dir.join("lumos.exe");
     let lumos_old = old_dir.join("lumos.exe");
     let helper_target = target_dir.join("auto-update-helper.exe");
     let helper_old = old_dir.join("auto-update-helper.exe");
-
-    let mut completed_moves: Vec<SwapOperation> = Vec::new();
 
     let steps = [
         (&lumos_target, &lumos_old),
@@ -216,40 +233,39 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
         (&helper_staged, &helper_target),
     ];
 
-    for (from, to) in steps {
-        if !from.exists() {
-            return Err(format!("Required file missing: {}", from.display()));
-        }
+    for (index, (from, to)) in steps.into_iter().enumerate() {
         log_message(
             target_dir,
             &format!("Moving {} -> {}", from.display(), to.display()),
         );
-        match move_with_retry(from, to) {
-            Ok(()) => completed_moves.push(SwapOperation {
-                from: from.clone(),
-                to: to.clone(),
-            }),
-            Err(rename_err) => {
-                log_message(
-                    target_dir,
-                    &format!("{rename_err}; attempting copy + delete fallback"),
-                );
-                if let Err(copy_err) = fs::copy(from, to) {
-                    let err_msg = format!(
-                        "Swap failed moving {} -> {}: {copy_err}",
-                        from.display(),
-                        to.display()
-                    );
-                    log_message(target_dir, &err_msg);
-                    rollback_moves(target_dir, &completed_moves);
-                    return Err(err_msg);
-                }
-                let _ = fs::remove_file(from);
-                completed_moves.push(SwapOperation {
-                    from: from.clone(),
-                    to: to.clone(),
-                });
-            }
+        let Err(rename_err) = move_with_retry(from, to) else {
+            continue;
+        };
+        log_message(
+            target_dir,
+            &format!("{rename_err}; attempting copy + delete fallback"),
+        );
+        if let Err(copy_err) = fs::copy(from, to) {
+            let err_msg = format!(
+                "Swap failed moving {} -> {}: {copy_err}",
+                from.display(),
+                to.display()
+            );
+            log_message(target_dir, &err_msg);
+            rollback_moves(target_dir, &steps[..index]);
+            // Stays if something in it could not be restored.
+            let _ = fs::remove_dir(&old_dir);
+            return Err(err_msg);
+        }
+        let _ = fs::remove_file(from);
+    }
+
+    for notice in NOTICES {
+        let staged = staged_dir.join(notice);
+        if staged.is_file()
+            && let Err(e) = fs::copy(&staged, target_dir.join(notice))
+        {
+            log_message(target_dir, &format!("Could not update {notice}: {e}"));
         }
     }
 
@@ -305,5 +321,75 @@ fn main() {
             );
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An installation and a staged update; each file holds where it is from.
+    fn installation(name: &str) -> (PathBuf, PathBuf) {
+        let root = env::temp_dir().join(format!("lumos-swap-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (target, staged) = (root.join("app"), root.join("install"));
+        for (folder, version) in [(&target, "old"), (&staged, "new")] {
+            fs::create_dir_all(folder).unwrap();
+            for file in ["lumos.exe", "auto-update-helper.exe"] {
+                fs::write(folder.join(file), version).unwrap();
+            }
+        }
+        (target, staged)
+    }
+
+    fn content(folder: &Path, file: &str) -> String {
+        fs::read_to_string(folder.join(file)).unwrap()
+    }
+
+    #[test]
+    fn a_complete_update_replaces_both_programs() {
+        let (target, staged) = installation("complete");
+        fs::create_dir(target.join("old")).unwrap();
+        fs::write(target.join("old/mine.txt"), "mine").unwrap();
+        fs::write(target.join(NOTICES[0]), "old").unwrap();
+        fs::write(staged.join(NOTICES[0]), "new").unwrap();
+        execute_swap_transaction(&target, &staged).unwrap();
+        assert_eq!(content(&target, "old/mine.txt"), "mine");
+        assert_eq!(content(&target, NOTICES[0]), "new");
+        assert_eq!(content(&target, "lumos.exe"), "new");
+        assert_eq!(content(&target, "auto-update-helper.exe"), "new");
+        assert!(!target.join(BACKUP_FOLDER).exists() && !staged.exists());
+    }
+
+    #[test]
+    fn a_file_that_vanishes_half_way_brings_the_old_program_back() {
+        let (target, staged) = installation("vanished");
+        fs::remove_file(target.join("auto-update-helper.exe")).unwrap();
+        assert!(execute_swap_transaction(&target, &staged).is_err());
+        assert_eq!(content(&target, "lumos.exe"), "old");
+        assert_eq!(content(&staged, "lumos.exe"), "new");
+        assert!(!target.join(BACKUP_FOLDER).exists());
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_restored_is_kept() {
+        let (target, _) = installation("blocked");
+        let (program, backup) = (target.join("lumos.exe"), target.join("backup.exe"));
+        fs::rename(&program, &backup).unwrap();
+        // Neither a move nor a copy can replace a folder.
+        fs::create_dir(&program).unwrap();
+        fs::write(program.join("file"), "").unwrap();
+        rollback_moves(&target, &[(&program, &backup)]);
+        assert_eq!(content(&target, "backup.exe"), "old");
+    }
+
+    #[test]
+    fn a_backup_is_not_discarded_while_the_program_is_missing() {
+        let (target, staged) = installation("missing");
+        fs::create_dir(target.join(BACKUP_FOLDER)).unwrap();
+        let backup = target.join(BACKUP_FOLDER).join("lumos.exe");
+        fs::rename(target.join("lumos.exe"), &backup).unwrap();
+        assert!(execute_swap_transaction(&target, &staged).is_err());
+        assert!(backup.is_file());
     }
 }

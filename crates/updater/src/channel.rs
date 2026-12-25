@@ -1,11 +1,7 @@
-use serde::{Deserialize, Serialize};
-
 /// Release channels for auto-updates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     /// Stable release channel (default). Only accepts official non-prerelease releases.
-    #[default]
     Stable,
     /// Preview release channel. Accepts pre-releases (e.g., `-pre.1`) as well as stable.
     Preview,
@@ -32,8 +28,6 @@ impl Channel {
 
     /// Infer the channel from a client version string: semver prereleases
     /// (`0.2.0-pre.1`) choose `Preview`, plain releases choose `Stable`.
-    /// The separator '-' only appears in semver at the prerelease boundary,
-    /// so a simple membership check is equivalent to a full parse here.
     #[must_use]
     pub fn for_version(version: &str) -> Self {
         if version.contains('-') {

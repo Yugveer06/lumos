@@ -1,0 +1,19 @@
+[plugin]
+id = "{id}"
+name = "{name}"
+description = "What it does, in a few words"
+author = "Me"
+version = "1.0.0"
+
+# What Lumos lets the plugin do, such as "network:api.example.com" or
+# "files.read:{home}/Notes/". Change it, and Lumos asks you again.
+[capabilities]
+required = []
+
+# Each command is a function of the same name in main.luau.
+[[commands]]
+id = "search"
+title = "{name}"
+keyword = "{keyword}"            # "{keyword} hello" searches it from anywhere
+description = "Shows a list"
+mode = "ListView"

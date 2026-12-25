@@ -1,0 +1,60 @@
+//! What the letters after Space open.
+import { LumosTheme } from "../tokens.slint";
+import { Caption, Keys, MenuSurface } from "Controls.slint";
+import { KindIcon } from "Icons.slint";
+import { Action } from "Results.slint";
+
+export component SpaceKeys inherits MenuSurface {
+    in property <[Action]> targets;
+    callback chosen(string);
+
+    property <int> columns: root.targets.length > 9 ? 2 : 1;
+    property <int> rows: ceil(root.targets.length / root.columns);
+    property <length> column-width: 236px;
+    property <length> row-height: 28px;
+
+    appears-in: LumosTheme.quick;
+    width: root.columns * root.column-width + 12px;
+    height: root.rows * root.row-height + 32px;
+
+    Caption {
+        x: 14px;
+        y: 0px;
+        text: "Go to";
+        color: LumosTheme.text-muted;
+    }
+
+    for target[index] in root.targets: Rectangle {
+        x: 6px + floor(index / root.rows) * root.column-width;
+        y: 26px + mod(index, root.rows) * root.row-height;
+        width: root.column-width;
+        height: root.row-height;
+        border-radius: LumosTheme.radius;
+        background: touch.has-hover ? LumosTheme.selection : transparent;
+        animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 10px;
+            Rectangle {
+                width: 22px;
+                Keys { keys: target.keys; }
+            }
+            VerticalLayout {
+                alignment: center;
+                KindIcon { name: target.icon-name; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: target.title;
+                font-size: LumosTheme.body;
+                color: LumosTheme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        touch := TouchArea { clicked => { root.chosen(target.id); } }
+    }
+}

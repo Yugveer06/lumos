@@ -2,6 +2,8 @@
 name = "app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "lumos"
@@ -9,9 +11,12 @@ path = "src/main.rs"
 
 [dependencies]
 slint.workspace = true
+serde_json.workspace = true
+api.workspace = true
 launcher.workspace = true
 runtime.workspace = true
 platform.workspace = true
+plugin-host.workspace = true
 raw-window-handle.workspace = true
 windows-sys.workspace = true
 updater.workspace = true
@@ -19,6 +24,7 @@ updater.workspace = true
 [build-dependencies]
 slint-build.workspace = true
 lucide-slint.workspace = true
+winresource = "0.1.34"
 
 [lints]
 workspace = true

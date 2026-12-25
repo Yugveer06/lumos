@@ -1,0 +1,16 @@
+[plugin]
+id = "lumos.windows"
+name = "Windows"
+description = "Switch between open windows"
+author = "lumos"
+version = "1.0.0"
+icon = "window"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "switch-windows"
+title = "Switch Windows"
+description = "Find and focus an open window"
+mode = "ListView"

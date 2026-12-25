@@ -1,0 +1,351 @@
+//! Applies the chosen theme, and follows Windows where the theme does.
+
+use crate::{LauncherWindow, LayoutKind, LumosTheme, SettingsWindow};
+use api::SettingsApi;
+use platform::{Corners, PlatformServices};
+use raw_window_handle::HasWindowHandle;
+use runtime::theme::{Accent, DEFAULT_THEME, GLASS, Layout, Palette, Rgba, Theme, WindowCorners};
+use serde_json::{Value, json};
+use slint::{Color, ComponentHandle, ModelRc, VecModel};
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+const SECTION: &str = "appearance";
+const THEME: &str = "theme";
+const LAYOUT: &str = "layout";
+const MODE: &str = "mode";
+const MOTION: &str = "animations";
+const QUICK_MS: i64 = 90;
+const CALM_MS: i64 = 140;
+
+pub const LAYOUTS: [(Layout, &str, &str); 3] = [
+    (Layout::BestMatch, "best-match", "Best Match"),
+    (Layout::SideView, "side-view", "Side View"),
+    (Layout::Columns, "columns", "Columns"),
+];
+/// Stored value and name; the first follows Windows.
+pub const MODES: [(&str, &str); 3] = [
+    ("system", "Match Windows"),
+    ("light", "Light"),
+    ("dark", "Dark"),
+];
+
+/// Like [`MODES`], for animations.
+pub const MOTIONS: [(&str, &str); 3] = [("system", "Match Windows"), ("on", "On"), ("off", "Off")];
+
+/// Everything that decides how the windows look right now.
+#[derive(Clone, PartialEq)]
+pub struct Look {
+    pub theme: Theme,
+    pub layout: Layout,
+    pub is_dark: bool,
+    has_motion: bool,
+    system_accent: Option<[u8; 3]>,
+}
+
+thread_local! {
+    static APPLIED: RefCell<Option<Look>> = const { RefCell::new(None) };
+}
+
+/// Where people put their own themes.
+pub fn folder() -> PathBuf {
+    runtime::data_folder().join("themes")
+}
+
+/// Creates the folder with an explanation, for someone about to look into it.
+pub fn prepare_folder() -> std::io::Result<PathBuf> {
+    let folder = folder();
+    std::fs::create_dir_all(&folder)?;
+    let help = format!(
+        "Put themes here as .toml files, then open the settings of Lumos again.\n\
+         This is the Glass theme, to copy from:\n\n{GLASS}"
+    );
+    std::fs::write(folder.join("README.txt"), help)?;
+    Ok(folder)
+}
+
+pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look {
+    let text = |key| {
+        let value = settings.value(SECTION, key);
+        value.and_then(|value| value.as_str().map(String::from))
+    };
+    let chosen = text(THEME).unwrap_or_else(|| DEFAULT_THEME.to_string());
+    let theme = Theme::named(&chosen, &folder())
+        .or_else(|| Theme::named(DEFAULT_THEME, &folder()))
+        .expect("the default theme is built in");
+    let layout = text(LAYOUT).and_then(|id| LAYOUTS.iter().find(|(_, known, _)| *known == id));
+    let system = platform.appearance();
+    Look {
+        layout: layout.map_or(theme.layout, |(layout, ..)| *layout),
+        is_dark: match text(MODE).as_deref() {
+            Some("light") => false,
+            Some("dark") => true,
+            _ => system.is_dark,
+        },
+        has_motion: match text(MOTION).as_deref() {
+            Some("on") => true,
+            Some("off") => false,
+            _ => system.has_motion,
+        },
+        system_accent: system.accent,
+        theme,
+    }
+}
+
+pub fn choose_theme(settings: &dyn SettingsApi, name: &str) {
+    let value = (name != DEFAULT_THEME).then(|| json!(name));
+    settings.set_value(SECTION, THEME, value);
+    // Each theme brings its own layout until the user picks one again.
+    settings.set_value(SECTION, LAYOUT, None);
+}
+
+pub fn choose_layout(settings: &dyn SettingsApi, id: &str) {
+    settings.set_value(SECTION, LAYOUT, Some(json!(id)));
+}
+
+/// Goes back to the layout of the theme.
+pub fn reset_layout(settings: &dyn SettingsApi) {
+    settings.set_value(SECTION, LAYOUT, None);
+}
+
+pub fn has_own_layout(settings: &dyn SettingsApi) -> bool {
+    settings.value(SECTION, LAYOUT).is_some()
+}
+
+fn choice(settings: &dyn SettingsApi, key: &str, choices: &[(&str, &str)]) -> usize {
+    let stored = settings.value(SECTION, key);
+    let stored = stored.as_ref().and_then(Value::as_str);
+    let position = choices.iter().position(|(id, _)| Some(*id) == stored);
+    position.unwrap_or(0)
+}
+
+fn choose(settings: &dyn SettingsApi, key: &str, choices: &[(&str, &str)], index: usize) {
+    let value = choices.get(index).filter(|_| index > 0);
+    settings.set_value(SECTION, key, value.map(|(id, _)| json!(id)));
+}
+
+pub fn mode(settings: &dyn SettingsApi) -> usize {
+    choice(settings, MODE, &MODES)
+}
+
+pub fn choose_mode(settings: &dyn SettingsApi, index: usize) {
+    choose(settings, MODE, &MODES, index);
+}
+
+pub fn motion(settings: &dyn SettingsApi) -> usize {
+    choice(settings, MOTION, &MOTIONS)
+}
+
+pub fn choose_motion(settings: &dyn SettingsApi, index: usize) {
+    choose(settings, MOTION, &MOTIONS, index);
+}
+
+/// The window that the look was applied to has changed underneath.
+pub fn forget_applied() {
+    APPLIED.set(None);
+}
+
+/// Brings the launcher up to date.
+pub fn refresh(
+    window: &LauncherWindow,
+    settings: &dyn SettingsApi,
+    platform: &dyn PlatformServices,
+) {
+    let look = look(settings, platform);
+    if APPLIED.with_borrow(|applied| applied.as_ref() == Some(&look)) {
+        return;
+    }
+    set_tokens(&window.global::<LumosTheme>(), &look);
+    if let Ok(handle) = window.window().window_handle().window_handle() {
+        let corners = match look.theme.window_corners {
+            WindowCorners::Square => Corners::Square,
+            WindowCorners::Small => Corners::Small,
+            WindowCorners::Round => Corners::Round,
+        };
+        platform.style_window(handle.as_raw(), corners, look.is_dark);
+        APPLIED.set(Some(look));
+    }
+}
+
+pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn PlatformServices) {
+    set_tokens(&window.global::<LumosTheme>(), look);
+    if let Ok(handle) = window.window().window_handle().window_handle() {
+        platform.style_window(handle.as_raw(), Corners::Round, look.is_dark);
+    }
+}
+
+impl Look {
+    pub fn palette_of<'a>(&self, theme: &'a Theme) -> &'a Palette {
+        if self.is_dark {
+            &theme.dark
+        } else {
+            &theme.light
+        }
+    }
+
+    /// The colour a theme fills its main button with.
+    pub fn accent_of(&self, theme: &Theme) -> Rgba {
+        match self.palette_of(theme).accent {
+            Accent::Fixed(color) => color,
+            Accent::System => {
+                let [red, green, blue] = self.system_accent.unwrap_or([0x5B, 0x6B, 0xE8]);
+                let accent = Rgba {
+                    red,
+                    green,
+                    blue,
+                    alpha: 0xFF,
+                };
+                // Windows accents are often too pale to stand out on white.
+                if self.is_dark {
+                    accent
+                } else {
+                    readable(accent, WHITE, false)
+                }
+            }
+        }
+    }
+}
+
+pub fn layout_kind(layout: Layout) -> LayoutKind {
+    match layout {
+        Layout::SideView => LayoutKind::SideView,
+        Layout::BestMatch => LayoutKind::BestMatch,
+        Layout::Columns => LayoutKind::Columns,
+    }
+}
+
+fn set_tokens(tokens: &LumosTheme, look: &Look) {
+    let theme = &look.theme;
+    let palette = look.palette_of(theme);
+    let accent = look.accent_of(theme);
+    tokens.set_is_dark(look.is_dark);
+    tokens.set_layout(layout_kind(look.layout));
+    tokens.set_background(color(palette.background));
+    tokens.set_layer(color(palette.layer));
+    tokens.set_raised(color(palette.raised));
+    tokens.set_line(color(palette.line));
+    tokens.set_text(color(palette.text));
+    tokens.set_text_secondary(color(palette.text_secondary));
+    tokens.set_text_muted(color(palette.text_muted));
+    tokens.set_accent(color(readable(accent, palette.background, look.is_dark)));
+    tokens.set_accent_fill(color(accent));
+    tokens.set_on_accent(color(on_accent(accent)));
+    tokens.set_selection(color(palette.selection));
+    tokens.set_edge(edge(&palette.selection_edge));
+    tokens.set_menu(color(palette.menu));
+    tokens.set_error(color(palette.error));
+    tokens.set_font(theme.font.as_str().into());
+    tokens.set_heading_font(theme.heading_font.as_str().into());
+    tokens.set_code_font(theme.code_font.as_str().into());
+    let (quick, calm) = if look.has_motion {
+        (QUICK_MS, CALM_MS)
+    } else {
+        (0, 0)
+    };
+    tokens.set_quick(quick);
+    tokens.set_calm(calm);
+    tokens.set_radius(f32::from(theme.radius));
+    tokens.set_row_height(f32::from(theme.row_height));
+}
+
+pub fn color(color: Rgba) -> Color {
+    Color::from_argb_u8(color.alpha, color.red, color.green, color.blue)
+}
+
+const WHITE: Rgba = Rgba {
+    red: 0xFF,
+    green: 0xFF,
+    blue: 0xFF,
+    alpha: 0xFF,
+};
+const EDGE_STOPS: usize = 6;
+
+/// As many colours as the gradient in the interface has stops.
+pub fn edge(colors: &[Rgba]) -> ModelRc<Color> {
+    let last = colors.len().saturating_sub(1);
+    let stops: Vec<Color> = (0..EDGE_STOPS)
+        .filter_map(|stop| colors.get((stop * last + (EDGE_STOPS - 1) / 2) / (EDGE_STOPS - 1)))
+        .map(|stop| color(*stop))
+        .collect();
+    ModelRc::new(VecModel::from(stops))
+}
+
+fn mixed(color: Rgba, target: u8, share: f32) -> Rgba {
+    let mix = |channel: u8| {
+        let channel = f32::from(channel);
+        (channel + (f32::from(target) - channel) * share).round() as u8
+    };
+    Rgba {
+        red: mix(color.red),
+        green: mix(color.green),
+        blue: mix(color.blue),
+        alpha: color.alpha,
+    }
+}
+
+/// Contrast ratio as WCAG defines it, ignoring transparency.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let luminance = |color: Rgba| {
+        let linear = |channel: u8| {
+            let channel = f32::from(channel) / 255.0;
+            if channel <= 0.040_45 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+    };
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    if a > b { a / b } else { b / a }
+}
+
+/// `color`, moved towards white or black until it can be read on `background`.
+fn readable(color: Rgba, background: Rgba, is_dark: bool) -> Rgba {
+    let target = if is_dark { 0xFF } else { 0 };
+    let steps = (0..=10u8).map(|step| mixed(color, target, f32::from(step) / 10.0));
+    let mut readable = steps.filter(|color| contrast(*color, background) >= 4.5);
+    readable.next().unwrap_or(color)
+}
+
+/// White as long as it can be read, which suits most colours better.
+fn on_accent(accent: Rgba) -> Rgba {
+    if contrast(accent, WHITE) >= 4.0 {
+        WHITE
+    } else {
+        mixed(accent, 0, 0.85)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rgb(value: u32) -> Rgba {
+        let [_, red, green, blue] = value.to_be_bytes();
+        Rgba {
+            red,
+            green,
+            blue,
+            alpha: 0xFF,
+        }
+    }
+
+    #[test]
+    fn any_accent_stays_readable() {
+        let (dark, light) = (rgb(0x001B_1C22), rgb(0x00F6_F7FB));
+        for accent in [
+            0x0075_86FF,
+            0x0000_0040,
+            0x00FF_FF00,
+            0x0000_78D4,
+            0x0080_8080,
+        ] {
+            let accent = rgb(accent);
+            assert!(contrast(readable(accent, dark, true), dark) >= 4.5);
+            assert!(contrast(readable(accent, light, false), light) >= 4.5);
+            assert!(contrast(on_accent(accent), accent) >= 3.9, "{accent:?}");
+        }
+        assert_eq!(readable(rgb(0x0075_86FF), dark, true), rgb(0x0075_86FF));
+    }
+}

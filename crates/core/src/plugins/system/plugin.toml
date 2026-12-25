@@ -1,0 +1,22 @@
+[plugin]
+id = "lumos.system"
+name = "Lumos"
+description = "Lumos itself"
+author = "lumos"
+version = "1.0.0"
+icon = "settings"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "settings"
+title = "Lumos Settings"
+description = "Open the settings window"
+mode = "NoView"
+
+[[commands]]
+id = "quit"
+title = "Quit Lumos"
+description = "Exit Lumos"
+mode = "NoView"

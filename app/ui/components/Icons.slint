@@ -1,121 +1,79 @@
-//! Lumos UI Icon System — lucide-slint vector icons with theme-aware colorization
+//! Lumos icons: coloured ones say what something is, line icons what a control does.
 
 import { IconSet, IconDisplay } from "@lucide";
 import { LumosTheme } from "../tokens.slint";
 
-export component SearchIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
+export global Icons {
+    pure callback picture(string) -> image;
+}
+
+export component KindIcon inherits Image {
+    in property <string> name;
+    in property <length> size: 20px;
+    width: root.size;
+    height: root.size;
+    image-fit: contain;
+    source: Icons.picture(root.name);
+}
+
+// The prompt with light coming out of it.
+export component Mark inherits Rectangle {
     width: 18px;
     height: 18px;
-    background: transparent;
 
-    IconDisplay {
-        icon: IconSet.Search;
-        size: 18px;
-        stroke: root.colorize;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 19;
+        viewbox-height: 19;
+        commands: "M 3 4 L 9 9.5 L 3 15";
+        stroke: LumosTheme.text;
+        stroke-width: 1.8px;
+    }
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 19;
+        viewbox-height: 19;
+        commands: "M 12 7.3 L 16 5.7 M 12.4 9.5 L 17 9.5 M 12 11.7 L 16 13.3";
+        stroke: LumosTheme.accent;
+        stroke-width: 1.5px;
     }
 }
 
-export component AppWindowIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 16px;
-    height: 16px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.AppWindow;
-        size: 16px;
-        stroke: root.colorize;
-    }
+export component CloseIcon inherits IconDisplay {
+    size: 12px;
+    icon: IconSet.X;
+    stroke: LumosTheme.text-muted;
 }
 
-export component EnterIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 12px;
-    height: 12px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.CornerDownLeft;
-        size: 12px;
-        stroke: root.colorize;
-    }
+export component ArrowLeftIcon inherits IconDisplay {
+    size: 18px;
+    icon: IconSet.ArrowLeft;
+    stroke: LumosTheme.text-secondary;
 }
 
-export component ArrowUpDownIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 12px;
-    height: 12px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.ArrowUpDown;
-        size: 12px;
-        stroke: root.colorize;
-    }
+export component ChevronDownIcon inherits IconDisplay {
+    size: 12px;
+    icon: IconSet.ChevronDown;
+    stroke: LumosTheme.text-secondary;
 }
 
-export component CloseIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 12px;
-    height: 12px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.X;
-        size: 12px;
-        stroke: root.colorize;
-    }
+export component CheckIcon inherits IconDisplay {
+    size: 14px;
+    icon: IconSet.Check;
+    stroke: LumosTheme.text;
 }
 
-export component CopyIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 14px;
-    height: 14px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.Copy;
-        size: 14px;
-        stroke: root.colorize;
-    }
+export component MinimizeIcon inherits IconDisplay {
+    size: 14px;
+    icon: IconSet.Minus;
+    stroke: LumosTheme.text-secondary;
 }
 
-export component FolderIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 14px;
-    height: 14px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.FolderOpen;
-        size: 14px;
-        stroke: root.colorize;
-    }
-}
-
-export component RefreshCwIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 14px;
-    height: 14px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.RotateCw;
-        size: 14px;
-        stroke: root.colorize;
-    }
-}
-
-export component PowerIcon inherits Rectangle {
-    in-out property <brush> colorize: LumosTheme.icon-default;
-    width: 14px;
-    height: 14px;
-    background: transparent;
-
-    IconDisplay {
-        icon: IconSet.Power;
-        size: 14px;
-        stroke: root.colorize;
-    }
+export component MaximizeIcon inherits IconDisplay {
+    size: 11px;
+    icon: IconSet.Square;
+    stroke: LumosTheme.text-secondary;
 }

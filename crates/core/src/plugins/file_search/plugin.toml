@@ -1,0 +1,48 @@
+[plugin]
+id = "lumos.file-search"
+name = "File Search"
+description = "Search indexed files"
+author = "lumos"
+version = "1.0.0"
+icon = "file-search"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "search-files"
+title = "Search Files"
+description = "Search files via root palette"
+mode = "RootSearch"
+icon = "file-search"
+
+[[commands]]
+id = "open-file-search"
+title = "Search Files"
+description = "Open file search list view"
+mode = "ListView"
+icon = "file-search"
+
+[settings]
+has_reset = true
+
+[[settings.fields]]
+key = "folders"
+type = "PathList"
+label = "Folders"
+description = "Files in these folders and their subfolders are searchable"
+default = []
+
+[[settings.fields]]
+key = "ignored_names"
+type = "StringList"
+label = "Ignored Folder Names"
+description = "Skipped wherever they are"
+default = ["node_modules", "site-packages", "__pycache__", "Cache", "Code Cache", "GPUCache", "Service Worker", "Local Storage", "IndexedDB", "target"]
+
+[[settings.fields]]
+key = "include_hidden"
+type = "Boolean"
+label = "Include Hidden Folders"
+description = "Also index hidden folders and those starting with a dot"
+default = false

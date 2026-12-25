@@ -4,4 +4,7 @@ pub enum ApiError {
     ItemNotFound(String),
     #[error("platform error: {0}")]
     Platform(String),
+    /// What a plugin or its script said.
+    #[error("{0}")]
+    Plugin(String),
 }

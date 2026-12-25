@@ -1,77 +1,154 @@
 //! Lumos Runtime: the bridge between the raw OS layer (`platform`) and the
 //! semantic API surface that core and (future) plugins consume.
 //!
-//! Ownership per plan §3.2: the runtime owns `PlatformServices`, the search
+//! The runtime owns `PlatformServices`, the search
 //! engine, and the persistent app cache. Nothing below or above reaches past
 //! it — core calls the API trait methods, the runtime translates between
 //! platform DTOs (`DiscoveredApp` with `PathBuf`) and wasm-safe DTOs
 //! (`api::AppInfo` with `String`), and persists the index via `indexer`.
 //!
-//! Phase 1 is single-threaded (UI thread), so `RefCell` interior mutability
+//! It is used from the UI thread only, so `RefCell` interior mutability
 //! is acceptable; the api traits are `Send`-only for that reason.
 
-use api::{ApiError, LauncherSystemApi};
-pub use api::{AppInfo, ApplicationsApi};
-use indexer::AppCache;
-use platform::{DiscoveredApp, PlatformServices, create_platform_services};
+use api::{
+    ApiError, BrowserApi, ClipboardApi, ClipboardContent, ClipboardImage, FileInfo, FileSearchApi,
+    LauncherSystemApi, WindowInfo, WindowsApi,
+};
+pub use api::{AppInfo, ApplicationsApi, StorageApi};
+pub use config::{SettingsFile, theme};
+pub use indexer::CrawlScope;
+use indexer::{AppCache, FileIndexer};
+use platform::image::RgbaImage;
+use platform::{
+    ClipboardData, DiscoveredApp, KnownFolder, PlatformServices, create_platform_services,
+    launch_target,
+};
 use search::{SearchEngine, SearchItem};
-use std::{cell::RefCell, path::PathBuf, sync::Arc};
+use std::{
+    cell::{LazyCell, RefCell},
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+pub use storage::{FileStorage, data_folder};
+
+mod storage;
+
+/// Twice the preview pane, for high-density screens.
+const MAX_THUMBNAIL_WIDTH: u32 = 760;
+const MAX_THUMBNAIL_HEIGHT: u32 = 360;
+
+/// Opening a database waits for the disk, so each is opened on a thread of its
+/// own. Whoever needs it first waits for the rest of that.
+type Loading<T> = LazyCell<T, Box<dyn FnOnce() -> T + Send>>;
+
+fn load_in_background<T: Send + 'static>(load: fn() -> T) -> Loading<T> {
+    let thread = std::thread::spawn(load);
+    LazyCell::new(Box::new(move || {
+        thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }))
+}
 
 /// The Lumos runtime instance. All `ApplicationsApi` methods are `&self`;
-/// the search engine and app table live behind `RefCell`.
+/// the search engines and app table live behind `RefCell`.
 pub struct LumosRuntime {
     platform: Arc<dyn PlatformServices>,
-    search: RefCell<SearchEngine>,
-    /// Best-effort persistent cache; `None` when the DB cannot be opened.
+    apps: Loading<Apps>,
+    files: Loading<Files>,
+}
+
+struct Apps {
+    /// Best-effort persistent app cache; `None` when the DB cannot be opened.
     cache: Option<AppCache>,
     /// Current app table, warmed from cache on startup.
-    apps: RefCell<Vec<AppInfo>>,
+    table: RefCell<Vec<AppInfo>>,
+    search: RefCell<SearchEngine>,
+}
+
+struct Files {
+    /// Persistent file index; `None` when the DB cannot be opened.
+    index: Option<FileIndexer>,
+    search: RefCell<SearchEngine>,
+}
+
+impl Apps {
+    fn load() -> Self {
+        let apps = Self {
+            cache: AppCache::open(&data_folder().join("app_cache.redb")).ok(),
+            table: RefCell::default(),
+            search: RefCell::new(SearchEngine::with_workers(1)),
+        };
+        if let Some(Ok(known)) = apps.cache.as_ref().map(AppCache::load_apps) {
+            apps.replace(&known);
+        }
+        apps
+    }
+
+    fn save(&self, apps: &[AppInfo]) {
+        if let Some(cache) = &self.cache
+            && !has_same_apps(&self.table.borrow(), apps)
+        {
+            let _ = cache.save_apps(apps);
+        }
+    }
+
+    fn replace(&self, apps: &[AppInfo]) {
+        self.search.borrow_mut().set_items(apps.iter().map(|app| {
+            (
+                SearchItem::new(app.id.clone(), app.name.clone()),
+                format!("{} {}", app.name, app.subtitle),
+            )
+        }));
+        *self.table.borrow_mut() = apps.to_vec();
+    }
+
+    /// O(n) id lookup; app counts are small enough that this is fine.
+    fn find(&self, app_id: &str) -> Option<AppInfo> {
+        let table = self.table.borrow();
+        table.iter().find(|app| app.id == app_id).cloned()
+    }
+}
+
+impl Files {
+    fn load() -> Self {
+        let files = Self {
+            index: FileIndexer::open(&data_folder().join("file_index.redb")).ok(),
+            search: RefCell::new(SearchEngine::new()),
+        };
+        files.reload();
+        files
+    }
+
+    fn reload(&self) {
+        let Some(Ok(files)) = self.index.as_ref().map(FileIndexer::list_files) else {
+            return;
+        };
+        self.search
+            .borrow_mut()
+            .set_items(files.into_iter().map(|file| {
+                let match_text = format!("{} {}", file.name, file.path);
+                let item = SearchItem::new(file.path, file.name).with_usage(file.usage_count);
+                (item, match_text)
+            }));
+    }
 }
 
 impl LumosRuntime {
-    /// Construct the runtime: create platform services, open the app cache,
-    /// and warm the search index from cached apps when available.
+    /// Construct the runtime: create platform services, and start to load the
+    /// known apps and files.
     pub fn new() -> Self {
-        let platform = Arc::from(create_platform_services());
-        let cache = AppCache::open_default().ok();
-        let runtime = Self {
-            platform,
-            search: RefCell::new(SearchEngine::new()),
-            cache,
-            apps: RefCell::new(Vec::new()),
-        };
-        if let Some(cache) = &runtime.cache
-            && let Ok(apps) = cache.load_apps()
-        {
-            runtime.replace_index(&apps);
+        let _ = std::fs::create_dir_all(data_folder());
+        Self {
+            platform: Arc::from(create_platform_services()),
+            apps: load_in_background(Apps::load),
+            files: load_in_background(Files::load),
         }
-        runtime
     }
 
-    /// Full re-discovery: ask the platform for apps, translate to wasm-safe
-    /// DTOs, persist to cache, and swap the search index. On platform error
-    /// the previous table is left untouched.
-    pub fn refresh(&self) {
-        let Ok(discovered) = self.platform.discover_applications() else {
-            return;
-        };
-        let apps: Vec<AppInfo> = discovered.iter().map(Self::to_app_info).collect();
-        if let Some(cache) = &self.cache {
-            let _ = cache.save_apps(&apps);
-        }
-        self.replace_index(&apps);
-    }
-
-    /// Re-discover applications on a worker thread, then marshal the result
-    /// back to the UI thread via `invoke_from_event_loop`. The heavy OS work
-    /// (Start Menu crawl, COM `.lnk` resolution) must not block startup or the
-    /// hotkey path (plan §9 async discovery, §11 cold-start target).
-    ///
-    /// The runtime is UI-thread-bound (`RefCell` interior mutability), so the
-    /// worker only collects results and hands them back; the caller (UI
-    /// thread) applies them via [`Self::apply_discovered`].
-    ///
-    /// Returns the receiver for the discovered apps.
+    /// Looks for applications on a thread of its own, because that takes long.
+    /// The UI thread hands the result to [`Self::apply_discovered`].
     pub fn refresh_async(&self) -> std::sync::mpsc::Receiver<Vec<AppInfo>> {
         let platform = self.platform.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -94,16 +171,49 @@ impl LumosRuntime {
         if apps.is_empty() {
             return;
         }
-        if let Some(cache) = &self.cache {
-            let _ = cache.save_apps(apps);
+        self.apps.save(apps);
+        self.apps.replace(apps);
+    }
+
+    /// Bring the file index in line with `scope` on a background thread.
+    ///
+    /// Returns a receiver saying whether the index changed. The
+    /// caller drains it off-thread and marshals [`Self::warm_file_search`]
+    /// back onto the UI thread if anything did. Returns `None` when the index
+    /// is unavailable.
+    pub fn crawl_files_async(
+        &self,
+        mut scope: CrawlScope,
+    ) -> Option<std::sync::mpsc::Receiver<bool>> {
+        let indexer = self.files.index.as_ref()?;
+        scope.roots = self.searched_folders(scope.roots);
+        Some(indexer.crawl_async(scope))
+    }
+
+    /// The chosen folders, or the usual ones as long as none are chosen.
+    pub fn searched_folders(&self, chosen: Vec<PathBuf>) -> Vec<PathBuf> {
+        if !chosen.is_empty() {
+            return chosen;
         }
-        self.replace_index(apps);
+        [
+            KnownFolder::Documents,
+            KnownFolder::Desktop,
+            KnownFolder::Downloads,
+        ]
+        .into_iter()
+        .filter_map(|folder| self.platform.known_folder_path(folder))
+        .collect()
+    }
+
+    /// Load the indexed files into the search engine again, after a crawl.
+    pub fn warm_file_search(&self) {
+        self.files.reload();
     }
 
     /// Host-level access to the single platform-services instance.
     ///
-    /// Plan §4 exempts host-level concerns (hotkey registration, window
-    /// lifecycle, Slint integration) from the API-passing rule. The app uses
+    /// Host-level concerns (hotkey registration, window lifecycle, Slint
+    /// integration) do not go through the API traits. The app uses
     /// this accessor instead of constructing a second platform instance, so
     /// all OS access flows through the one runtime-owned instance.
     pub fn platform_services(&self) -> &Arc<dyn PlatformServices> {
@@ -129,62 +239,173 @@ impl LumosRuntime {
                 .map(|p| p.to_string_lossy().into_owned()),
         }
     }
+}
 
-    /// Rebuild the in-memory app table and the search index.
-    fn replace_index(&self, apps: &[AppInfo]) {
-        let items: Vec<SearchItem> = apps
-            .iter()
-            .map(|a| {
-                SearchItem::new(
-                    a.id.clone(),
-                    a.name.clone(),
-                    a.subtitle.clone(),
-                    PathBuf::from(&a.exec_path),
-                )
-            })
-            .collect();
-        let mut search = self.search.borrow_mut();
-        search.set_items(items);
-        *self.apps.borrow_mut() = apps.to_vec();
+/// The cache returns applications in another order than Windows lists them.
+fn has_same_apps(known: &[AppInfo], found: &[AppInfo]) -> bool {
+    fn by_id(apps: &[AppInfo]) -> HashMap<&str, &AppInfo> {
+        apps.iter().map(|app| (app.id.as_str(), app)).collect()
     }
-
-    /// O(n) id lookup; app counts are small enough that this is fine.
-    fn find_app(&self, app_id: &str) -> Option<AppInfo> {
-        self.apps.borrow().iter().find(|a| a.id == app_id).cloned()
-    }
+    by_id(known) == by_id(found)
 }
 
 impl ApplicationsApi for LumosRuntime {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError> {
-        Ok(self.apps.borrow().clone())
+        Ok(self.apps.table.borrow().clone())
     }
 
-    /// Query the search engine; results keep relevance order and are mapped
-    /// back to `AppInfo` by id.
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
-        let results = self.search.borrow_mut().search(query, max_results);
+        let results = self.apps.search.borrow_mut().search(query, max_results);
         Ok(results
             .into_iter()
-            .filter_map(|r| self.find_app(&r.item.id))
+            .filter_map(|r| self.apps.find(&r.item.id))
             .collect())
     }
 
     /// Launch by id; records the hit for usage-based ranking.
     fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
         let app = self
-            .find_app(app_id)
+            .apps
+            .find(app_id)
             .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
-        self.search.borrow_mut().record_item_usage(app_id);
+        self.apps.search.borrow_mut().record_item_usage(app_id);
         self.platform
-            .launch_path(&PathBuf::from(&app.exec_path))
+            .launch_path(launch_target(app_id, &app.exec_path))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl FileSearchApi for LumosRuntime {
+    fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
+        let results = self.files.search.borrow_mut().search(query, max_results);
+        Ok(results
+            .into_iter()
+            .map(|r| FileInfo {
+                path: r.item.id,
+                name: r.item.title,
+                size: 0,
+                modified_secs: 0,
+            })
+            .collect())
+    }
+
+    fn indexed_file_count(&self) -> usize {
+        self.files.search.borrow().len()
+    }
+
+    fn open_file(&self, path: &str) -> Result<(), ApiError> {
+        self.platform
+            .launch_path(&PathBuf::from(path))
+            .map_err(|e| ApiError::Platform(e.to_string()))?;
+        if let Some(indexer) = &self.files.index {
+            indexer.record_file_usage_in_background(path.to_string());
+            self.files.search.borrow_mut().record_item_usage(path);
+        }
+        Ok(())
+    }
+}
+
+impl ClipboardApi for LumosRuntime {
+    fn text(&self) -> Option<String> {
+        self.platform.get_clipboard_text().ok().flatten()
+    }
+
+    fn set_content(&self, content: &ClipboardContent) -> Result<(), ApiError> {
+        let data = match content {
+            ClipboardContent::Text(text) => ClipboardData::Text(text.clone()),
+            ClipboardContent::Files(files) => {
+                ClipboardData::Files(files.iter().map(PathBuf::from).collect())
+            }
+            ClipboardContent::Image(image) => {
+                let image = RgbaImage::from_png(&image.png)
+                    .ok_or_else(|| ApiError::Platform("unreadable image".to_string()))?;
+                ClipboardData::Image(image)
+            }
+        };
+        self.platform
+            .set_clipboard(&data)
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl LumosRuntime {
+    /// Calls back on a background thread with everything copied that is not
+    /// private, and the name of the program it came from.
+    pub fn watch_clipboard(
+        &self,
+        on_change: impl Fn(ClipboardContent, Option<String>) + Send + 'static,
+    ) {
+        self.platform.watch_clipboard(Box::new(move |capture| {
+            let source = capture.source.as_deref().and_then(Path::file_stem);
+            let source = source.map(|name| name.to_string_lossy().into_owned());
+            if let Some(content) = to_clipboard_content(capture.data) {
+                on_change(content, source);
+            }
+        }));
+    }
+}
+
+fn to_clipboard_content(data: ClipboardData) -> Option<ClipboardContent> {
+    Some(match data {
+        ClipboardData::Text(text) => ClipboardContent::Text(text),
+        ClipboardData::Files(files) => ClipboardContent::Files(
+            files
+                .iter()
+                .map(|file| file.to_string_lossy().into_owned())
+                .collect(),
+        ),
+        ClipboardData::Image(image) => ClipboardContent::Image(ClipboardImage {
+            png: image.to_png()?.into(),
+            thumbnail: image
+                .fitted(MAX_THUMBNAIL_WIDTH, MAX_THUMBNAIL_HEIGHT)
+                .to_png()?
+                .into(),
+            width: image.width,
+            height: image.height,
+        }),
+    })
+}
+
+impl BrowserApi for LumosRuntime {
+    fn open_url(&self, url: &str) -> Result<(), ApiError> {
+        self.platform
+            .launch_path(Path::new(url))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl WindowsApi for LumosRuntime {
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, ApiError> {
+        let windows = self
+            .platform
+            .list_open_windows()
+            .map_err(|e| ApiError::Platform(e.to_string()))?;
+        Ok(windows
+            .into_iter()
+            .map(|window| WindowInfo {
+                id: window.hwnd_id,
+                title: window.title,
+                app_name: window
+                    .exec_path
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                exec_path: window.exec_path.to_string_lossy().into_owned(),
+            })
+            .collect())
+    }
+
+    fn activate_window(&self, id: u64) -> Result<(), ApiError> {
+        self.platform
+            .activate_window(id)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }
 
 impl LauncherSystemApi for LumosRuntime {
-    /// Phase 1 no-op; window lifecycle lives in the app (bootstrap exception).
+    /// Does nothing: the app owns the window.
     fn hide_palette(&self) {}
-    /// Phase 1 no-op; toast surface is reserved for later phases.
+    /// Does nothing yet.
     fn show_toast(&self, _message: &str) {}
 }
 

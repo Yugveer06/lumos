@@ -1,6 +1,8 @@
 //! Windows Start Menu application indexer & `.lnk` shortcut crawler.
 
-use crate::{AppType, DiscoveredApp};
+use super::icon_extractor::{ComGuard, resolve_lnk_target};
+use super::{APPS_FOLDER, wide};
+use crate::{AppType, DiscoveredApp, START_MENU_ID};
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -14,23 +16,12 @@ pub fn discover_start_menu_apps() -> Vec<DiscoveredApp> {
     if let Ok(programdata) = env::var("PROGRAMDATA") {
         search_dirs.push(PathBuf::from(programdata).join(r"Microsoft\Windows\Start Menu\Programs"));
     }
-    if let Ok(allusers) = env::var("ALLUSERSPROFILE") {
-        let p = PathBuf::from(allusers).join(r"Microsoft\Windows\Start Menu\Programs");
-        if !search_dirs.contains(&p) {
-            search_dirs.push(p);
-        }
-    }
 
     for dir in search_dirs {
-        if dir.exists() {
-            scan_dir_for_shortcuts(&dir, &mut apps);
-        }
+        scan_dir_for_shortcuts(&dir, &mut apps);
     }
 
-    // Scan for UWP / MSIX applications
-    scan_uwp_apps(&mut apps);
-
-    // Also add system tools if available
+    add_store_apps(&mut apps);
     add_system_tools(&mut apps);
 
     // Deduplicate apps by name after sorting. Name-based (not id-based)
@@ -68,12 +59,12 @@ fn scan_dir_for_shortcuts(dir: &Path, apps: &mut Vec<DiscoveredApp>) {
 
             let exec_path = if matches!(path.extension(), Some(ext) if ext.eq_ignore_ascii_case("lnk"))
             {
-                super::icon_extractor::resolve_lnk_target(&path).unwrap_or_else(|| path.clone())
+                resolve_lnk_target(&path).unwrap_or_else(|| path.clone())
             } else {
                 path.clone()
             };
 
-            let id = format!("win32:{}", path.to_string_lossy());
+            let id = format!("{START_MENU_ID}{}", path.to_string_lossy());
             apps.push(DiscoveredApp {
                 id,
                 name: stem.to_string(),
@@ -113,11 +104,28 @@ fn add_system_tools(apps: &mut Vec<DiscoveredApp>) {
     }
 }
 
-fn scan_uwp_apps(apps: &mut Vec<DiscoveredApp>) {
-    add_default_uwp_apps(apps);
+/// Whether Windows finds this app of the Store.
+fn is_installed(aumid: &str) -> bool {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHParseDisplayName;
+
+    let name = wide(format!("{APPS_FOLDER}{aumid}"));
+    let mut found = std::ptr::null_mut();
+    // SAFETY: The name is null-terminated, and the list written is freed once.
+    unsafe {
+        let result = SHParseDisplayName(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &raw mut found,
+            0,
+            std::ptr::null_mut(),
+        );
+        CoTaskMemFree(found.cast_const().cast());
+        result >= 0
+    }
 }
 
-fn add_default_uwp_apps(apps: &mut Vec<DiscoveredApp>) {
+fn add_store_apps(apps: &mut Vec<DiscoveredApp>) {
     let default_uwps = [
         (
             "Windows Terminal",
@@ -150,22 +158,31 @@ fn add_default_uwp_apps(apps: &mut Vec<DiscoveredApp>) {
         ),
     ];
 
+    let _com = ComGuard::new();
     for (name, aumid) in default_uwps {
-        let id = format!("uwp:{aumid}");
-        if !apps
-            .iter()
-            .any(|a| a.id == id || a.name.eq_ignore_ascii_case(name))
-        {
+        if is_installed(aumid) {
             apps.push(DiscoveredApp {
-                id,
+                id: format!("uwp:{aumid}"),
                 name: name.to_string(),
-                // Stored as a shell: URI, not an executable path. `launch_path`
-                // handles the `shell:AppsFolder\` prefix by launching through
-                // `explorer.exe` (see platform/src/windows/mod.rs).
-                exec_path: PathBuf::from(format!("shell:AppsFolder\\{aumid}")),
+                // `launch_path` hands such an address to Explorer.
+                exec_path: PathBuf::from(format!("{APPS_FOLDER}{aumid}")),
                 icon_path: None,
                 app_type: AppType::Uwp,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_installed_store_apps_are_found() {
+        let _com = ComGuard::new();
+        let settings =
+            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+        assert!(is_installed(settings));
+        assert!(!is_installed("Lumos.NoSuchApp_8wekyb3d8bbwe!App"));
     }
 }

@@ -1,0 +1,828 @@
+//! What the launcher shows, and the parts its layouts arrange.
+import { ScrollView } from "std-widgets.slint";
+import { LumosTheme } from "../tokens.slint";
+import { KindIcon } from "Icons.slint";
+import { Heading, Caption, Line, Selectable, Keys, Button, Entrance, Hint } from "Controls.slint";
+
+export struct ResultItem {
+    id: string,
+    title: string,
+    // The title again, split around the part that matches the search.
+    before: string,
+    matching: string,
+    after: string,
+    subtitle: string,
+    kind: string,
+    // Path the host extracts the icon from; the key into the host icon cache.
+    icon-key: string,
+    icon: image,
+    has-icon: bool,
+    icon-name: string,
+    // Set on the first row of a section.
+    section: string,
+    // Offset of the row, including its section heading, in the list.
+    top: length,
+}
+
+export struct Action {
+    id: string,
+    title: string,
+    keys: [string],
+    icon-name: string,
+    // Shown instead of an icon.
+    glyph: string,
+    is-chosen: bool,
+}
+
+export struct Fact {
+    label: string,
+    value: string,
+}
+
+export enum HeroKind { icon, text, image, color, answer }
+
+// What is known about the selected item.
+export struct Detail {
+    hero: HeroKind,
+    title: string,
+    // The calculation of an answer, or the text of a preview.
+    text: string,
+    image: image,
+    has-image: bool,
+    icon-name: string,
+    color: color,
+    facts: [Fact],
+}
+
+export struct GridTile {
+    text: string,
+    font: string,
+}
+
+export struct GridRow {
+    // Offset of the row, including its section heading.
+    top: length,
+    // Position of the first tile among all items.
+    first: int,
+    // Set on the first row of a section.
+    section: string,
+    section-size: int,
+    tiles: [GridTile],
+}
+
+export global Results {
+    // Items are tiles in rows instead of a list.
+    in property <bool> is-grid;
+    in property <[GridRow]> grid-rows;
+    in property <int> selected-row;
+    in property <[ResultItem]> items;
+    in property <length> height;
+    in-out property <int> selected;
+    in property <Detail> detail;
+    in property <[Action]> actions;
+    in property <string> empty-title;
+    in property <string> empty-hint;
+    in-out property <bool> interactive: true;
+
+    callback activate(int);
+    callback run-action(string);
+    callback open-actions();
+    // The tile so many tiles across or rows down from one.
+    pure callback neighbor(int, int, int) -> int;
+    // Rows in a page, up or down.
+    pure callback page(int) -> int;
+
+    public function move(delta: int, wraps: bool) {
+        let last = max(self.items.length - 1, 0);
+        let target = self.selected + delta;
+        self.selected = wraps && target < 0 ? last : wraps && target > last ? 0 : clamp(target, 0, last);
+    }
+}
+
+// The icon of a program or file, or a drawing until there is one.
+component ItemIcon inherits Rectangle {
+    in property <bool> has-image;
+    in property <image> image;
+    in property <string> name;
+    in property <length> size: 20px;
+    width: root.size;
+    height: root.size;
+
+    if root.has-image: Image {
+        width: 100%;
+        height: 100%;
+        source: root.image;
+        image-fit: contain;
+    }
+
+    if !root.has-image: KindIcon {
+        name: root.name;
+        size: root.size;
+    }
+}
+
+component TitlePart inherits Text {
+    font-size: LumosTheme.body;
+    color: LumosTheme.text;
+    vertical-alignment: center;
+}
+
+component Title inherits HorizontalLayout {
+    in property <ResultItem> item;
+    alignment: start;
+
+    if root.item.matching == "": TitlePart {
+        text: root.item.title;
+        overflow: elide;
+        min-width: 0px;
+    }
+    if root.item.matching != "" && root.item.before != "": TitlePart { text: root.item.before; }
+    if root.item.matching != "": TitlePart {
+        text: root.item.matching;
+        font-weight: 700;
+    }
+    // Only the end of a name that is too long may go missing.
+    if root.item.matching != "" && root.item.after != "": TitlePart {
+        text: root.item.after;
+        overflow: elide;
+        min-width: 0px;
+    }
+}
+
+component ResultRow inherits Rectangle {
+    in property <ResultItem> item;
+    in property <bool> selected;
+    in property <bool> shows-subtitle: false;
+    in property <bool> has-columns: false;
+    callback clicked();
+    callback activated();
+    callback menu-requested();
+
+    height: LumosTheme.row-height;
+    border-radius: LumosTheme.radius;
+    background: touch.has-hover && !root.selected ? LumosTheme.layer : transparent;
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+    // Which weight is wider depends on the font.
+    name := TitlePart {
+        visible: false;
+        text: root.item.title;
+    }
+    bold-name := TitlePart {
+        visible: false;
+        text: root.item.title;
+        font-weight: 700;
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            ItemIcon {
+                has-image: root.item.has-icon;
+                image: root.item.icon;
+                name: root.item.icon-name;
+            }
+        }
+
+        Title {
+            horizontal-stretch: root.has-columns || !root.shows-subtitle ? 1 : 0;
+            preferred-width: 0px;
+            // Without this, a long subtitle squeezes the name to nothing.
+            min-width: root.shows-subtitle && !root.has-columns ? min(max(name.preferred-width, bold-name.preferred-width) + 3px, root.width * 0.55) : 0px;
+            item: root.item;
+        }
+
+        if root.shows-subtitle: Text {
+            horizontal-stretch: root.has-columns ? 0 : 1;
+            min-width: root.has-columns ? 200px : 0px;
+            max-width: root.has-columns ? 200px : 10000px;
+            preferred-width: 0px;
+            text: root.item.subtitle;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            width: root.has-columns ? 92px : self.preferred-width;
+            text: root.item.kind;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.activated(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                root.clicked();
+                root.menu-requested();
+            }
+        }
+    }
+}
+
+export component ResultList inherits Rectangle {
+    // Rows before this one are shown elsewhere.
+    in property <int> first: 0;
+    in property <bool> shows-subtitle: false;
+    in property <bool> has-columns: false;
+
+    property <length> skipped: root.first < Results.items.length ? Results.items[root.first].top : 0px;
+
+    property <int> selected: Results.selected;
+    property <[ResultItem]> items: Results.items;
+    changed selected => { root.show-selected(); }
+    changed items => { root.show-selected(); }
+
+    function show-selected() {
+        let index = Results.selected;
+        let hidden = Results.height - root.skipped - list.visible-height;
+        if (index <= root.first || index >= Results.items.length || hidden <= 0px) {
+            list.viewport-y = 0px;
+            return;
+        }
+        let item = Results.items[index];
+        let top = item.top - root.skipped;
+        let bottom = top + (item.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.row-height;
+        if (top < -list.viewport-y) {
+            list.viewport-y = -top;
+        } else if (bottom > list.visible-height - list.viewport-y) {
+            list.viewport-y = list.visible-height - bottom;
+        }
+        list.viewport-y = max(list.viewport-y, -hidden);
+    }
+
+    list := ScrollView {
+        width: 100%;
+        height: 100%;
+        enabled: Results.interactive;
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, Results.height - root.skipped);
+
+        // One highlight that slides from row to row.
+        if root.selected >= root.first && root.selected < Results.items.length: Selectable {
+            property <ResultItem> item: Results.items[root.selected];
+            y: self.item.top - root.skipped + (self.item.section == "" ? 0px : LumosTheme.section-height);
+            width: list.visible-width;
+            height: LumosTheme.row-height;
+            selected: true;
+            animate y {
+                duration: LumosTheme.quick;
+                easing: ease-out;
+            }
+        }
+
+        for item[index] in Results.items: Rectangle {
+            property <length> heading: item.section == "" ? 0px : LumosTheme.section-height;
+            property <length> from: item.top - root.skipped;
+            y: self.from;
+            width: list.visible-width;
+            height: self.heading + LumosTheme.row-height;
+
+            // Rows out of sight cost next to nothing this way.
+            if index >= root.first && self.from + self.height > -list.viewport-y && self.from < list.visible-height - list.viewport-y: VerticalLayout {
+                if item.section != "": Caption {
+                    x: 9px;
+                    text: item.section;
+                }
+
+                ResultRow {
+                    item: item;
+                    selected: index == Results.selected;
+                    shows-subtitle: root.shows-subtitle;
+                    has-columns: root.has-columns;
+                    clicked => {
+                        if (Results.interactive) {
+                            Results.selected = index;
+                        }
+                    }
+                    activated => {
+                        if (Results.interactive) {
+                            Results.activate(index);
+                        }
+                    }
+                    menu-requested => {
+                        if (Results.interactive) {
+                            Results.open-actions();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ActionRow inherits Rectangle {
+    in property <Action> action;
+    in property <bool> primary;
+    callback clicked();
+
+    height: LumosTheme.row-height;
+    border-radius: LumosTheme.radius;
+    background: root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : transparent);
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.action.title;
+            font-size: LumosTheme.body;
+            font-weight: root.primary ? 600 : 400;
+            color: root.primary ? LumosTheme.on-accent : LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Keys {
+            keys: root.action.keys;
+            on-accent: root.primary;
+        }
+    }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Hero inherits Rectangle {
+    property <Detail> detail: Results.detail;
+    property <bool> is-preview: root.detail.hero == HeroKind.text || root.detail.hero == HeroKind.image;
+
+    min-height: 132px;
+    max-height: root.is-preview ? 10000px : 132px;
+    vertical-stretch: root.is-preview ? 1 : 0;
+    clip: true;
+
+    if root.detail.hero == HeroKind.icon: VerticalLayout {
+        alignment: center;
+        spacing: 9px;
+        padding-left: 18px;
+        padding-right: 18px;
+
+        HorizontalLayout {
+            alignment: center;
+            ItemIcon {
+                has-image: root.detail.has-image;
+                image: root.detail.image;
+                name: root.detail.icon-name;
+                size: 54px;
+            }
+        }
+        Heading {
+            text: root.detail.title;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.detail.hero == HeroKind.answer: VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        padding-left: 18px;
+        padding-right: 18px;
+
+        Text {
+            text: root.detail.text;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-secondary;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Heading {
+            text: root.detail.title;
+            font-size: root.detail.title.character-count > 18 ? 22px : 32px;
+            horizontal-alignment: center;
+        }
+    }
+
+    if root.detail.hero == HeroKind.text: Flickable {
+        viewport-height: max(self.height, preview.preferred-height + 24px);
+        preview := Text {
+            x: 15px;
+            y: 12px;
+            width: parent.width - 30px;
+            text: root.detail.text;
+            font-family: LumosTheme.code-font;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.detail.hero == HeroKind.image: Image {
+        x: 12px;
+        y: 12px;
+        width: parent.width - 24px;
+        height: parent.height - 24px;
+        source: root.detail.image;
+        image-fit: contain;
+    }
+
+    if root.detail.hero == HeroKind.color: Rectangle {
+        width: 74px;
+        height: 74px;
+        border-radius: LumosTheme.radius;
+        border-width: 1px;
+        border-color: LumosTheme.line;
+        background: root.detail.color;
+    }
+}
+
+component Facts inherits VerticalLayout {
+    padding: 12px;
+    padding-left: 15px;
+    padding-right: 15px;
+    spacing: 4px;
+
+    for fact in Results.detail.facts: HorizontalLayout {
+        spacing: 12px;
+        Text {
+            width: 78px;
+            text: fact.label;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-muted;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: fact.value;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text;
+            overflow: elide;
+        }
+    }
+}
+
+component Nothing inherits VerticalLayout {
+    alignment: center;
+    spacing: 4px;
+    Heading {
+        text: Results.empty-title;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: Results.empty-hint;
+        font-size: LumosTheme.small;
+        color: LumosTheme.text-secondary;
+        horizontal-alignment: center;
+    }
+}
+
+export component SideView inherits Rectangle {
+    if Results.items.length == 0: Nothing { }
+
+    ResultList {
+        x: LumosTheme.inset;
+        y: 4px;
+        width: 300px - 2 * LumosTheme.inset;
+        height: parent.height - 8px;
+    }
+
+    if Results.items.length > 0: Rectangle {
+        x: 300px;
+        width: parent.width - 300px;
+        height: 100%;
+        background: LumosTheme.layer;
+
+        VerticalLayout {
+            Hero { }
+            Line { }
+            Facts { }
+            Rectangle {
+                vertical-stretch: Results.detail.hero == HeroKind.text || Results.detail.hero == HeroKind.image ? 0 : 1;
+            }
+            VerticalLayout {
+                padding: LumosTheme.inset;
+                for action[index] in Results.actions: ActionRow {
+                    action: action;
+                    primary: index == 0;
+                    clicked => { Results.run-action(action.id); }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 0px;
+            width: 1px;
+            background: LumosTheme.line;
+        }
+    }
+}
+
+component ActionBar inherits Rectangle {
+    // Shown before the actions, which then move to the end.
+    in property <string> title;
+    height: 32px;
+    background: LumosTheme.layer;
+    Line { y: 0px; }
+
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        spacing: 16px;
+        if root.title != "": Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.title;
+            color: LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        for action in Results.actions: Hint {
+            horizontal-stretch: 0;
+            text: action.title;
+            keys: action.keys;
+            clicked => { Results.run-action(action.id); }
+        }
+        if root.title == "": Rectangle { }
+    }
+}
+
+// Tiles look the same in every layout.
+export component Grid inherits Rectangle {
+    in property <int> columns: 10;
+    property <length> tile-width: (list.width - (root.columns - 1) * LumosTheme.tile-gap) / root.columns;
+    property <length> step: root.tile-width + LumosTheme.tile-gap;
+    property <GridRow> current: Results.grid-rows[Results.selected-row];
+
+    property <int> selected-row: Results.selected-row;
+    property <[GridRow]> rows: Results.grid-rows;
+    changed selected-row => { root.show-selected(); }
+    changed rows => { root.show-selected(); }
+
+    function show-selected() {
+        let hidden = max(0px, Results.height - list.visible-height);
+        let top = root.current.top;
+        let bottom = top + (root.current.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.tile-height + LumosTheme.tile-gap;
+        if (top < -list.viewport-y) {
+            list.viewport-y = -top;
+        } else if (bottom > list.visible-height - list.viewport-y) {
+            list.viewport-y = list.visible-height - bottom;
+        }
+        list.viewport-y = max(list.viewport-y, -hidden);
+    }
+
+    if Results.items.length == 0: Nothing { }
+
+    list := ScrollView {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: parent.height - 32px;
+        enabled: Results.interactive;
+        viewport-width: self.width;
+        viewport-height: max(self.visible-height, Results.height);
+
+        for row in Results.grid-rows: Rectangle {
+            property <length> heading: row.section == "" ? 0px : LumosTheme.section-height;
+            x: 0px;
+            y: row.top;
+            width: list.width;
+            height: self.heading + LumosTheme.tile-height;
+
+            if self.y + self.height > -list.viewport-y && self.y < list.visible-height - list.viewport-y: Rectangle {
+                if row.section != "": HorizontalLayout {
+                    x: 1px;
+                    y: 0px;
+                    height: LumosTheme.section-height;
+                    alignment: start;
+                    spacing: 7px;
+                    Caption { text: row.section; }
+                    Caption {
+                        text: row.section-size;
+                        font-weight: 400;
+                        color: LumosTheme.text-muted;
+                    }
+                }
+                for tile[column] in row.tiles: Rectangle {
+                    x: column * root.step;
+                    y: heading;
+                    width: root.tile-width;
+                    height: LumosTheme.tile-height;
+                    border-radius: LumosTheme.radius;
+                    background: touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+                    Text {
+                        // Emoji reach past their line, and what is cached
+                        // ends where this does.
+                        width: 40px;
+                        height: 40px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: tile.text;
+                        font-family: tile.font;
+                        cache-rendering-hint: true;
+                        font-size: 26px;
+                        color: LumosTheme.text;
+                    }
+
+                    touch := TouchArea {
+                        clicked => {
+                            if (Results.interactive) {
+                                Results.activate(row.first + column);
+                            }
+                        }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && Results.interactive) {
+                                Results.selected = row.first + column;
+                                Results.open-actions();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // One highlight that slides from tile to tile.
+        if Results.items.length > 0: Rectangle {
+            x: (Results.selected - root.current.first) * root.step;
+            y: root.current.top + (root.current.section == "" ? 0px : LumosTheme.section-height);
+            width: root.tile-width;
+            height: LumosTheme.tile-height;
+            border-radius: LumosTheme.radius;
+            border-width: 1.5px;
+            border-color: LumosTheme.selection-edge;
+            background: LumosTheme.selection;
+            animate x, y {
+                duration: LumosTheme.quick;
+                easing: ease-out;
+            }
+        }
+    }
+
+    ActionBar {
+        y: parent.height - self.height;
+        title: Results.items.length > 0 ? Results.detail.title : "";
+    }
+}
+
+export component BestMatch inherits Rectangle {
+    property <ResultItem> best: Results.items[0];
+    property <bool> is-answer: Results.selected == 0 && Results.detail.hero == HeroKind.answer;
+
+    if Results.items.length == 0: Nothing { }
+
+    if Results.items.length > 0: Caption {
+        x: 17px;
+        y: 0px;
+        text: root.best.section != "" ? root.best.section : (root.best.kind == "Answer" ? "Answer" : "Best Match");
+    }
+
+    if Results.items.length > 0: Selectable {
+        x: 8px;
+        y: LumosTheme.section-height;
+        width: parent.width - 16px;
+        height: 66px;
+        selected: Results.selected == 0;
+        background: self.selected ? LumosTheme.selection : LumosTheme.layer;
+
+        touch := TouchArea {
+            clicked => { Results.selected = 0; }
+            double-clicked => { Results.activate(0); }
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 13px;
+
+            VerticalLayout {
+                alignment: center;
+                ItemIcon {
+                    property <bool> is-detailed: Results.selected == 0 && Results.detail.has-image;
+                    has-image: self.is-detailed || root.best.has-icon;
+                    image: self.is-detailed ? Results.detail.image : root.best.icon;
+                    name: root.best.icon-name;
+                    size: 38px;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Heading {
+                    text: root.best.title;
+                    font-size: root.is-answer ? 22px : LumosTheme.heading;
+                }
+                if root.best.subtitle != "": Text {
+                    text: root.best.subtitle;
+                    font-size: LumosTheme.small;
+                    color: LumosTheme.text-secondary;
+                    overflow: elide;
+                }
+            }
+            if Results.selected == 0: HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 6px;
+                for action[index] in Results.actions: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    if index < 2: Button {
+                        text: action.title;
+                        primary: index == 0;
+                        clicked => { Results.run-action(action.id); }
+                    }
+                }
+            }
+        }
+    }
+
+    ResultList {
+        x: 8px;
+        y: LumosTheme.section-height + 72px;
+        width: parent.width - 16px;
+        height: parent.height - self.y - 34px;
+        first: 1;
+        shows-subtitle: true;
+    }
+
+    ActionBar { y: parent.height - self.height; }
+}
+
+export component Columns inherits Rectangle {
+    if Results.items.length == 0: Nothing { }
+
+    HorizontalLayout {
+        y: 0px;
+        height: 26px;
+        padding-left: 15px;
+        padding-right: 15px;
+        spacing: 10px;
+        for title[index] in ["Name", "Where", "Type"]: Text {
+            horizontal-stretch: index == 0 ? 1 : 0;
+            width: index == 0 ? root.width - 30px - 20px - 292px : (index == 1 ? 200px : 92px);
+            text: title;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+
+    Line { y: 26px; }
+
+    ResultList {
+        x: LumosTheme.inset;
+        y: 27px;
+        width: parent.width - 2 * LumosTheme.inset;
+        height: parent.height - 27px - 72px;
+        shows-subtitle: true;
+        has-columns: true;
+    }
+
+    if Results.items.length > 0: Rectangle {
+        y: parent.height - self.height;
+        height: 72px;
+        background: LumosTheme.layer;
+        Line { y: 0px; }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 13px;
+
+            VerticalLayout {
+                alignment: center;
+                ItemIcon {
+                    has-image: Results.detail.has-image;
+                    image: Results.detail.image;
+                    name: Results.detail.icon-name;
+                    size: 38px;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Heading {
+                    text: Results.detail.title;
+                    font-size: Results.detail.hero == HeroKind.answer ? 20px : 14px;
+                }
+                Text {
+                    text: Results.detail.hero == HeroKind.icon && Results.detail.facts.length > 0 ? Results.detail.facts[0].value : Results.detail.text;
+                    font-size: LumosTheme.small;
+                    color: LumosTheme.text-secondary;
+                    overflow: elide;
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 6px;
+                for action[index] in Results.actions: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: action.title;
+                        primary: index == 0;
+                        clicked => { Results.run-action(action.id); }
+                    }
+                }
+            }
+        }
+    }
+}

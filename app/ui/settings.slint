@@ -1,0 +1,1122 @@
+//! Settings window: a list of every setting, and the chosen one to change.
+import { ScrollView, Palette } from "std-widgets.slint";
+import { LumosTheme } from "tokens.slint";
+import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
+import { Selectable, KeyFocus, FocusKeeper, Entrance, Line, Heading, Keys, Hint } from "components/Controls.slint";
+import { Results, ResultList, Action } from "components/Results.slint";
+import { SearchBar } from "components/Input.slint";
+import { Popover } from "components/Popover.slint";
+import { LayoutKind } from "tokens.slint";
+
+export enum SettingKind { heading, letter, toggle, choice, text, list, hotkey, command, info, button, cards }
+
+// One choice among pictures: a theme by its colours, or a layout.
+export struct ChoiceCard {
+    title: string,
+    is-chosen: bool,
+    is-layout: bool,
+    layout: LayoutKind,
+    background: color,
+    text: color,
+    accent: color,
+    edge: [color],
+}
+
+export struct SettingRow {
+    kind: SettingKind,
+    title: string,
+    description: string,
+    error: string,
+    icon-name: string,
+    checked: bool,
+    // The text, chosen option, hotkey or button title, depending on the kind.
+    value: string,
+    options: [string],
+    // Position of the chosen one.
+    option: int,
+    entries: [string],
+    // Lists add either typed text or a picked folder.
+    picks-folders: bool,
+    alias: string,
+    has-hotkey: bool,
+    cards: [ChoiceCard],
+    // Rows between two headings share one card.
+    is-first: bool,
+    is-last: bool,
+    // The only one of the pane, which has its name above.
+    is-alone: bool,
+}
+
+// Up and Down go from control to control. Text fields and recorders would keep
+// these keys to themselves.
+global Controls {
+    callback moved(int);
+    callback used();
+
+    pure public function direction(event: KeyEvent) -> int {
+        event.modifiers.control || event.modifiers.shift ? 0
+            : event.text == Key.DownArrow ? 1 : event.text == Key.UpArrow ? -1 : 0
+    }
+}
+
+component TitleButton inherits Rectangle {
+    callback clicked();
+    width: 40px;
+    background: touch.has-hover ? LumosTheme.raised : transparent;
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+    @children
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> checked;
+    callback clicked();
+
+    width: 32px;
+    height: 18px;
+    border-radius: self.height / 2;
+    background: root.checked ? LumosTheme.accent-fill : LumosTheme.text-muted.with-alpha(0.35);
+    animate background { duration: LumosTheme.calm; }
+    border-width: focus.has-focus ? 1.5px : 0px;
+    border-color: LumosTheme.text;
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        animate x {
+            duration: LumosTheme.calm;
+            easing: ease-out;
+        }
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: white;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000050;
+    }
+
+    TouchArea { clicked => { root.clicked(); } }
+    focus := KeyFocus { clicked => { root.clicked(); } }
+}
+
+// A button in the look of the other controls here.
+component Push inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+
+    height: 26px;
+    width: label.preferred-width + 22px;
+    border-radius: LumosTheme.radius;
+    border-width: 1px;
+    border-color: focus.has-focus ? LumosTheme.text : transparent;
+    background: touch.has-hover ? LumosTheme.raised.with-alpha(min(1, LumosTheme.raised.to-hsv().alpha * 1.6)) : LumosTheme.raised;
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+    label := Text {
+        text: root.text;
+        font-size: LumosTheme.small;
+        font-weight: 500;
+        color: LumosTheme.text;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    focus := KeyFocus { clicked => { root.clicked(); } }
+}
+
+// Goes through choices with the arrow keys, or on with Enter and Space.
+component ChoiceFocus inherits FocusScope {
+    in property <int> count;
+    in property <int> current;
+    callback chosen(int);
+
+    focus-on-click: false;
+    changed has-focus => {
+        if (self.has-focus) {
+            FocusKeeper.focused(self.absolute-position.y, self.height);
+        }
+    }
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow || event.text == " " || event.text == Key.Return) {
+            root.chosen(mod(root.current + 1, root.count));
+            return accept;
+        } else if (event.text == Key.LeftArrow) {
+            root.chosen(mod(root.current + root.count - 1, root.count));
+            return accept;
+        }
+        reject
+    }
+}
+
+// A few choices side by side.
+component Segments inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback chosen(int);
+
+    height: 26px;
+    border-radius: LumosTheme.radius;
+    border-width: 1px;
+    border-color: focus.has-focus ? LumosTheme.text : transparent;
+    background: LumosTheme.layer;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 1px;
+        for option[index] in root.options: Rectangle {
+            width: label.preferred-width + 18px;
+            border-radius: max(LumosTheme.radius - 1px, 0px);
+            background: index == root.current ? LumosTheme.raised : touch.has-hover ? LumosTheme.layer : transparent;
+            animate background { duration: touch.has-hover || index == root.current ? 0ms : LumosTheme.quick; }
+            label := Text {
+                text: option;
+                font-size: LumosTheme.small;
+                font-weight: 500;
+                color: index == root.current ? LumosTheme.text : LumosTheme.text-secondary;
+            }
+            touch := TouchArea { clicked => { root.chosen(index); } }
+        }
+    }
+
+    focus := ChoiceFocus {
+        count: root.options.length;
+        current: root.current;
+        chosen(index) => { root.chosen(index); }
+    }
+}
+
+component Field inherits Rectangle {
+    in property <string> text;
+    in property <string> placeholder;
+    in property <bool> clears-on-commit: false;
+    // Holds a single letter.
+    in property <bool> is-letter: false;
+    callback committed(string);
+
+    height: 26px;
+    border-radius: LumosTheme.radius;
+    border-width: 1px;
+    border-color: input.has-focus ? LumosTheme.selection-edge : LumosTheme.line;
+    background: LumosTheme.layer;
+
+    function commit() {
+        if (input.text != root.text) {
+            root.committed(input.text);
+        }
+        if (root.clears-on-commit) {
+            input.text = "";
+        }
+    }
+
+    changed text => { input.text = root.text; }
+
+    if input.text == "": Text {
+        x: 10px;
+        text: root.placeholder;
+        font-size: LumosTheme.small;
+        color: LumosTheme.text-muted;
+    }
+
+    input := TextInput {
+        x: root.is-letter ? 0px : 10px;
+        width: parent.width - 2 * self.x;
+        height: 100%;
+        horizontal-alignment: root.is-letter ? center : left;
+        init => { self.text = root.text; }
+        font-size: root.is-letter ? LumosTheme.body : LumosTheme.small;
+        color: LumosTheme.text;
+        vertical-alignment: center;
+        single-line: true;
+        accepted => { root.commit(); }
+        edited => {
+            if (root.is-letter && self.text != "") {
+                root.commit();
+            }
+        }
+        key-pressed(event) => {
+            if (Controls.direction(event) != 0) {
+                Controls.moved(Controls.direction(event));
+                return accept;
+            } else if (event.modifiers.alt && event.text == Key.RightArrow) {
+                Controls.used();
+                return accept;
+            } else if (root.is-letter && event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return) {
+                // The next letter takes the place of this one.
+                self.select-all();
+            }
+            reject
+        }
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.commit();
+            }
+        }
+    }
+}
+
+component Dropdown inherits Rectangle {
+    in property <string> text;
+    in property <[string]> options;
+    in property <int> current;
+    callback chosen(int);
+
+    height: 26px;
+    width: 160px;
+    border-radius: LumosTheme.radius;
+    background: LumosTheme.raised;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 11px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: LumosTheme.small;
+            font-weight: 500;
+            color: LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ChevronDownIcon { }
+        }
+    }
+
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: LumosTheme.text;
+
+    touch := TouchArea { clicked => { popup.show(); } }
+    focus := ChoiceFocus {
+        count: root.options.length;
+        current: root.current;
+        chosen(index) => { root.chosen(index); }
+    }
+
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.options.length * 26px + 8px;
+
+        Rectangle {
+            background: LumosTheme.menu;
+            border-radius: LumosTheme.radius;
+            border-width: 1px;
+            border-color: LumosTheme.line;
+
+            VerticalLayout {
+                padding: 4px;
+                for option[index] in root.options: Rectangle {
+                    height: 26px;
+                    border-radius: max(LumosTheme.radius - 1px, 0px);
+                    background: option-touch.has-hover ? LumosTheme.selection : transparent;
+                    animate background { duration: option-touch.has-hover ? 0ms : LumosTheme.quick; }
+                    Text {
+                        x: 9px;
+                        text: option;
+                        font-size: LumosTheme.small;
+                        color: LumosTheme.text;
+                    }
+                    if index == root.current: CheckIcon { x: parent.width - self.width - 9px; }
+                    option-touch := TouchArea { clicked => { root.chosen(index); } }
+                }
+            }
+        }
+    }
+}
+
+component HotkeyRecorder inherits Rectangle {
+    in property <string> hotkey;
+    property <bool> is-recording;
+    callback recording(bool);
+    // Whether the combination was taken.
+    callback pressed(KeyEvent) -> bool;
+    callback cleared();
+
+    height: 26px;
+    width: max(label.preferred-width + 22px, 112px);
+    border-radius: LumosTheme.radius;
+    border-width: 1px;
+    border-color: root.is-recording ? LumosTheme.accent : scope.has-focus ? LumosTheme.text : transparent;
+    background: root.hotkey == "" && !touch.has-hover && !root.is-recording ? LumosTheme.layer : LumosTheme.raised;
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+    changed is-recording => { root.recording(self.is-recording); }
+
+    label := Text {
+        text: root.is-recording ? "Press keys..." : (root.hotkey == "" ? "Record Shortcut" : root.hotkey);
+        font-size: LumosTheme.small;
+        font-weight: root.hotkey == "" ? 400 : 500;
+        color: root.hotkey == "" || root.is-recording ? LumosTheme.text-secondary : LumosTheme.text;
+    }
+
+    scope := FocusScope {
+        focus-on-click: false;
+        changed has-focus => {
+            if (self.has-focus) {
+                FocusKeeper.focused(self.absolute-position.y, self.height);
+            } else {
+                root.is-recording = false;
+            }
+        }
+        key-pressed(event) => {
+            if (!root.is-recording) {
+                if (event.text == Key.Return || event.text == " ") {
+                    root.is-recording = true;
+                    return accept;
+                } else if ((event.text == Key.Backspace || event.text == Key.Delete) && root.hotkey != "") {
+                    root.cleared();
+                    return accept;
+                }
+                return reject;
+            }
+            if (event.text == Key.Escape) {
+                root.is-recording = false;
+            } else if (event.text == Key.Backspace || event.text == Key.Delete) {
+                root.cleared();
+                root.is-recording = false;
+            } else if (root.pressed(event)) {
+                root.is-recording = false;
+            }
+            accept
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            scope.focus();
+            root.is-recording = !root.is-recording;
+        }
+    }
+}
+
+component Bars inherits VerticalLayout {
+    in property <int> count;
+    in property <bool> has-accent: true;
+    spacing: 3px;
+    for index in root.count: Rectangle {
+        background: index == 0 && root.has-accent ? LumosTheme.accent-fill : LumosTheme.text-muted.with-alpha(0.45);
+    }
+}
+
+component CardView inherits Selectable {
+    in property <ChoiceCard> card;
+    callback clicked();
+
+    height: 92px;
+    border-radius: LumosTheme.radius;
+    selected: root.card.is-chosen;
+    hovered: touch.has-hover;
+    border-width: 1px;
+    border-color: focus.has-focus ? LumosTheme.text : (root.card.is-chosen ? LumosTheme.selection-edge : LumosTheme.line);
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 5px;
+
+        if !root.card.is-layout: Rectangle {
+            border-radius: 2px;
+            background: root.card.background;
+            clip: true;
+
+            Rectangle {
+                x: 8px;
+                y: 9px;
+                width: parent.width * 0.5;
+                height: 13px;
+                border-radius: 2px;
+                border-width: 1px;
+                border-color: @linear-gradient(100deg, root.card.edge[0] 0%, root.card.edge[2] 40%, root.card.edge[5] 100%);
+            }
+            for line in 2: Rectangle {
+                x: 12px;
+                y: 29px + line * 9px;
+                width: parent.width * (line == 0 ? 0.38 : 0.28);
+                height: 3px;
+                background: root.card.text.with-alpha(0.55);
+            }
+            Rectangle {
+                x: parent.width * 0.66;
+                y: parent.height - 18px;
+                width: parent.width * 0.28;
+                height: 10px;
+                border-radius: 2px;
+                background: root.card.accent;
+            }
+        }
+
+        if root.card.is-layout: Rectangle {
+            border-radius: 2px;
+            background: LumosTheme.raised;
+
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 4px;
+                if root.card.layout == LayoutKind.side-view: Bars { count: 5; }
+                if root.card.layout == LayoutKind.side-view: VerticalLayout {
+                    spacing: 3px;
+                    Rectangle { vertical-stretch: 3; background: LumosTheme.text-muted.with-alpha(0.45); }
+                    Rectangle { vertical-stretch: 1; background: LumosTheme.accent-fill; }
+                }
+                if root.card.layout == LayoutKind.best-match: VerticalLayout {
+                    spacing: 3px;
+                    Rectangle { height: 16px; background: LumosTheme.accent-fill; }
+                    Bars { count: 3; has-accent: false; }
+                }
+                if root.card.layout == LayoutKind.columns: Bars { count: 6; }
+                if root.card.layout == LayoutKind.columns: Bars { count: 6; }
+                if root.card.layout == LayoutKind.columns: Bars { count: 6; }
+            }
+        }
+
+        Text {
+            height: 16px;
+            x: 2px;
+            text: root.card.title;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+    focus := KeyFocus { clicked => { root.clicked(); } }
+}
+
+component OptionRow inherits Rectangle {
+    in property <string> text;
+    in property <[string]> keys;
+    in property <bool> is-chosen;
+    callback clicked();
+
+    height: LumosTheme.row-height + 4px;
+    border-radius: LumosTheme.radius;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: LumosTheme.text;
+    background: root.is-chosen ? LumosTheme.accent-fill : touch.has-hover ? LumosTheme.raised : transparent;
+    animate background { duration: touch.has-hover || root.is-chosen ? 0ms : LumosTheme.quick; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: LumosTheme.body;
+            font-weight: root.is-chosen ? 600 : 400;
+            color: root.is-chosen ? LumosTheme.on-accent : LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.is-chosen: VerticalLayout {
+            alignment: center;
+            CheckIcon { stroke: LumosTheme.on-accent; }
+        }
+        Keys {
+            keys: root.keys;
+            on-accent: root.is-chosen;
+        }
+    }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+    focus := KeyFocus { clicked => { root.clicked(); } }
+}
+
+component RowView inherits VerticalLayout {
+    in property <SettingRow> data;
+    callback toggled();
+    callback chosen(int);
+    callback committed(string);
+    callback entry-added(string);
+    callback entry-removed(int);
+    callback folder-requested();
+    callback recording(bool);
+    callback key-pressed(KeyEvent) -> bool;
+    callback hotkey-cleared();
+    callback finished();
+    callback button-clicked();
+    callback card-chosen(int);
+
+    if root.data.kind == SettingKind.cards: GridLayout {
+        padding-bottom: root.data.is-last ? 0px : 10px;
+        spacing: 8px;
+        for card[index] in root.data.cards: CardView {
+            row: floor(index / 3);
+            col: mod(index, 3);
+            card: card;
+            clicked => { root.card-chosen(index); }
+        }
+    }
+
+    if root.data.is-alone && root.data.kind == SettingKind.choice: VerticalLayout {
+        for option[index] in root.data.options: OptionRow {
+            text: option;
+            keys: index < 9 ? ["Ctrl", index + 1] : [];
+            is-chosen: index == root.data.option;
+            clicked => { root.chosen(index); }
+        }
+        if root.data.error != "": Text {
+            text: root.data.error;
+            font-size: LumosTheme.small;
+            color: LumosTheme.error;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.data.kind == SettingKind.heading: Text {
+        height: 34px;
+        text: root.data.title;
+        font-size: LumosTheme.body;
+        font-weight: 600;
+        color: LumosTheme.text;
+        vertical-alignment: center;
+    }
+
+    if root.data.kind != SettingKind.heading && root.data.kind != SettingKind.cards && !(root.data.is-alone && root.data.kind == SettingKind.choice): Rectangle {
+        background: LumosTheme.layer;
+        border-top-left-radius: root.data.is-first ? LumosTheme.radius : 0px;
+        border-top-right-radius: self.border-top-left-radius;
+        border-bottom-left-radius: root.data.is-last ? LumosTheme.radius : 0px;
+        border-bottom-right-radius: self.border-bottom-left-radius;
+
+        if !root.data.is-first: Rectangle {
+            y: 0px;
+            height: 1px;
+            background: LumosTheme.line;
+        }
+
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                min-height: (root.data.description != "" ? 36px : 26px) + (root.data.error != "" ? 17px : 0px);
+
+                if root.data.icon-name != "": VerticalLayout {
+                    alignment: center;
+                    KindIcon {
+                        name: root.data.icon-name;
+                        size: 20px;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: root.data.title;
+                        font-size: LumosTheme.body;
+                        font-weight: 500;
+                        color: LumosTheme.text;
+                        overflow: elide;
+                    }
+                    if root.data.description != "": Text {
+                        text: root.data.description;
+                        font-size: LumosTheme.small;
+                        color: LumosTheme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    if root.data.error != "": Text {
+                        text: root.data.error;
+                        font-size: LumosTheme.small;
+                        color: LumosTheme.error;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        if root.data.kind == SettingKind.command: Field {
+                            width: 76px;
+                            placeholder: "Alias";
+                            text: root.data.alias;
+                            committed(text) => { root.committed(text); }
+                        }
+
+                        if root.data.kind == SettingKind.hotkey || root.data.has-hotkey: recorder := HotkeyRecorder {
+                            hotkey: root.data.value;
+                            recording(active) => { root.recording(active); }
+                            pressed(event) => { root.key-pressed(event) }
+                            cleared => { root.hotkey-cleared(); }
+                        }
+
+                        if root.data.kind == SettingKind.toggle || root.data.kind == SettingKind.command: VerticalLayout {
+                            alignment: center;
+                            Toggle {
+                                checked: root.data.checked;
+                                clicked => { root.toggled(); }
+                            }
+                        }
+
+                        if root.data.kind == SettingKind.letter: Field {
+                            width: 32px;
+                            is-letter: true;
+                            text: root.data.value;
+                            committed(text) => { root.committed(text); }
+                        }
+
+                        if root.data.kind == SettingKind.choice && root.data.options.length <= 3: Segments {
+                            options: root.data.options;
+                            current: root.data.option;
+                            chosen(index) => { root.chosen(index); }
+                        }
+
+                        if root.data.kind == SettingKind.choice && root.data.options.length > 3: Dropdown {
+                            text: root.data.value;
+                            options: root.data.options;
+                            current: root.data.option;
+                            chosen(index) => { root.chosen(index); }
+                        }
+
+                        if root.data.kind == SettingKind.text: Field {
+                            width: 190px;
+                            text: root.data.value;
+                            committed(text) => { root.committed(text); }
+                        }
+
+                        if root.data.kind == SettingKind.info: Text {
+                            text: root.data.value;
+                            font-size: LumosTheme.small;
+                            color: LumosTheme.text-secondary;
+                            vertical-alignment: center;
+                        }
+
+                        if root.data.kind == SettingKind.button: Push {
+                            text: root.data.value;
+                            clicked => { root.button-clicked(); }
+                        }
+
+                        if root.data.kind == SettingKind.list && root.data.picks-folders: Push {
+                            text: "Add Folder...";
+                            clicked => { root.folder-requested(); }
+                        }
+
+                        if root.data.kind == SettingKind.list && !root.data.picks-folders: Field {
+                            width: 190px;
+                            placeholder: "Type a name and press Enter";
+                            clears-on-commit: true;
+                            committed(text) => { root.entry-added(text); }
+                        }
+                    }
+                }
+            }
+
+            if root.data.kind == SettingKind.list && root.data.entries.length > 0: VerticalLayout {
+                spacing: 4px;
+                for entry[index] in root.data.entries: Rectangle {
+                    height: 24px;
+                    border-radius: LumosTheme.radius;
+                    background: LumosTheme.layer;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: entry;
+                            font-size: LumosTheme.small;
+                            color: LumosTheme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: LumosTheme.radius;
+                                border-width: remove-focus.has-focus ? 1px : 0px;
+                                border-color: LumosTheme.text;
+                                CloseIcon {
+                                    stroke: remove-touch.has-hover || remove-focus.has-focus ? LumosTheme.text : LumosTheme.text-muted;
+                                }
+                                remove-touch := TouchArea { clicked => { root.entry-removed(index); } }
+                                remove-focus := KeyFocus {
+                                    takes-delete: true;
+                                    clicked => {
+                                        // It goes away together with the entry.
+                                        root.finished();
+                                        root.entry-removed(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export { Controls }
+
+export component SettingsWindow inherits Window {
+    title: "Lumos Settings";
+    preferred-width: 840px;
+    preferred-height: 560px;
+    min-width: 720px;
+    min-height: 420px;
+    background: LumosTheme.background.with-alpha(1.0);
+    default-font-family: LumosTheme.font;
+    default-font-size: LumosTheme.body;
+    icon: @image-url("../assets/lumos-128.png");
+
+    in-out property <string> search-text;
+    // The list shows the settings of one plugin.
+    in property <string> filter-name;
+    in property <Action> filter;
+    in-out property <bool> are-filters-open;
+    in property <[Action]> filters;
+    in-out property <int> filter-selected;
+    in-out property <string> filter-search;
+
+    // The chosen setting.
+    in property <string> pane-title;
+    in property <string> pane-description;
+    in property <string> pane-icon;
+    in property <bool> pane-has-switch;
+    in property <bool> pane-is-on;
+    in property <[SettingRow]> rows;
+    // What Enter does with it.
+    in property <string> enter-title;
+    in property <bool> can-reset;
+
+    callback search-changed(string);
+    callback selection-changed();
+    callback accepted();
+    callback control-key(string, bool) -> bool;
+    callback reset();
+    callback filters-clicked();
+    callback filter-search-changed(string);
+    callback filter-chosen(string);
+    callback filter-left();
+    callback switched();
+    callback toggled(int);
+    callback chosen(int, int);
+    callback committed(int, string);
+    callback entry-added(int, string);
+    callback entry-removed(int, int);
+    callback folder-requested(int);
+    callback recording(bool);
+    callback key-pressed(int, string) -> bool;
+    callback hotkey-cleared(int);
+    callback button-clicked(int);
+    callback card-chosen(int, int);
+    // Alt with a letter of the home row.
+    callback home-row-pressed(string) -> bool;
+    property <bool> is-recording;
+    out property <bool> is-in-list: search.is-focused;
+    callback closed();
+    callback minimize-clicked();
+    callback maximize-clicked();
+
+    property <bool> is-dark: LumosTheme.is-dark;
+    changed is-dark => { root.match-widgets(); }
+    init => { root.match-widgets(); }
+
+    function match-widgets() {
+        Palette.color-scheme = root.is-dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Drawn here instead of by Windows, which still moves the window by it.
+    in property <bool> has-title-bar;
+    out property <length> title-height: 30px;
+    out property <length> title-buttons-width: 120px;
+
+    changed are-filters-open => {
+        Results.interactive = !root.are-filters-open;
+        if (!root.are-filters-open) {
+            search.focus-search();
+        }
+    }
+
+    property <int> selected: Results.selected;
+    changed selected => {
+        // What is being typed into the pane is stored when it loses the focus.
+        search.focus-search();
+        root.selection-changed();
+    }
+
+    property <int> focus-changes: FocusKeeper.changes;
+    changed focus-changes => {
+        let top = FocusKeeper.top - pane.absolute-position.y;
+        if (top < 12px) {
+            pane.viewport-y = min(0px, pane.viewport-y + 12px - top);
+        } else if (top + FocusKeeper.height > pane.height - 12px) {
+            pane.viewport-y -= top + FocusKeeper.height - pane.height + 12px;
+        }
+    }
+
+    property <string> shown: root.pane-title + root.pane-icon;
+    changed shown => {
+        pane.viewport-y = 0px;
+        entrance.play();
+    }
+    entrance := Entrance { }
+    forward-focus: search;
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift && !root.is-recording && root.home-row-pressed(event.text)) {
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow) {
+                // Sideways is of no use to this control, so it is used instead.
+                Controls.used();
+                return accept;
+            } else if (event.text == Key.LeftArrow) {
+                search.focus-search();
+                return accept;
+            } else if (Controls.direction(event) != 0) {
+                Controls.moved(Controls.direction(event));
+                return accept;
+            } else if (event.text == Key.Escape) {
+                search.focus-search();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            if root.has-title-bar: Rectangle {
+                height: root.title-height;
+                background: LumosTheme.layer;
+
+                HorizontalLayout {
+                    padding-left: 13px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.title;
+                        font-size: LumosTheme.small;
+                        color: LumosTheme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    TitleButton {
+                        clicked => { root.minimize-clicked(); }
+                        MinimizeIcon { }
+                    }
+                    TitleButton {
+                        clicked => { root.maximize-clicked(); }
+                        MaximizeIcon { }
+                    }
+                    TitleButton {
+                        clicked => { root.closed(); }
+                        CloseIcon {
+                            size: 14px;
+                            stroke: LumosTheme.text-secondary;
+                        }
+                    }
+                }
+            }
+
+            search := SearchBar {
+                text <=> root.search-text;
+                placeholder: root.filter-name == "" ? "Search settings" : root.filter-name + "...";
+                enabled: !root.are-filters-open;
+                has-back: root.filter-name != "";
+                has-filters: true;
+                filter: root.filter;
+                are-filters-open: root.are-filters-open;
+                leaves-with-tab: true;
+                edited(text) => { root.search-changed(text); }
+                accepted => { root.accepted(); }
+                moved(delta, wraps) => { Results.move(delta, wraps); }
+                escaped => {
+                    if (root.filter-name != "") {
+                        root.filter-left();
+                    } else {
+                        root.closed();
+                    }
+                }
+                backspace-on-empty => { root.filter-left(); }
+                mark-clicked => { root.filter-left(); }
+                filters-clicked => { root.filters-clicked(); }
+                control-key(text, shift) => { root.control-key(text, shift) }
+            }
+
+            Line { }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                Rectangle {
+                    width: 332px;
+
+                    if Results.items.length == 0: Text {
+                        text: "No setting with this name";
+                        color: LumosTheme.text-muted;
+                    }
+
+                    ResultList {
+                        x: LumosTheme.inset;
+                        y: 4px;
+                        width: parent.width - 2 * LumosTheme.inset;
+                        height: parent.height - 8px;
+                    }
+                }
+
+                Rectangle {
+                    width: 1px;
+                    background: LumosTheme.line;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: LumosTheme.layer;
+
+                    pane := ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        enabled: Results.interactive;
+                        viewport-width: self.visible-width;
+
+                        if Results.items.length > 0: VerticalLayout {
+                            alignment: start;
+                            opacity: 0.3 + 0.7 * entrance.progress;
+
+                            Rectangle {
+                                height: 138px;
+
+                                VerticalLayout {
+                                    y: 7px * (1 - entrance.progress);
+                                    alignment: center;
+                                    spacing: 2px;
+                                    padding-left: 24px;
+                                    padding-right: 24px;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        padding-bottom: 7px;
+                                        KindIcon {
+                                            name: root.pane-icon;
+                                            size: 48px;
+                                        }
+                                    }
+                                    Heading {
+                                        text: root.pane-title;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.pane-description;
+                                        font-size: LumosTheme.small;
+                                        color: LumosTheme.text-secondary;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                Line { y: parent.height - 1px; }
+                            }
+
+                            VerticalLayout {
+                                padding: 10px;
+
+                                for row[index] in root.rows: RowView {
+                                    data: row;
+                                    toggled => { root.toggled(index); }
+                                    chosen(option) => { root.chosen(index, option); }
+                                    committed(text) => { root.committed(index, text); }
+                                    entry-added(text) => { root.entry-added(index, text); }
+                                    entry-removed(entry) => { root.entry-removed(index, entry); }
+                                    folder-requested => { root.folder-requested(index); }
+                                    recording(active) => {
+                                        root.is-recording = active;
+                                        root.recording(active);
+                                    }
+                                    key-pressed(event) => { root.key-pressed(index, event.text) }
+                                    hotkey-cleared => { root.hotkey-cleared(index); }
+                                    finished => { search.focus-search(); }
+                                    button-clicked => { root.button-clicked(index); }
+                                    card-chosen(card) => { root.card-chosen(index, card); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Last, so that Tab reaches what it applies to first.
+                    if root.pane-has-switch && Results.items.length > 0: Toggle {
+                        x: parent.width - self.width - 14px;
+                        y: 14px;
+                        checked: root.pane-is-on;
+                        clicked => { root.switched(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 32px;
+                background: LumosTheme.layer;
+                Line { y: 0px; }
+
+                HorizontalLayout {
+                    padding-left: 13px;
+                    padding-right: 13px;
+                    spacing: 15px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: Results.items.length == 0 ? "" : root.pane-title;
+                        font-size: LumosTheme.small;
+                        font-weight: 600;
+                        color: LumosTheme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if !search.is-focused && !root.are-filters-open: Hint {
+                        text: "Back to List";
+                        keys: ["Esc"];
+                        clicked => { search.focus-search(); }
+                    }
+                    if search.is-focused && root.enter-title != "" && Results.items.length > 0: Hint {
+                        text: root.enter-title;
+                        keys: ["Enter"];
+                        clicked => { root.accepted(); }
+                    }
+                    if search.is-focused && root.pane-has-switch && Results.items.length > 0: Hint {
+                        text: root.pane-is-on ? "Turn Off" : "Turn On";
+                        keys: ["Ctrl", "Enter"];
+                        clicked => { root.switched(); }
+                    }
+                    if search.is-focused && root.can-reset && Results.items.length > 0: Hint {
+                        text: "Reset";
+                        keys: ["Ctrl", "R"];
+                        clicked => { root.reset(); }
+                    }
+                }
+            }
+        }
+
+        if root.are-filters-open: TouchArea {
+            clicked => { root.are-filters-open = false; }
+            scroll-event(event) => { accept }
+        }
+
+        if root.are-filters-open: Popover {
+            x: parent.width - self.width - 8px;
+            y: (root.has-title-bar ? root.title-height : 0px) + 44px - self.lift;
+            width: 240px;
+            placeholder: "Search...";
+            nothing: "Nothing with this name";
+            key: "p";
+            actions: root.filters;
+            selected <=> root.filter-selected;
+            search <=> root.filter-search;
+            closed => { root.are-filters-open = false; }
+            search-changed(text) => { root.filter-search-changed(text); }
+            chosen(id) => { root.filter-chosen(id); }
+        }
+    }
+}

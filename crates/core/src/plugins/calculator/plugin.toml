@@ -1,0 +1,31 @@
+[plugin]
+id = "lumos.calculator"
+name = "Calculator"
+description = "Arithmetic and unit conversion as you type"
+author = "lumos"
+version = "1.0.0"
+icon = "calculator"
+
+[capabilities]
+required = []
+
+[widget]
+mode = "Sync"
+keywords = []
+timeout_ms = 0
+
+[[commands]]
+id = "history"
+title = "Calculator History"
+description = "Answers you copied"
+mode = "ListView"
+
+[settings]
+has_reset = false
+
+[[settings.fields]]
+key = "update_exchange_rates"
+type = "Boolean"
+label = "Update Exchange Rates"
+description = "Download currency rates every six hours. Nothing you type is sent"
+default = true

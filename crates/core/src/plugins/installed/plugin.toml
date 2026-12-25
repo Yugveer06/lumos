@@ -1,0 +1,22 @@
+[plugin]
+id = "lumos.plugins"
+name = "Plugins"
+description = "Add your own plugins, or ones from others"
+author = "lumos"
+version = "1.0.0"
+icon = "puzzle"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "create"
+title = "Create Plugin"
+description = "Start a new plugin from a small example"
+mode = "FormView"
+
+[[commands]]
+id = "open-folder"
+title = "Open Plugins Folder"
+description = "Plugins are folders in here"
+mode = "NoView"

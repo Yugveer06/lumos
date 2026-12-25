@@ -1,0 +1,78 @@
+//! `lumos.file-search` built-in plugin.
+
+use std::path::Path;
+use std::rc::Rc;
+
+use crate::file_kind;
+use crate::plugins::builtin_manifest;
+use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest};
+
+#[must_use]
+pub fn manifest() -> PluginManifest {
+    builtin_manifest(include_str!("file_search/plugin.toml"))
+}
+
+pub struct FileSearchPlugin {
+    runtime: Rc<dyn FileSearchApi>,
+}
+
+impl FileSearchPlugin {
+    #[must_use]
+    pub fn new(runtime: Rc<dyn FileSearchApi>) -> Self {
+        Self { runtime }
+    }
+}
+
+impl api::CommandProvider for FileSearchPlugin {
+    fn id(&self) -> &'static str {
+        "lumos.file-search"
+    }
+
+    fn name(&self) -> &'static str {
+        "File Search"
+    }
+
+    fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
+        self.runtime
+            .search_files(text, max_results)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|file| {
+                let (icon, kind) = file_kind::describe(&file.name);
+                Command {
+                    id: file.path.clone(),
+                    title: file.name,
+                    subtitle: file_kind::shown_folder(&file.path),
+                    kind,
+                    icon: Some(icon.to_string()),
+                    action: file.path,
+                    ..Command::default()
+                }
+            })
+            .collect()
+    }
+
+    fn view_items(
+        &self,
+        _command_id: &str,
+        text: &str,
+        _filter: usize,
+        max_results: usize,
+    ) -> Vec<Command> {
+        self.query(text, max_results)
+    }
+
+    fn statistics(&self) -> Vec<MetadataItem> {
+        vec![MetadataItem {
+            label: "Indexed Files".to_string(),
+            value: self.runtime.indexed_file_count().to_string(),
+        }]
+    }
+
+    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        if !Path::new(command_id).is_absolute() {
+            return Err(ApiError::ItemNotFound(command_id.to_string()));
+        }
+        self.runtime.open_file(command_id)
+    }
+}

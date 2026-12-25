@@ -1,0 +1,24 @@
+[plugin]
+id = "lumos.quicklinks"
+name = "Quicklinks"
+description = "Open your own links, folders and files by name"
+author = "lumos"
+version = "1.0.0"
+icon = "link"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "search"
+title = "Search Quicklinks"
+description = "Open, edit and delete your quicklinks"
+mode = "ListView"
+icon = "link"
+
+[[commands]]
+id = "create"
+title = "Create Quicklink"
+description = "Save a link, folder or file under a name"
+mode = "FormView"
+icon = "link"

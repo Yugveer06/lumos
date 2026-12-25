@@ -1,0 +1,1251 @@
+//! The root search and the pages opened from it: what they show, and what
+//! happens to the selected item.
+
+use crate::grid;
+use crate::home_row;
+use crate::page::{self, FormTarget};
+use crate::plugins;
+use crate::{
+    Action, CORE_STATE, Detail, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest, LARGE_ICON_SIZE,
+    LauncherWindow, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem, Results, SETTINGS,
+    SMALL_ICON_SIZE, open_settings, rediscover_applications, theme,
+};
+use api::{
+    ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageFilter, PageStatus, Preview,
+    WidgetAction, WidgetDescriptor, WidgetLayout,
+};
+use launcher::{Activation, LauncherCore, ListView, Scope};
+use platform::PlatformServices;
+use platform::image::RgbaImage;
+#[cfg(target_os = "windows")]
+use raw_window_handle::HasWindowHandle;
+use slint::{
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
+};
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "windows")]
+use std::time::Duration;
+use std::time::Instant;
+
+const MAX_RESULTS: usize = 50;
+const MAX_PAGE_ITEMS: usize = 200;
+/// How long after another a click can still belong to it.
+#[cfg(target_os = "windows")]
+const CLICK_TIME: Duration = Duration::from_millis(500);
+/// Id of the row that shows what a widget such as the calculator answers.
+const ANSWER: &str = "answer";
+/// Prefix of actions carried out by the page an item comes from.
+const ON_PAGE: &str = "page:";
+const SCOPES: [(&str, &str, Scope); 4] = [
+    ("Everything", "search", Scope::All),
+    ("Apps", "app", Scope::Apps),
+    ("Files", "file", Scope::Files),
+    ("Links & Snippets", "link", Scope::Yours),
+];
+
+pub struct OpenPage {
+    pub view: ListView,
+    pub parent_query: SharedString,
+    pub filter: usize,
+    pub form: Option<FormTarget>,
+}
+
+thread_local! {
+    pub static OPEN_PAGES: RefCell<Vec<OpenPage>> = const { RefCell::new(Vec::new()) };
+    static WIDGET: RefCell<Option<WidgetDescriptor>> = const { RefCell::new(None) };
+    static SCOPE: Cell<usize> = const { Cell::new(0) };
+    static SHOWN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When another window took the focus from a palette that had been open for a while.
+    #[cfg(target_os = "windows")]
+    static LEFT_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// What the open menu offers, before searching in it.
+    static MENU: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
+}
+
+pub type Core = Rc<RefCell<LauncherCore>>;
+
+/// What every callback works with.
+#[derive(Clone)]
+pub struct Palette {
+    pub window: slint::Weak<LauncherWindow>,
+    pub core: Core,
+    pub platform: Arc<dyn PlatformServices>,
+    pub is_visible: Arc<AtomicBool>,
+}
+
+pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
+    let results = window.global::<Results>();
+    let on = |action: fn(&Palette, &LauncherWindow)| {
+        let palette = palette.clone();
+        move || {
+            if let Some(window) = palette.window.upgrade() {
+                action(&palette, &window);
+            }
+        }
+    };
+
+    let on_query = palette.clone();
+    window.on_query_changed(move |query| {
+        if let Some(window) = on_query.window.upgrade() {
+            update_results(&window, &on_query.core, &query);
+        }
+    });
+    let on_activate = palette.clone();
+    results.on_activate(move |index| {
+        if let Some(window) = on_activate.window.upgrade() {
+            window.global::<Results>().set_selected(index);
+            on_activate.run_nth_action(&window, 0);
+        }
+    });
+    let on_action = palette.clone();
+    results.on_run_action(move |id| {
+        if let Some(window) = on_action.window.upgrade() {
+            on_action.run_action(&window, &id);
+        }
+    });
+    results.on_open_actions(on(Palette::open_actions_menu));
+    results.on_neighbor(grid::neighbor);
+    results.on_page(grid::page);
+    window.on_open_lumos_menu(on(|_, window| open_lumos_menu(window)));
+    window.on_selection_changed(on(|palette, window| {
+        refresh_selected(window, &palette.core);
+    }));
+    window.on_escape_pressed(on(|palette, window| {
+        if !leave_page(window, &palette.core) {
+            palette.hide(window);
+        }
+    }));
+    window.on_leave_page(on(|palette, window| {
+        leave_page(window, &palette.core);
+    }));
+    window.on_open_settings(on(|palette, window| {
+        palette.hide(window);
+        open_settings(window);
+    }));
+    window.on_form_submitted(on(|palette, window| {
+        page::submit_form(window, &palette.core);
+    }));
+    window.on_drag_window(on(|_, window| {
+        #[cfg(target_os = "windows")]
+        if let Ok(handle) = window.window().window_handle().window_handle() {
+            let _ = platform::windows::window::begin_drag_move(handle.as_raw());
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = window;
+    }));
+    window.on_open_filters(on(|palette, window| open_filters(window, &palette.core)));
+    let on_space = palette.clone();
+    window.on_space_pressed(move || {
+        let window = on_space.window.upgrade();
+        window.is_some_and(|window| on_space.await_letter(&window))
+    });
+    let on_letter = palette.clone();
+    window.on_letter_pressed(move |text| {
+        let window = on_letter.window.upgrade();
+        window.is_some_and(|window| on_letter.follow_letter(&window, &text))
+    });
+    let on_space_key = palette.clone();
+    window.on_space_key_chosen(move |id| {
+        if let Some(window) = on_space_key.window.upgrade() {
+            on_space_key.open_space_key(&window, &id);
+        }
+    });
+    let on_key = palette.clone();
+    window.on_control_key(move |text, shift| {
+        let window = on_key.window.upgrade();
+        window.is_some_and(|window| on_key.run_shortcut(&window, &text, shift))
+    });
+    let weak = window.as_weak();
+    window.on_home_row_pressed(move |text| {
+        weak.upgrade()
+            .is_some_and(|window| home_row::press(&window, &text, place(&window)))
+    });
+    let weak = window.as_weak();
+    window.on_menu_search_changed(move |text| {
+        if let Some(window) = weak.upgrade() {
+            show_menu_matches(&window, &text);
+        }
+    });
+    let on_menu = palette.clone();
+    window.on_menu_chosen(move |id| {
+        if let Some(window) = on_menu.window.upgrade() {
+            on_menu.choose_from_menu(&window, &id);
+        }
+    });
+}
+
+/// What the home row moves in.
+fn place(window: &LauncherWindow) -> home_row::Place {
+    if window.get_menu() != MenuKind::Closed {
+        home_row::Place::List { can_leave: true }
+    } else if page::is_form_open() {
+        home_row::Place::Form
+    } else if window.global::<Results>().get_is_grid() {
+        home_row::Place::Tiles
+    } else {
+        home_row::Place::List {
+            can_leave: current_page().is_some(),
+        }
+    }
+}
+
+pub fn current_page() -> Option<ListView> {
+    OPEN_PAGES.with_borrow(|pages| pages.last().map(|page| page.view.clone()))
+}
+
+fn current_filter() -> usize {
+    OPEN_PAGES.with_borrow(|pages| pages.last().map_or_else(|| SCOPE.get(), |page| page.filter))
+}
+
+fn filters(core: &LauncherCore) -> Vec<PageFilter> {
+    current_page().map_or_else(
+        || {
+            SCOPES
+                .map(|(title, icon, _)| PageFilter::new(title, icon))
+                .into()
+        },
+        |view| core.page_filters(&view),
+    )
+}
+
+fn shown_filter((index, filter): (usize, &PageFilter)) -> Action {
+    let icon = filter.icon.as_deref().unwrap_or_default();
+    let (icon, glyph) = if icon.is_ascii() {
+        (icon, "")
+    } else {
+        ("", icon)
+    };
+    Action {
+        id: slint::format!("{index}"),
+        title: filter.title.as_str().into(),
+        icon_name: icon.into(),
+        glyph: glyph.into(),
+        ..Action::default()
+    }
+}
+
+fn open_filters(window: &LauncherWindow, core: &Core) {
+    let mut filters: Vec<Action> = filters(&core.borrow())
+        .iter()
+        .enumerate()
+        .map(shown_filter)
+        .collect();
+    let chosen = current_filter();
+    if let Some(filter) = filters.get_mut(chosen) {
+        filter.is_chosen = true;
+    }
+    open_menu(window, MenuKind::Filters, filters);
+    window.set_menu_selected(chosen as i32);
+}
+
+fn choose_filter(window: &LauncherWindow, core: &Core, index: usize) {
+    if let Some(view) = current_page() {
+        core.borrow().remember_filter(&view, index);
+    }
+    OPEN_PAGES.with_borrow_mut(|pages| match pages.last_mut() {
+        Some(page) => page.filter = index,
+        None => SCOPE.set(index),
+    });
+    update_results(window, core, &window.get_search_text());
+}
+
+fn open_page(window: &LauncherWindow, core: &Core, view: ListView, text: &str) {
+    window.set_page_title(view.title.as_str().into());
+    core.borrow().page_opened(&view);
+    let filter = core.borrow().first_filter(&view);
+    OPEN_PAGES.with_borrow_mut(|pages| {
+        pages.push(OpenPage {
+            view,
+            parent_query: window.get_search_text(),
+            filter,
+            form: None,
+        });
+    });
+    search_for(window, core, text);
+}
+
+/// Returns to the previous page and its query. `false` at the root.
+pub fn leave_page(window: &LauncherWindow, core: &Core) -> bool {
+    let Some(left) = OPEN_PAGES.with_borrow_mut(Vec::pop) else {
+        return false;
+    };
+    let title = current_page().map(|view| view.title).unwrap_or_default();
+    window.set_page_title(title.into());
+    window.set_form_open(false);
+    update_results(window, core, left.parent_query.as_str());
+    window.set_search_text(left.parent_query);
+    window.invoke_move_cursor_to_end();
+    true
+}
+
+pub fn close_pages(window: &LauncherWindow) {
+    OPEN_PAGES.take();
+    SCOPE.set(0);
+    window.set_page_title(SharedString::default());
+    window.set_form_open(false);
+}
+
+/// Replaces the text of the search box, as if the user had typed it.
+pub fn search_for(window: &LauncherWindow, core: &Core, text: &str) {
+    window.set_search_text(text.into());
+    update_results(window, core, text);
+    window.invoke_move_cursor_to_end();
+}
+
+pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
+    let results = window.global::<Results>();
+    if page::is_form_open() {
+        results.set_items(ModelRc::default());
+        return;
+    }
+    let filter = current_filter();
+    let (commands, filters) = {
+        let core = core.borrow();
+        if let Some(view) = current_page() {
+            let max_items = if view.is_grid {
+                usize::MAX
+            } else {
+                MAX_PAGE_ITEMS
+            };
+            let commands = core.query_view(&view, query, filter, max_items);
+            WIDGET.set(None);
+            (commands, filters(&core))
+        } else {
+            let (_, _, scope) = SCOPES[filter];
+            let widget = (scope == Scope::All)
+                .then(|| core.widget_sync(query))
+                .flatten();
+            let mut commands = core.query_in(scope, query, MAX_RESULTS);
+            if let Some(answer) = widget.as_ref().and_then(answer) {
+                commands.insert(0, answer);
+                WIDGET.set(widget);
+            } else {
+                WIDGET.set(None);
+            }
+            (commands, filters(&core))
+        }
+    };
+    window.set_has_filters(!filters.is_empty());
+    if let Some(chosen) = filters.get(filter) {
+        window.set_filter(shown_filter((filter, chosen)));
+    }
+    show_empty_hint(window, core, query);
+
+    let query = query.trim().to_lowercase();
+    let mut items: Vec<ResultItem> = commands
+        .into_iter()
+        .map(|command| result_item(command, &query))
+        .collect();
+    let is_grid = is_grid_open();
+    results.set_is_grid(is_grid);
+    if is_grid {
+        grid::lay_out(window, &items);
+    } else {
+        grid::clear(window);
+        lay_out(&window.global(), &results, &mut items);
+    }
+    results.set_items(ModelRc::new(VecModel::from(items)));
+    results.set_selected(0);
+    refresh_selected(window, core);
+}
+
+/// Updates the results and keeps the same one selected, or its place if it is gone.
+fn update_in_place(window: &LauncherWindow, core: &Core) {
+    let results = window.global::<Results>();
+    let selected = results.get_selected();
+    let id = selected_item(window).map(|item| item.id);
+    update_results(window, core, &window.get_search_text());
+    let items = results.get_items();
+    let last = items.row_count() as i32 - 1;
+    let same = items.iter().position(|item| Some(&item.id) == id.as_ref());
+    results.set_selected(same.map_or(selected.min(last).max(0), |row| row as i32));
+}
+
+fn is_grid_open() -> bool {
+    current_page().is_some_and(|view| view.is_grid)
+}
+
+fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
+    let results = window.global::<Results>();
+    let query = query.trim();
+    let status = current_page().map(|view| core.borrow().page_status(&view));
+    let (title, hint) = if let Some(PageStatus::Failed(e)) = &status {
+        ("This plugin has a problem".to_string(), e.as_str())
+    } else if status == Some(PageStatus::Loading) {
+        ("Searching…".to_string(), "")
+    } else if query.is_empty() {
+        ("Nothing here yet".to_string(), "")
+    } else if current_page().is_some() {
+        let hint = "Clear the search to see everything";
+        (format!("Nothing matches “{query}”"), hint)
+    } else {
+        let hint = "Press Ctrl P to look somewhere else";
+        (format!("Nothing here matches “{query}”"), hint)
+    };
+    results.set_empty_title(title.into());
+    results.set_empty_hint(hint.into());
+}
+
+fn result_item(command: Command, query: &str) -> ResultItem {
+    let (before, matching, after) = split_at_match(&command.title, query);
+    let (icon, has_icon) = small_icon(&command);
+    ResultItem {
+        id: command.id.into(),
+        before: before.into(),
+        matching: matching.into(),
+        after: after.into(),
+        title: command.title.as_str().into(),
+        subtitle: command.subtitle.into(),
+        kind: command.kind.into(),
+        icon_key: command.action.into(),
+        icon,
+        has_icon,
+        icon_name: command.icon.unwrap_or_default().into(),
+        section: command.section.unwrap_or_default().into(),
+        top: 0.0,
+    }
+}
+
+/// `title` around the first place where it contains `query`, in lower case.
+pub fn split_at_match<'a>(title: &'a str, query: &str) -> (&'a str, &'a str, &'a str) {
+    let found = title.char_indices().find_map(|(start, _)| {
+        let end = start + query.len();
+        let part = title.get(start..end)?;
+        let is_match = part.chars().flat_map(char::to_lowercase).eq(query.chars());
+        is_match.then_some((start, end))
+    });
+    match found {
+        Some((start, end)) if start < end => (&title[..start], &title[start..end], &title[end..]),
+        _ => (title, "", ""),
+    }
+}
+
+fn has_own_icon(command: &Command) -> bool {
+    let extension = Path::new(&command.action).extension();
+    let is_program = extension.is_some_and(|extension| {
+        ["exe", "lnk", "ico"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    });
+    let is_app = matches!(command.icon.as_deref(), Some("app" | "window"));
+    !command.action.is_empty() && (is_app || is_program)
+}
+
+fn small_icon(command: &Command) -> (Image, bool) {
+    if !has_own_icon(command) {
+        return (Image::default(), false);
+    }
+    let icon = icon(&command.action, SMALL_ICON_SIZE);
+    let has_icon = icon.is_some();
+    (icon.unwrap_or_default(), has_icon)
+}
+
+/// The icon if it was extracted before; otherwise it is requested.
+fn icon(path: &str, size: i32) -> Option<Image> {
+    let request = IconRequest {
+        path: PathBuf::from(path),
+        size,
+    };
+    ICON_CACHE.with_borrow_mut(|cache| {
+        if let Some(known) = cache.get(&request) {
+            return known.clone();
+        }
+        if size == LARGE_ICON_SIZE {
+            // Only the selected item shows one, so there is no use for many.
+            cache.retain(|other, _| other.size != LARGE_ICON_SIZE);
+        }
+        cache.insert(request.clone(), None);
+        ICON_TX.with_borrow(|sender| {
+            if let Some(sender) = sender {
+                let _ = sender.send(request);
+            }
+        });
+        None
+    })
+}
+
+/// Shows an icon that was extracted in the background.
+pub fn icon_arrived(window: &LauncherWindow, request: &IconRequest, image: &Image) {
+    let results = window.global::<Results>();
+    let items = results.get_items();
+    if request.size == LARGE_ICON_SIZE {
+        let selected = selected_item(window);
+        if selected.is_some_and(|item| Path::new(item.icon_key.as_str()) == request.path) {
+            let mut detail = results.get_detail();
+            detail.image = image.clone();
+            detail.has_image = true;
+            results.set_detail(detail);
+        }
+        return;
+    }
+    for (row, mut item) in items.iter().enumerate() {
+        if !item.has_icon && Path::new(item.icon_key.as_str()) == request.path {
+            item.icon = image.clone();
+            item.has_icon = true;
+            items.set_row_data(row, item);
+        }
+    }
+}
+
+/// Section names arrive on every row; keep them on the first of each and work
+/// out where rows start, since headings make their heights uneven.
+pub fn lay_out(tokens: &LumosTheme<'_>, results: &Results<'_>, items: &mut [ResultItem]) {
+    let (row_height, section_height) = (tokens.get_row_height(), tokens.get_section_height());
+    let mut previous = SharedString::default();
+    let mut top = 0.0;
+    for item in items {
+        item.top = top;
+        if item.section == previous {
+            item.section = SharedString::default();
+        } else {
+            previous = item.section.clone();
+            top += section_height;
+        }
+        top += row_height;
+    }
+    results.set_height(top);
+}
+
+fn selected_item(window: &LauncherWindow) -> Option<ResultItem> {
+    let results = window.global::<Results>();
+    let index = usize::try_from(results.get_selected()).ok()?;
+    results.get_items().row_data(index)
+}
+
+/// Brings everything that depends on the selected item up to date.
+pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
+    let results = window.global::<Results>();
+    let selected = usize::try_from(results.get_selected()).unwrap_or(0);
+    results.set_selected_row(grid::row_of(selected) as i32);
+    let Some(item) = selected_item(window) else {
+        results.set_actions(ModelRc::default());
+        return;
+    };
+    let core = core.borrow();
+    results.set_detail(detail(&core, &item));
+
+    let mut actions = actions(&core, &item);
+    if actions.len() > 2 {
+        actions.truncate(2);
+        actions.push(action("more", "More Actions", "Ctrl K"));
+    }
+    let actions: Vec<Action> = actions.iter().map(shown_action).collect();
+    results.set_actions(ModelRc::new(VecModel::from(actions)));
+}
+
+pub fn action(id: &str, title: &str, shortcut: &str) -> PageAction {
+    PageAction {
+        id: id.to_string(),
+        title: title.to_string(),
+        shortcut: shortcut.to_string(),
+    }
+}
+
+pub fn shown_action(action: &PageAction) -> Action {
+    let keys: Vec<SharedString> = action
+        .shortcut
+        .split_whitespace()
+        .map(SharedString::from)
+        .collect();
+    Action {
+        id: action.id.as_str().into(),
+        title: action.title.as_str().into(),
+        keys: ModelRc::new(VecModel::from(keys)),
+        ..Action::default()
+    }
+}
+
+fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
+    if item.id == ANSWER {
+        return answer_detail(item);
+    }
+    let place = current_page()
+        .map(|view| (view, item.id.to_string()))
+        .or_else(|| core.page_of_item(&item.id));
+    let from_page = place.and_then(|(view, id)| core.view_detail(&view, &id));
+    if let Some(detail) = from_page {
+        return page_detail(detail, item);
+    }
+    let mut facts: Vec<Fact> = Vec::new();
+    if !item.kind.is_empty() {
+        facts.push(fact("Type", item.kind.clone()));
+    }
+    let is_path = Path::new(item.icon_key.as_str()).is_absolute();
+    if !item.subtitle.is_empty() {
+        let label = match item.kind.as_str() {
+            _ if item.subtitle.starts_with("Type your text") => "Use",
+            "Quicklink" => "Link",
+            "Snippet" => "Text",
+            "Window" => "App",
+            "Answer" => "Calculation",
+            _ => "Where",
+        };
+        facts.push(fact(label, item.subtitle.clone()));
+    } else if is_path {
+        facts.push(fact("Where", item.icon_key.clone()));
+    }
+    if current_page().is_none() {
+        let usage = core.usage_facts(&item.id).into_iter();
+        facts.extend(usage.map(|used| fact(&used.label, used.value)));
+    }
+    let large = item
+        .has_icon
+        .then(|| icon(&item.icon_key, LARGE_ICON_SIZE))
+        .flatten();
+    Detail {
+        hero: HeroKind::Icon,
+        title: item.title.clone(),
+        has_image: item.has_icon,
+        image: large.unwrap_or_else(|| item.icon.clone()),
+        icon_name: item.icon_name.clone(),
+        facts: ModelRc::new(VecModel::from(facts)),
+        ..Detail::default()
+    }
+}
+
+fn fact(label: &str, value: impl Into<SharedString>) -> Fact {
+    Fact {
+        label: label.into(),
+        value: value.into(),
+    }
+}
+
+fn answer_detail(item: &ResultItem) -> Detail {
+    let label = WIDGET.with_borrow(|widget| match widget.as_ref().map(|w| &w.layout) {
+        Some(WidgetLayout::SplitPanel { right_label, .. }) => right_label.clone(),
+        _ => String::new(),
+    });
+    let mut facts = vec![fact("Type", "Calculation")];
+    if !["", "Result"].contains(&label.as_str()) {
+        facts.push(fact("Details", label));
+    }
+    Detail {
+        hero: HeroKind::Answer,
+        title: item.title.clone(),
+        text: slint::format!("{} =", item.subtitle),
+        icon_name: item.icon_name.clone(),
+        facts: ModelRc::new(VecModel::from(facts)),
+        ..Detail::default()
+    }
+}
+
+fn page_detail(detail: ItemDetail, item: &ResultItem) -> Detail {
+    let facts = detail.metadata.into_iter();
+    let facts: Vec<Fact> = facts.map(|row| fact(&row.label, row.value)).collect();
+    let mut shown = Detail {
+        title: item.title.clone(),
+        icon_name: item.icon_name.clone(),
+        facts: ModelRc::new(VecModel::from(facts)),
+        ..Detail::default()
+    };
+    match detail.preview {
+        Preview::Icon => shown.hero = HeroKind::Icon,
+        Preview::Text(text) => {
+            shown.hero = HeroKind::Text;
+            shown.text = text.into();
+        }
+        Preview::Png(png) => {
+            if let Some(image) = RgbaImage::from_png(&png) {
+                shown.hero = HeroKind::Image;
+                shown.has_image = true;
+                shown.image = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                    &image.pixels,
+                    image.width,
+                    image.height,
+                ));
+            }
+        }
+        Preview::Color(rgb) => {
+            shown.hero = HeroKind::Color;
+            shown.color = Color::from_argb_encoded(0xFF00_0000 | rgb);
+        }
+    }
+    shown
+}
+
+/// The row for what a widget found out.
+fn answer(widget: &WidgetDescriptor) -> Option<Command> {
+    let WidgetLayout::SplitPanel {
+        left_value,
+        right_value,
+        ..
+    } = &widget.layout
+    else {
+        return None;
+    };
+    Some(Command {
+        id: ANSWER.to_string(),
+        title: right_value.clone(),
+        subtitle: left_value.clone(),
+        kind: "Answer".to_string(),
+        icon: Some("calculator".to_string()),
+        ..Command::default()
+    })
+}
+
+fn widget_actions() -> Vec<WidgetAction> {
+    WIDGET.with_borrow(|widget| {
+        let Some(widget) = widget else {
+            return Vec::new();
+        };
+        let mut actions = vec![widget.primary_action.clone()];
+        actions.extend(widget.actions.iter().cloned());
+        actions
+    })
+}
+
+/// Everything that can be done with an item. Enter runs the first.
+fn actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
+    if let Some(view) = current_page() {
+        let actions = core.view_actions(&view, &item.id);
+        if !actions.is_empty() {
+            return actions;
+        }
+        let title = if item.kind == "Window" {
+            "Switch to Window"
+        } else {
+            "Open"
+        };
+        let mut actions = vec![action("open", title, "Enter")];
+        actions.extend(path_actions(item));
+        return actions;
+    }
+    if item.id == ANSWER {
+        let widget = widget_actions();
+        let shortcuts = widget.iter().enumerate().map(|(position, widget)| {
+            let shortcut = match position {
+                0 => "Enter",
+                1 => "Ctrl Enter",
+                _ => widget.shortcut.as_deref().unwrap_or_default(),
+            };
+            action(&widget.id, &widget.title, shortcut)
+        });
+        return shortcuts.collect();
+    }
+    if let Some((view, key)) = core.page_of_item(&item.id) {
+        let offered = core.view_actions(&view, &key).into_iter();
+        return offered
+            .map(|offered| PageAction {
+                id: format!("{ON_PAGE}{}", offered.id),
+                ..offered
+            })
+            .collect();
+    }
+    if let Some((view, key)) = core.page_of_user_command(&item.id) {
+        let offered = core.view_actions(&view, &key).into_iter().enumerate();
+        // The first one also knows the words typed after the name.
+        return offered
+            .map(|(position, offered)| PageAction {
+                id: if position == 0 {
+                    "open".to_string()
+                } else {
+                    format!("{ON_PAGE}{}", offered.id)
+                },
+                ..offered
+            })
+            .collect();
+    }
+    let title = match item.kind.as_str() {
+        "Web" => "Search",
+        "System" => "Run",
+        _ => "Open",
+    };
+    let mut actions = vec![action("open", title, "Enter")];
+    if item.kind == "Web" {
+        actions.push(action("copy-path", "Copy Link", "Ctrl Enter"));
+    }
+    actions.extend(path_actions(item));
+    actions
+}
+
+fn path_actions(item: &ResultItem) -> Vec<PageAction> {
+    if !Path::new(item.icon_key.as_str()).is_absolute() || item.kind == "System" {
+        return Vec::new();
+    }
+    let copy = action("copy-path", "Copy Path", "Ctrl Shift C");
+    if item.kind == "App" {
+        vec![
+            action("run-as-administrator", "Run as Administrator", "Ctrl Enter"),
+            action("show-in-folder", "Show in Folder", "Ctrl O"),
+            copy,
+        ]
+    } else {
+        vec![
+            action("show-in-folder", "Show in Folder", "Ctrl Enter"),
+            copy,
+        ]
+    }
+}
+
+impl Palette {
+    /// The core stays on the thread of the event loop, so events from other
+    /// threads bring only the rest.
+    pub fn on_event_loop(
+        window: &LauncherWindow,
+        platform: Arc<dyn PlatformServices>,
+        is_visible: Arc<AtomicBool>,
+    ) -> Option<Self> {
+        Some(Self {
+            window: window.as_weak(),
+            core: CORE_STATE.with_borrow(Clone::clone)?,
+            platform,
+            is_visible,
+        })
+    }
+
+    fn run_nth_action(&self, window: &LauncherWindow, index: usize) {
+        let Some(item) = selected_item(window) else {
+            return;
+        };
+        let actions = actions(&self.core.borrow(), &item);
+        if let Some(action) = actions.get(index) {
+            self.run_action(window, &action.id);
+        }
+    }
+
+    fn run_action(&self, window: &LauncherWindow, id: &str) {
+        let Some(item) = selected_item(window) else {
+            return;
+        };
+        window.set_notice(SharedString::default());
+        if id == "more" {
+            self.open_actions_menu(window);
+            return;
+        }
+        if let Some(view) = current_page() {
+            let has_own_actions = !self.core.borrow().view_actions(&view, &item.id).is_empty();
+            if has_own_actions {
+                self.run_page_action(window, &view, &item.id, id);
+                return;
+            }
+        } else if item.id == ANSWER {
+            self.run_widget_action(window, id);
+            return;
+        } else if let Some(id) = id.strip_prefix(ON_PAGE) {
+            let core = self.core.borrow();
+            let page = core
+                .page_of_item(&item.id)
+                .or_else(|| core.page_of_user_command(&item.id));
+            drop(core);
+            if let Some((view, key)) = page {
+                self.run_page_action(window, &view, &key, id);
+            }
+            return;
+        }
+        let path = Path::new(item.icon_key.as_str());
+        let done = match id {
+            "open" => {
+                self.activate(window, &item.id, &item.title);
+                return;
+            }
+            "run-as-administrator" => {
+                let target = platform::launch_target(&item.id, &item.icon_key);
+                self.platform.launch_as_administrator(target)
+            }
+            "show-in-folder" => self.platform.reveal_in_file_manager(path),
+            "copy-path" => self.platform.set_clipboard_text(&item.icon_key),
+            _ => return,
+        };
+        match done {
+            Ok(()) => self.hide(window),
+            Err(e) => {
+                eprintln!("{id} failed: {e}");
+                window.set_notice(slint::format!("{} was not started.", item.title));
+            }
+        }
+    }
+
+    fn run_widget_action(&self, window: &LauncherWindow, id: &str) {
+        let Some(action) = widget_actions().into_iter().find(|action| action.id == id) else {
+            return;
+        };
+        let done = match &action.target {
+            ActionTarget::CopyToClipboard(text) => self
+                .platform
+                .set_clipboard_text(text)
+                .map_err(|e| e.to_string()),
+            ActionTarget::OpenUrl(url) => self
+                .platform
+                .launch_path(Path::new(url))
+                .map_err(|e| e.to_string()),
+            ActionTarget::RunCommand(id) => {
+                let ran = self.core.borrow().execute_item(id);
+                ran.map(drop).map_err(|e| e.to_string())
+            }
+            other => Err(format!("unsupported action {other:?}")),
+        };
+        if let Err(e) = done {
+            window.set_notice(slint::format!("That did not work: {e}"));
+            return;
+        }
+        let core = self.core.borrow();
+        core.widget_action_ran(&window.get_search_text(), &action);
+        self.hide(window);
+    }
+
+    fn run_page_action(&self, window: &LauncherWindow, view: &ListView, item: &str, id: &str) {
+        let outcome = self.core.borrow().run_view_action(view, item, id);
+        match outcome {
+            Ok(AfterAction::Reload) => {
+                update_in_place(window, &self.core);
+                page::user_commands_changed();
+            }
+            Ok(AfterAction::Edit) => {
+                page::open_form(window, &self.core, view.clone(), Some(item.to_string()));
+            }
+            Ok(AfterAction::Create) => page::open_form(window, &self.core, view.clone(), None),
+            Ok(AfterAction::Search(text)) => {
+                close_pages(window);
+                search_for(window, &self.core, &text);
+            }
+            Ok(after) => self.finish(window, &after),
+            Err(e) => window.set_notice(slint::format!("That did not work: {e}")),
+        }
+    }
+
+    /// Opens what an item stands for, or runs it and closes the palette.
+    pub fn activate(&self, window: &LauncherWindow, id: &str, title: &str) {
+        let page = current_page();
+        if page.is_none() {
+            self.core.borrow().record_use(id);
+            if self.run_host_command(window, id) {
+                return;
+            }
+        }
+        let activation = match page {
+            Some(_) => Activation::Run,
+            None => self.core.borrow().activation(id),
+        };
+        let result = match activation {
+            Activation::Page(view) => return open_page(window, &self.core, view, ""),
+            Activation::PageWith(view, words) => {
+                return open_page(window, &self.core, view, &words);
+            }
+            Activation::Form(view) => return page::open_form(window, &self.core, view, None),
+            Activation::Complete(text) => return search_for(window, &self.core, &text),
+            Activation::Run => match page {
+                Some(view) => {
+                    let ran = self.core.borrow().execute_view_item(&view, id);
+                    ran.map(|()| AfterAction::Close)
+                }
+                None => self.core.borrow().execute_item(id),
+            },
+        };
+        match result {
+            Ok(after) => self.finish(window, &after),
+            Err(e) => self.show_failure(window, id, title, &e.to_string()),
+        }
+    }
+
+    pub fn show_failure(&self, window: &LauncherWindow, id: &str, title: &str, reason: &str) {
+        eprintln!("Failed to open {title}: {reason}");
+        self.core.borrow().forget_use(id);
+        window.set_notice(slint::format!(
+            "{title} could not be opened. It may have been moved or deleted."
+        ));
+    }
+
+    /// Commands that concern the application itself rather than a plugin.
+    fn run_host_command(&self, window: &LauncherWindow, id: &str) -> bool {
+        match id {
+            "lumos.system/settings" => {
+                self.hide(window);
+                open_settings(window);
+            }
+            "lumos.system/quit" => {
+                self.hide(window);
+                let _ = slint::quit_event_loop();
+            }
+            "lumos.applications/reindex-applications" => {
+                self.hide(window);
+                if let Some(runtime) = RUNTIME_STATE.with_borrow(Clone::clone) {
+                    rediscover_applications(&runtime, window);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Closes the palette, then pastes if that is what was asked for.
+    pub fn finish(&self, window: &LauncherWindow, after: &AfterAction) {
+        if *after == AfterAction::Wait {
+            return;
+        }
+        if self.is_visible.load(Ordering::SeqCst) {
+            self.hide(window);
+        }
+        match after {
+            AfterAction::Paste => self.platform.paste_into_active_app(),
+            AfterAction::PasteText(text) => self.platform.paste_text(text),
+            _ => {}
+        }
+    }
+
+    /// A plugin found something, or an action of it has ended.
+    pub fn show_news(&self, window: &LauncherWindow) {
+        let outcomes = self.core.borrow().take_outcomes();
+        for (plugin, outcome) in outcomes {
+            match outcome {
+                Ok(AfterAction::Reload) => {}
+                Ok(after) => self.finish(window, &after),
+                Err(e) => window.set_notice(slint::format!("{plugin}: {e}")),
+            }
+        }
+        let is_awaited = current_page().is_some() || self.core.borrow().is_searching_pages();
+        if is_awaited && !page::is_form_open() {
+            update_in_place(window, &self.core);
+        }
+    }
+
+    /// Runs what this combination stands for, if anything.
+    fn run_shortcut(&self, window: &LauncherWindow, text: &str, shift: bool) -> bool {
+        let results = window.global::<Results>();
+        let digit = if shift { None } else { held_digit(text) };
+        if let Some(number @ 1..=9) = digit {
+            if number as usize <= results.get_items().row_count() {
+                results.invoke_activate(number - 1);
+            }
+            return true;
+        }
+        let Some(item) = selected_item(window) else {
+            return false;
+        };
+        let key = match text {
+            "\n" => "Enter".to_string(),
+            _ => text.to_uppercase(),
+        };
+        let shortcut = format!("Ctrl {}{key}", if shift { "Shift " } else { "" });
+        let actions = actions(&self.core.borrow(), &item);
+        let Some(action) = actions.iter().find(|action| action.shortcut == shortcut) else {
+            return false;
+        };
+        self.run_action(window, &action.id);
+        true
+    }
+
+    fn open_actions_menu(&self, window: &LauncherWindow) {
+        if let Some(item) = selected_item(window) {
+            let actions = actions(&self.core.borrow(), &item);
+            let actions = actions.iter().map(shown_action).collect();
+            open_menu(window, MenuKind::Actions, actions);
+        }
+    }
+
+    fn choose_from_menu(&self, window: &LauncherWindow, id: &str) {
+        let menu = window.get_menu();
+        window.set_menu(MenuKind::Closed);
+        if menu == MenuKind::Actions {
+            self.run_action(window, id);
+            return;
+        }
+        if menu == MenuKind::Filters {
+            choose_filter(window, &self.core, id.parse().unwrap_or(0));
+            return;
+        }
+        match id {
+            "copy-version" => {
+                let version = concat!("Lumos v", env!("CARGO_PKG_VERSION"));
+                if let Err(e) = self.platform.set_clipboard_text(version) {
+                    eprintln!("Failed to copy the version: {e}");
+                }
+                self.hide(window);
+            }
+            _ => {
+                self.run_host_command(window, id);
+            }
+        }
+    }
+
+    /// Space in the empty search box: a letter may follow.
+    fn await_letter(&self, window: &LauncherWindow) -> bool {
+        let core = self.core.borrow();
+        if current_page().is_some() || !core.uses_space_keys() {
+            return false;
+        }
+        let mut keys = core.space_keys();
+        keys.retain(|key| !key.letter.is_empty());
+        if keys.is_empty() {
+            return false;
+        }
+        keys.sort_by(|a, b| a.letter.cmp(&b.letter));
+        let targets: Vec<Action> = keys
+            .into_iter()
+            .map(|key| Action {
+                icon_name: key.command.icon.unwrap_or_default().into(),
+                ..shown_action(&action(
+                    &key.command.id,
+                    &key.command.title,
+                    &key.letter.to_uppercase(),
+                ))
+            })
+            .collect();
+        window.set_space_keys(ModelRc::new(VecModel::from(targets)));
+        window.set_awaits_letter(true);
+        true
+    }
+
+    /// Whether the key was for the list of letters. Others go on as usual, so
+    /// that a search which starts with a space still works.
+    fn follow_letter(&self, window: &LauncherWindow, text: &str) -> bool {
+        use slint::platform::Key;
+        let is = |key: Key| text == SharedString::from(key).as_str();
+        if [Key::Shift, Key::ShiftR, Key::Control, Key::ControlR]
+            .into_iter()
+            .any(is)
+        {
+            return true;
+        }
+        window.set_awaits_letter(false);
+        if text == " " || is(Key::Escape) || is(Key::Backspace) {
+            return true;
+        }
+        let pressed = text.to_uppercase();
+        let target = window
+            .get_space_keys()
+            .iter()
+            .find(|target| target.keys.row_data(0).is_some_and(|key| key == pressed));
+        if let Some(target) = &target {
+            self.open_space_key(window, &target.id);
+        }
+        target.is_some()
+    }
+
+    fn open_space_key(&self, window: &LauncherWindow, id: &str) {
+        window.set_awaits_letter(false);
+        let keys = window.get_space_keys();
+        let title = keys
+            .iter()
+            .find(|key| key.id == id)
+            .map_or_else(SharedString::default, |key| key.title);
+        self.activate(window, id, &title);
+    }
+
+    /// Another window has the focus now.
+    #[cfg(target_os = "windows")]
+    pub fn leave(&self, window: &LauncherWindow) {
+        let was_open = self.is_visible.load(Ordering::SeqCst)
+            && SHOWN_AT.get().is_some_and(|at| at.elapsed() > CLICK_TIME);
+        LEFT_AT.set(was_open.then(Instant::now));
+        self.hide(window);
+    }
+
+    /// Pressing the button takes the focus from the palette, so by the time of
+    /// the click it is closed already. The second click of two comes after a
+    /// palette that was open only for a moment.
+    #[cfg(target_os = "windows")]
+    pub fn toggle_from_tray(&self, window: &LauncherWindow) {
+        let has_closed = LEFT_AT.take().is_some_and(|at| at.elapsed() < CLICK_TIME);
+        if self.is_visible.load(Ordering::SeqCst) {
+            self.hide(window);
+        } else if !has_closed {
+            self.show(window);
+        }
+    }
+
+    pub fn hide(&self, window: &LauncherWindow) {
+        window.set_menu(MenuKind::Closed);
+        window.set_awaits_letter(false);
+        window.set_notice(SharedString::default());
+        #[cfg(target_os = "windows")]
+        if let Ok(handle) = window.window().window_handle().window_handle() {
+            let _ = platform::windows::window::hide_window(handle.as_raw());
+        } else {
+            let _ = window.hide();
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = window.hide();
+        self.is_visible.store(false, Ordering::SeqCst);
+    }
+
+    pub fn show(&self, window: &LauncherWindow) {
+        window.set_menu(MenuKind::Closed);
+        if let Some(settings) = SETTINGS.with_borrow(Clone::clone) {
+            theme::refresh(window, settings.as_ref(), self.platform.as_ref());
+        }
+        // Filling in a form often means going to another window to copy something.
+        if !page::is_form_open() {
+            close_pages(window);
+            window.set_search_text(SharedString::default());
+            update_results(window, &self.core, "");
+        }
+        window.window().request_redraw();
+        window.invoke_enter();
+
+        #[cfg(target_os = "windows")]
+        if let Ok(handle) = window.window().window_handle().window_handle() {
+            let _ = platform::windows::window::show_and_focus_window(handle.as_raw());
+        } else {
+            let _ = window.show();
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = window.show();
+        self.is_visible.store(true, Ordering::SeqCst);
+        SHOWN_AT.set(Some(Instant::now()));
+        // Afterwards, so that nobody waits for the disk.
+        let _ = slint::invoke_from_event_loop(plugins::rescan);
+    }
+}
+
+/// Some keyboards, such as French ones, have digits only with Shift.
+pub fn held_digit(text: &str) -> Option<i32> {
+    #[cfg(target_os = "windows")]
+    if !text.starts_with(|c: char| c.is_ascii_alphanumeric() || c.is_control()) {
+        let (_, held) = platform::windows::hotkey::held_keys();
+        return held?.to_digit(10).map(|digit| digit as i32);
+    }
+    text.parse().ok()
+}
+
+fn open_lumos_menu(window: &LauncherWindow) {
+    let actions = [
+        action("lumos.system/settings", "Settings", "Ctrl ,"),
+        action("copy-version", "Copy Version", ""),
+        action("lumos.system/quit", "Quit Lumos", ""),
+    ];
+    let actions = actions.iter().map(shown_action).collect();
+    open_menu(window, MenuKind::Lumos, actions);
+}
+
+fn open_menu(window: &LauncherWindow, kind: MenuKind, actions: Vec<Action>) {
+    MENU.set(actions);
+    window.set_menu_search(SharedString::default());
+    show_menu_matches(window, "");
+    window.set_menu(kind);
+}
+
+fn show_menu_matches(window: &LauncherWindow, text: &str) {
+    let text = text.trim().to_lowercase();
+    let matches: Vec<Action> = MENU.with_borrow(|actions| {
+        let matching = actions
+            .iter()
+            .filter(|a| a.title.to_lowercase().contains(&text));
+        matching.cloned().collect()
+    });
+    window.set_menu_actions(ModelRc::new(VecModel::from(matches)));
+    window.set_menu_selected(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_titles_at_the_match() {
+        for (title, query, parts) in [
+            ("Microsoft Edge", "ed", ("Microsoft ", "Ed", "ge")),
+            ("Zed", "zed", ("", "Zed", "")),
+            ("Größe ändern", "ä", ("Größe ", "ä", "ndern")),
+            ("Zed", "x", ("Zed", "", "")),
+            ("Zed", "", ("Zed", "", "")),
+            ("İstanbul", "i", ("İstanbul", "", "")),
+        ] {
+            assert_eq!(split_at_match(title, query), parts, "{title} {query}");
+        }
+    }
+}

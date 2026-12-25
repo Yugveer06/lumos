@@ -2,12 +2,13 @@
 //! Resolves `.lnk` shortcuts to target executables to avoid shortcut arrow overlays,
 //! and uses GDI `GetDIBits` with dynamic `BITMAP` sizing for uncropped 32x32/48x48 RGBA icons.
 
+use super::wide;
+use crate::image::{RgbaImage, has_no_opacity};
 use std::ffi::c_void;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, GetDIBits, GetObjectW,
+    DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC,
 };
 use windows_sys::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -76,34 +77,20 @@ struct IShellLinkWVtbl {
     ) -> i32,
 }
 
-#[derive(Debug, Clone)]
-pub struct AppIconRgba {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-pub fn extract_app_icon_rgba(path: &Path) -> Option<AppIconRgba> {
-    // If path is a .lnk shortcut, resolve to target .exe first to strip shortcut arrow overlay
-    let target_path = if path
+/// `size` is what is wanted; a program may only have smaller ones.
+pub fn extract_app_icon(path: &Path, size: i32) -> Option<RgbaImage> {
+    let is_shortcut = path
         .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
-    {
-        resolve_lnk_target(path).unwrap_or_else(|| path.to_path_buf())
-    } else {
-        path.to_path_buf()
-    };
-
-    let hicon = load_hicon_for_path(&target_path).or_else(|| load_hicon_for_path(path))?;
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
+    // The icon of a shortcut itself would come with an arrow.
+    let target = is_shortcut.then(|| resolve_lnk_target(path)).flatten();
+    let hicon = target
+        .and_then(|target| load_hicon_for_path(&target, size))
+        .or_else(|| load_hicon_for_path(path, size))?;
     hicon_to_rgba(hicon)
 }
 
 pub fn resolve_lnk_target(path: &Path) -> Option<PathBuf> {
-    // SAFETY: COM call to instantiate ShellLink object and query IShellLink interface.
-    unsafe { resolve_lnk_com(path) }
-}
-
-unsafe fn resolve_lnk_com(path: &Path) -> Option<PathBuf> {
     const CLSID_SHELLLINK: windows_sys::core::GUID = windows_sys::core::GUID {
         data1: 0x0002_1401,
         data2: 0x0000,
@@ -111,11 +98,7 @@ unsafe fn resolve_lnk_com(path: &Path) -> Option<PathBuf> {
         data4: [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
 
-    let path_wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let path_wide = wide(path);
 
     let _com_guard = ComGuard::new();
     let mut shell_link_ptr: *mut c_void = std::ptr::null_mut();
@@ -211,23 +194,19 @@ unsafe fn read_lnk_target_from_interface(
     }
 }
 
-fn load_hicon_for_path(path: &Path) -> Option<HICON> {
-    let path_wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+fn load_hicon_for_path(path: &Path, size: i32) -> Option<HICON> {
+    let path_wide = wide(path);
 
-    // 1. Try PrivateExtractIconsW (32x32)
+    // 1. Try PrivateExtractIconsW
     let mut extracted_hicon: HICON = std::ptr::null_mut();
     let mut icon_id = 0u32;
-    // SAFETY: Extract 32x32 icon from executable or shortcut file path.
+    // SAFETY: Extract an icon from executable or shortcut file path.
     let res_private = unsafe {
         PrivateExtractIconsW(
             path_wide.as_ptr(),
             0,
-            32,
-            32,
+            size,
+            size,
             &raw mut extracted_hicon,
             &raw mut icon_id,
             1,
@@ -259,139 +238,132 @@ fn load_hicon_for_path(path: &Path) -> Option<HICON> {
     None
 }
 
-fn hicon_to_rgba(hicon: HICON) -> Option<AppIconRgba> {
-    // SAFETY: Query Icon parameters via GetIconInfo. Destroy HICON on finish.
-    let mut icon_info: ICONINFO = unsafe { std::mem::zeroed() };
-    let icon_info_res = unsafe { GetIconInfo(hicon, &raw mut icon_info) };
-
-    if icon_info_res == 0 {
-        // SAFETY: Destroy HICON on failure.
-        unsafe { DestroyIcon(hicon) };
-        return None;
-    }
-
-    let (hbm_target, is_mask_only) = if icon_info.hbmColor.is_null() {
-        (icon_info.hbmMask, true)
-    } else {
-        (icon_info.hbmColor, false)
-    };
-
-    // SAFETY: Query bitmap dimensions via GetObjectW.
-    let mut bm: BITMAP = unsafe { std::mem::zeroed() };
-    let get_obj_res = unsafe {
-        GetObjectW(
-            hbm_target.cast(),
-            std::mem::size_of::<BITMAP>() as i32,
-            (&raw mut bm).cast(),
-        )
-    };
-
-    if get_obj_res == 0 {
-        // SAFETY: Clean up GDI objects and destroy HICON.
-        unsafe {
-            if !icon_info.hbmColor.is_null() {
-                DeleteObject(icon_info.hbmColor.cast());
-            }
-            if !icon_info.hbmMask.is_null() {
-                DeleteObject(icon_info.hbmMask.cast());
-            }
-            DestroyIcon(hicon);
-        }
-        return None;
-    }
-
-    let width = bm.bmWidth as u32;
-    let height = if is_mask_only {
-        (bm.bmHeight / 2) as u32
-    } else {
-        bm.bmHeight as u32
-    };
-
-    if width == 0 || height == 0 {
-        // SAFETY: Clean up GDI objects and destroy HICON.
-        unsafe {
-            if !icon_info.hbmColor.is_null() {
-                DeleteObject(icon_info.hbmColor.cast());
-            }
-            if !icon_info.hbmMask.is_null() {
-                DeleteObject(icon_info.hbmMask.cast());
-            }
-            DestroyIcon(hicon);
-        }
-        return None;
-    }
-
-    // SAFETY: Create compatible DC and extract DIB bits into BGRA buffer.
-    let hdc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
-    let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
-    bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bmi.bmiHeader.biWidth = width as i32;
-    bmi.bmiHeader.biHeight = -(height as i32); // top-down bitmap
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
-
-    let mut bgra_buf = vec![0u8; (width * height * 4) as usize];
-    let success = unsafe {
-        GetDIBits(
-            hdc,
-            hbm_target,
-            0,
-            height,
-            bgra_buf.as_mut_ptr().cast(),
-            &raw mut bmi,
-            DIB_RGB_COLORS,
-        ) != 0
-    };
-
-    // SAFETY: Clean up DC and GDI bitmap handles.
+fn hicon_to_rgba(hicon: HICON) -> Option<RgbaImage> {
+    // SAFETY: Fills in a live ICONINFO, whose bitmaps are ours to delete, and
+    // destroys the icon, which nothing uses afterwards.
     unsafe {
-        DeleteDC(hdc);
-        if !icon_info.hbmColor.is_null() {
-            DeleteObject(icon_info.hbmColor.cast());
-        }
-        if !icon_info.hbmMask.is_null() {
-            DeleteObject(icon_info.hbmMask.cast());
-        }
+        let mut info: ICONINFO = std::mem::zeroed();
+        let has_info = GetIconInfo(hicon, &raw mut info) != 0;
         DestroyIcon(hicon);
+        if !has_info {
+            return None;
+        }
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        let image = read_icon(dc, &info);
+        DeleteDC(dc);
+        for bitmap in [info.hbmColor, info.hbmMask] {
+            if !bitmap.is_null() {
+                DeleteObject(bitmap.cast());
+            }
+        }
+        image
     }
+}
 
-    if !success {
+/// # Safety
+/// The context and the bitmaps must be live.
+unsafe fn read_icon(dc: HDC, info: &ICONINFO) -> Option<RgbaImage> {
+    let is_mask_only = info.hbmColor.is_null();
+    let bitmap = if is_mask_only {
+        info.hbmMask
+    } else {
+        info.hbmColor
+    };
+    // SAFETY: Fills in a live BITMAP of the size passed.
+    let measured = unsafe {
+        let mut measured: BITMAP = std::mem::zeroed();
+        let size = size_of::<BITMAP>() as i32;
+        GetObjectW(bitmap.cast(), size, (&raw mut measured).cast());
+        measured
+    };
+    let width = measured.bmWidth as u32;
+    let height = measured.bmHeight as u32 / if is_mask_only { 2 } else { 1 };
+    if width == 0 || height == 0 {
         return None;
     }
 
-    let mut rgba = vec![0u8; (width * height * 4) as usize];
-    convert_bgra_to_rgba(width, height, &bgra_buf, &mut rgba);
-
-    Some(AppIconRgba {
+    // SAFETY: Both bitmaps are live.
+    let mut pixels = unsafe { read_bitmap(dc, bitmap, width, height) }?;
+    if has_no_opacity(&pixels) {
+        // Icons without opacity say in their mask which pixels stay empty.
+        let mask = (!is_mask_only)
+            // SAFETY: As above.
+            .then(|| unsafe { read_bitmap(dc, info.hbmMask, width, height) })
+            .flatten();
+        apply_mask(&mut pixels, mask.as_deref());
+    }
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(RgbaImage {
         width,
         height,
-        rgba,
+        pixels,
     })
 }
 
-fn convert_bgra_to_rgba(width: u32, height: u32, bgra_buf: &[u8], rgba: &mut [u8]) {
-    let mut has_alpha = false;
-    for i in 0..(width * height) as usize {
-        let b = bgra_buf[i * 4];
-        let g = bgra_buf[i * 4 + 1];
-        let r = bgra_buf[i * 4 + 2];
-        let a = bgra_buf[i * 4 + 3];
-
-        if a > 0 {
-            has_alpha = true;
-        }
-
-        rgba[i * 4] = r;
-        rgba[i * 4 + 1] = g;
-        rgba[i * 4 + 2] = b;
-        rgba[i * 4 + 3] = a;
+/// Pixels that are white in the mask are not drawn.
+fn apply_mask(pixels: &mut [u8], mask: Option<&[u8]>) {
+    for (index, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+        let is_empty = mask.is_some_and(|mask| mask[index * 4] != 0);
+        pixel[3] = if is_empty { 0 } else { 255 };
     }
+}
 
-    // If all alpha values were 0 (common in legacy 32-bit bitmaps with mask), set alpha to 255
-    if !has_alpha {
-        for i in 0..(width * height) as usize {
-            rgba[i * 4 + 3] = 255;
-        }
+/// Rows from the top, each pixel as blue, green, red and opacity.
+///
+/// # Safety
+/// The context and the bitmap must be live.
+unsafe fn read_bitmap(dc: HDC, bitmap: HBITMAP, width: u32, height: u32) -> Option<Vec<u8>> {
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    // SAFETY: The buffer has room for the rows and format the header asks for.
+    let rows = unsafe {
+        let mut format: BITMAPINFO = std::mem::zeroed();
+        format.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        format.bmiHeader.biWidth = width as i32;
+        format.bmiHeader.biHeight = -(height as i32);
+        format.bmiHeader.biPlanes = 1;
+        format.bmiHeader.biBitCount = 32;
+        format.bmiHeader.biCompression = BI_RGB;
+        let buffer = pixels.as_mut_ptr().cast();
+        GetDIBits(
+            dc,
+            bitmap,
+            0,
+            height,
+            buffer,
+            &raw mut format,
+            DIB_RGB_COLORS,
+        )
+    };
+    (rows != 0).then_some(pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::CreateIcon;
+
+    #[test]
+    fn masked_out_pixels_of_an_icon_are_transparent() {
+        // 16 by 16 pixels: the mask leaves only the left half visible.
+        let mask = [0x00u8, 0xFF].repeat(16);
+        let colors = vec![0u8; 16 * 16 * 3];
+        // SAFETY: Both buffers match the size and depth passed.
+        let icon = unsafe {
+            CreateIcon(
+                std::ptr::null_mut(),
+                16,
+                16,
+                1,
+                24,
+                mask.as_ptr(),
+                colors.as_ptr(),
+            )
+        };
+        let image = hicon_to_rgba(icon).unwrap();
+        assert_eq!((image.width, image.height), (16, 16));
+        let row: Vec<u8> = image.pixels[..64].chunks(4).map(|pixel| pixel[3]).collect();
+        assert_eq!(row, [[255; 8], [0; 8]].concat());
     }
 }
