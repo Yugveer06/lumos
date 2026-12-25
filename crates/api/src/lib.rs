@@ -237,6 +237,29 @@ pub trait CommandProvider {
     }
 }
 
+/// What is known about a newer version of Lumos.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UpdateState {
+    /// Nobody has looked yet.
+    Unknown,
+    Checking,
+    /// How many percent of this version have arrived.
+    Downloading(String, u8),
+    /// This version waits to be installed.
+    Ready(String),
+    /// There is no newer version.
+    Current,
+    Failed(String),
+}
+
+pub trait UpdatesApi {
+    fn state(&self) -> UpdateState;
+    /// Starts looking for a newer version, which is downloaded as well.
+    fn check(&self);
+    /// Quits, puts the version that is ready in place and starts it.
+    fn install(&self);
+}
+
 /// Host-level system actions.
 pub trait LauncherSystemApi: Send {
     fn hide_palette(&self);

@@ -172,6 +172,9 @@ fn open(palette: &Palette, window: &LauncherWindow, item_id: Option<&str>) {
         return;
     }
     if let Some((id, Activation::Run)) = &activation {
+        if palette.run_host_command(window, id) {
+            return;
+        }
         let ran = palette.core.borrow().execute_item(id);
         let has_failed = ran.is_err();
         palette.after_run(window, palette.chosen_by_id(id, "This command"), ran);

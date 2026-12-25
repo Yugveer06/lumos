@@ -71,6 +71,13 @@ pub fn prepare(
     HOST.set(Some(Rc::new(host)));
 }
 
+/// Shows what providers have to say, as after an answer of a plugin.
+pub fn tell_news() {
+    if let Some(host) = HOST.with_borrow(Clone::clone) {
+        (host.on_news)();
+    }
+}
+
 fn launch(program: &Path, arguments: &[String]) -> Result<(), String> {
     let mut command = Command::new(program);
     command

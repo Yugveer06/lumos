@@ -1232,7 +1232,7 @@ impl Palette {
     }
 
     /// Commands that concern the application itself rather than a plugin.
-    fn run_host_command(&self, window: &LauncherWindow, id: &str) -> bool {
+    pub fn run_host_command(&self, window: &LauncherWindow, id: &str) -> bool {
         match id {
             "lumos.system/settings" => {
                 self.hide(window);
@@ -1457,6 +1457,7 @@ impl Palette {
         if !page::is_form_open() {
             close_pages(window);
             window.set_search_text(SharedString::default());
+            self.core.borrow().begin_session();
             update_results(window, &self.core, "");
         }
         window.global::<Drawing>().set_is_visible(true);

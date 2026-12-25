@@ -11,4 +11,4 @@ pub mod github;
 pub mod http;
 
 pub use channel::Channel;
-pub use checker::{UpdateChecker, has_newer_stage};
+pub use checker::{UpdateChecker, newer_stage};

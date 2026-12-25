@@ -50,7 +50,7 @@ const READ_BUF_SIZE: usize = 64 * 1024;
 #[cfg(target_os = "windows")]
 pub fn fetch_url(url: &str) -> Result<Vec<u8>, UpdaterError> {
     let mut body = Vec::new();
-    read_body(url, |chunk| {
+    read_body(url, |chunk, _| {
         body.extend_from_slice(chunk);
         Ok(())
     })?;
@@ -61,15 +61,21 @@ pub fn fetch_url(url: &str) -> Result<Vec<u8>, UpdaterError> {
 ///
 /// The response is written in fixed-size chunks so that large downloads
 /// (release archives) never allocate the whole payload in RAM; the shared
-/// `MAX_RESPONSE_BYTES` cap still applies.
+/// `MAX_RESPONSE_BYTES` cap still applies. `on_progress` gets how
+/// many percent have arrived.
 #[cfg(target_os = "windows")]
-pub fn download_to_file(url: &str, dest: &Path) -> Result<Output<Sha256>, UpdaterError> {
+pub fn download_to_file(
+    url: &str,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(u8),
+) -> Result<Output<Sha256>, UpdaterError> {
     use std::io::Write;
 
     let mut file = fs::File::create(dest)?;
     let mut hasher = Sha256::new();
-    read_body(url, |chunk| {
+    read_body(url, |chunk, percent| {
         hasher.update(chunk);
+        on_progress(percent);
         Ok(file.write_all(chunk)?)
     })?;
     Ok(hasher.finalize())
@@ -134,13 +140,15 @@ fn query_content_length(request: *mut std::ffi::c_void) -> Option<u64> {
     Some(length)
 }
 
-/// Sends a GET and passes on the body, which is an error if it is cut short.
+/// Sends a GET and passes on the body, which is an error if it is cut short,
+/// together with how many percent have arrived, which stays 0 if the server
+/// does not say how long it is.
 ///
 /// `WinHTTP` follows redirects itself, but never from HTTPS to HTTP.
 #[cfg(target_os = "windows")]
 fn read_body(
     url: &str,
-    mut on_chunk: impl FnMut(&[u8]) -> Result<(), UpdaterError>,
+    mut on_chunk: impl FnMut(&[u8], u8) -> Result<(), UpdaterError>,
 ) -> Result<(), UpdaterError> {
     use windows_sys::Win32::Networking::WinHttp::WinHttpReadData;
 
@@ -174,7 +182,8 @@ fn read_body(
         if total > MAX_RESPONSE_BYTES {
             return Err(too_long());
         }
-        on_chunk(&buf[..bytes_read as usize])?;
+        let percent = length.map_or(0, |length| (total * 100 / length.max(1)).min(100) as u8);
+        on_chunk(&buf[..bytes_read as usize], percent)?;
     }
     // A connection that closes early ends the body without any error.
     match length {
@@ -341,7 +350,11 @@ pub fn fetch_url(_url: &str) -> Result<Vec<u8>, UpdaterError> {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn download_to_file(_url: &str, _dest: &Path) -> Result<Output<Sha256>, UpdaterError> {
+pub fn download_to_file(
+    _url: &str,
+    _dest: &Path,
+    _on_progress: &mut dyn FnMut(u8),
+) -> Result<Output<Sha256>, UpdaterError> {
     Err(UpdaterError::System(
         "Auto-update HTTP client is currently only supported on Windows".into(),
     ))
@@ -392,6 +405,17 @@ mod tests {
         let redirect = answer("302 Found\r\nLocation: /elsewhere", 0, "");
         let url = serve(vec![redirect, answer("200 OK", 5, "hello")]);
         assert_eq!(fetch_url(&url).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn a_download_says_how_far_it_is() {
+        let file = std::env::temp_dir().join(format!("lumos-download-{}", std::process::id()));
+        let url = serve(vec![answer("200 OK", 5, "hello")]);
+        let mut percents = Vec::new();
+        download_to_file(&url, &file, &mut |percent| percents.push(percent)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"hello");
+        fs::remove_file(&file).unwrap();
+        assert_eq!(percents.last(), Some(&100));
     }
 
     #[test]

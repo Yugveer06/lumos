@@ -16,6 +16,7 @@ mod plugins;
 mod progress;
 mod settings_window;
 mod theme;
+mod updates;
 
 use api::SettingsApi;
 use hotkeys::Hotkeys;
@@ -31,6 +32,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Sender, channel};
+use updates::Updates;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::collections::HashMap;
@@ -43,6 +45,7 @@ thread_local! {
     static ICON_TX: RefCell<Option<Sender<IconRequest>>> = const { RefCell::new(None) };
     static HOTKEYS: RefCell<Option<Rc<Hotkeys>>> = const { RefCell::new(None) };
     static SETTINGS: RefCell<Option<Arc<dyn SettingsApi>>> = const { RefCell::new(None) };
+    static UPDATES: RefCell<Option<Rc<Updates>>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static TRAY_ICON: RefCell<Option<platform::windows::tray::SystemTrayIcon>> = const { RefCell::new(None) };
 }
@@ -165,6 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clipboard_history = Arc::new(ClipboardHistory::open(storage.clone()));
     let settings: Arc<dyn SettingsApi> =
         Arc::new(SettingsFile::open(&data_folder().join("settings.toml")));
+    let updates = Rc::new(Updates::start());
     let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
         applications: runtime.clone(),
         file_search: runtime.clone(),
@@ -175,6 +179,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         exchange_rates: rates.clone(),
         clipboard_history: clipboard_history.clone(),
         settings: settings.clone(),
+        updates: updates.clone(),
         plugins_folder: plugins::folder(),
         check_permissions: plugins::check_permissions,
     })));
@@ -186,6 +191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         calculator.is_enabled() && calculator.boolean("update_exchange_rates")
     });
     CORE_STATE.set(Some(core.clone()));
+    UPDATES.set(Some(updates));
     RUNTIME_STATE.set(Some(runtime.clone()));
 
     // A new window must not take the focus from what the user is doing; those
@@ -204,7 +210,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let is_visible = Arc::new(AtomicBool::new(false));
 
     init_icon_worker(&window);
-    init_updater();
 
     SETTINGS.set(Some(settings.clone()));
     theme::refresh(&window, settings.as_ref(), platform.as_ref());
@@ -227,7 +232,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::run_event_loop_until_quit()?;
     #[cfg(target_os = "windows")]
     TRAY_ICON.take();
-    check_and_spawn_updater_helper_on_exit();
+    updates::install_on_exit();
     Ok(())
 }
 
@@ -282,11 +287,12 @@ fn set_tray_icon(window: &LauncherWindow, shown: bool) {
 fn set_tray_icon(_window: &LauncherWindow, _shown: bool) {}
 
 fn open_settings(window: &LauncherWindow) {
-    let (Some(core), Some(runtime), Some(hotkeys), Some(settings)) = (
+    let (Some(core), Some(runtime), Some(hotkeys), Some(settings), Some(updates)) = (
         CORE_STATE.with_borrow(Clone::clone),
         RUNTIME_STATE.with_borrow(Clone::clone),
         HOTKEYS.with_borrow(Clone::clone),
         SETTINGS.with_borrow(Clone::clone),
+        UPDATES.with_borrow(Clone::clone),
     ) else {
         return;
     };
@@ -294,6 +300,7 @@ fn open_settings(window: &LauncherWindow) {
     let themed = window.as_weak();
     let platform = runtime.platform_services().clone();
     let opened = settings_window::open(move || settings_window::Host {
+        updates,
         core: core.clone(),
         runtime: runtime.clone(),
         settings,
@@ -314,87 +321,6 @@ fn open_settings(window: &LauncherWindow) {
     if let Err(e) = opened {
         eprintln!("Failed to open settings: {e}");
     }
-}
-
-/// Asks GitHub on a background thread; `on_done` runs on the UI thread.
-fn check_for_updates(on_done: impl FnOnce(String) + Send + 'static) {
-    std::thread::spawn(move || {
-        let version = env!("CARGO_PKG_VERSION");
-        let channel = updater::Channel::for_version(version);
-        let result = match updater::UpdateChecker::new(channel, version) {
-            Ok(checker) => match checker.check_for_updates() {
-                Ok(Some(release)) => format!("Update available: {}", release.tag_name),
-                Ok(None) => format!("Lumos v{version} is up to date"),
-                Err(e) => format!("Update check error: {e}"),
-            },
-            Err(e) => format!("Init error: {e}"),
-        };
-        let _ = slint::invoke_from_event_loop(move || on_done(result));
-    });
-}
-
-fn init_updater() {
-    std::thread::spawn(move || {
-        let channel = updater::Channel::for_version(env!("CARGO_PKG_VERSION"));
-        let version = env!("CARGO_PKG_VERSION");
-
-        let Ok(checker) = updater::UpdateChecker::new(channel, version) else {
-            eprintln!("[updater] Failed to initialize update checker");
-            return;
-        };
-
-        // Check immediately at launch (Zed-style), then on the poll interval.
-        loop {
-            match checker.check_for_updates() {
-                Ok(Some(release)) => {
-                    println!("[updater] Found new update: {}", release.tag_name);
-                    match checker.download_and_stage(&release, &updates_folder()) {
-                        Ok(staged) => {
-                            println!("[updater] Update staged to {}", staged.display());
-                        }
-                        Err(e) => eprintln!("[updater] Staging update failed: {e}"),
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("[updater] Check for updates failed: {e}"),
-            }
-            std::thread::sleep(std::time::Duration::from_secs(channel.poll_interval_secs()));
-        }
-    });
-}
-
-fn updates_folder() -> PathBuf {
-    data_folder().join("updates")
-}
-
-fn check_and_spawn_updater_helper_on_exit() {
-    let Ok(exe_path) = std::env::current_exe() else {
-        return;
-    };
-    let Some(target_dir) = exe_path.parent() else {
-        return;
-    };
-    let staged_dir = updates_folder().join("install");
-    if !updater::has_newer_stage(&staged_dir, env!("CARGO_PKG_VERSION")) {
-        return;
-    }
-
-    let helper_bin = target_dir.join("auto-update-helper.exe");
-    if !helper_bin.is_file() {
-        return;
-    }
-
-    let pid = std::process::id();
-    println!("[updater] Spawning auto-update-helper.exe for swap...");
-    let _ = std::process::Command::new(helper_bin)
-        .arg("--target-dir")
-        .arg(target_dir)
-        .arg("--staged-dir")
-        .arg(&staged_dir)
-        .arg("--parent-pid")
-        .arg(pid.to_string())
-        .arg("--launch")
-        .spawn();
 }
 
 /// Crawling the Start Menu and resolving shortcuts is too slow for the UI
