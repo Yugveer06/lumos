@@ -1,10 +1,10 @@
 //! What the letters after Space open.
 import { LumosTheme } from "../tokens.slint";
-import { Caption, Keys } from "Controls.slint";
+import { Caption, Keys, MenuSurface } from "Controls.slint";
 import { KindIcon } from "Icons.slint";
 import { Action } from "Results.slint";
 
-export component SpaceKeys inherits Rectangle {
+export component SpaceKeys inherits MenuSurface {
     in property <[Action]> targets;
     callback chosen(string);
 
@@ -13,26 +13,9 @@ export component SpaceKeys inherits Rectangle {
     property <length> column-width: 236px;
     property <length> row-height: 28px;
 
-    property <float> shown: 0;
-    init => { root.shown = 1; }
-    animate shown {
-        duration: LumosTheme.quick;
-        easing: ease-out;
-    }
-    opacity: root.shown;
-
+    appears-in: LumosTheme.quick;
     width: root.columns * root.column-width + 12px;
     height: root.rows * root.row-height + 32px;
-    border-radius: LumosTheme.radius + 2px;
-    border-width: 1px;
-    border-color: LumosTheme.line;
-    background: LumosTheme.menu;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: #00000080;
-
-    // Keeps clicks beside the rows from closing it.
-    TouchArea { }
 
     Caption {
         x: 14px;

@@ -6,7 +6,8 @@ mod pinned;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
+use crate::plugins::user_items::action;
 use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, BrowserApi, ClipboardApi, ClipboardContent, Command, CommandProvider,
@@ -16,8 +17,6 @@ pub use history::ClipboardHistory;
 use history::{Entry, Kind};
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
-
-pub const MANIFEST_TOML: &str = include_str!("clipboard/plugin.toml");
 
 const FILTERS: [(&str, &str); 6] = [
     ("Everything", "clipboard"),
@@ -30,10 +29,9 @@ const FILTERS: [(&str, &str); 6] = [
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_PREVIEW_CHARS: usize = 5000;
 
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded clipboard/plugin.toml is invalid")
+    builtin_manifest(include_str!("clipboard/plugin.toml"))
 }
 
 /// Applies the user's settings to everything the host sees being copied.
@@ -110,14 +108,6 @@ impl CommandProvider for ClipboardPlugin {
         "Clipboard"
     }
 
-    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
-    }
-
     fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
         FILTERS
             .map(|(title, icon)| PageFilter::new(title, icon))
@@ -166,11 +156,6 @@ impl CommandProvider for ClipboardPlugin {
     fn view_actions(&self, _command_id: &str, item_id: &str) -> Vec<PageAction> {
         let Some(entry) = self.entry(item_id) else {
             return Vec::new();
-        };
-        let action = |id: &str, title: &str, shortcut: &str| PageAction {
-            id: id.to_string(),
-            title: title.to_string(),
-            shortcut: shortcut.to_string(),
         };
         let mut actions = vec![
             action("paste", "Paste", "Enter"),
@@ -329,23 +314,12 @@ fn readable_size(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::MemoryClipboard;
+    use crate::test_support::{MemoryBrowser, MemoryClipboard};
     use api::ClipboardImage;
-    use std::cell::RefCell;
-
-    #[derive(Default)]
-    struct Browser(RefCell<Vec<String>>);
-    impl BrowserApi for Browser {
-        fn open_url(&self, url: &str) -> Result<(), ApiError> {
-            self.0.borrow_mut().push(url.to_string());
-            Ok(())
-        }
-    }
-
     struct Page {
         plugin: ClipboardPlugin,
         clipboard: Rc<MemoryClipboard>,
-        browser: Rc<Browser>,
+        browser: Rc<MemoryBrowser>,
     }
 
     fn page(contents: &[ClipboardContent]) -> Page {
@@ -355,7 +329,7 @@ mod tests {
             history.record(content.clone(), source, ZonedDateTime::now(), 200);
         }
         let clipboard = Rc::new(MemoryClipboard::default());
-        let browser = Rc::new(Browser::default());
+        let browser = Rc::new(MemoryBrowser::default());
         Page {
             plugin: ClipboardPlugin::new(history, clipboard.clone(), browser.clone()),
             clipboard,

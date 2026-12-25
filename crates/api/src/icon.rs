@@ -13,232 +13,112 @@ pub enum ImageFormat {
     Svg,
 }
 
-/// Curated built-in icon identifiers (Lucide subset).
-///
-/// Serialized by stable kebab-case name, never discriminant, and
-/// `#[non_exhaustive]` so newer SDKs can add icons without breaking older
-/// plugins (host renders placeholder for unknown variants).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[non_exhaustive]
-#[serde(rename_all = "kebab-case")]
-pub enum Icon {
-    Search,
-    Settings,
-    Play,
-    Pause,
-    Github,
-    Terminal,
-    File,
-    Folder,
-    Globe,
-    Calculator,
-    Clipboard,
-    Clock,
-    Star,
-    Trash,
-    Download,
-    Upload,
-    Check,
-    X,
-    Plus,
-    Minus,
-    ArrowUp,
-    ArrowDown,
-    ArrowLeft,
-    ArrowRight,
-    Home,
-    Mail,
-    Bell,
-    Zap,
-    Package,
-    Wifi,
-    Monitor,
-    Keyboard,
-    Camera,
-    Image,
-    Link,
-    MapPin,
-    Lock,
-    Eye,
-    Heart,
-    App,
-    Archive,
-    Audio,
-    Code,
-    Color,
-    Command,
-    Emoji,
-    FileSearch,
-    Pdf,
-    Puzzle,
-    Sheet,
-    Slides,
-    Snippet,
-    Sort,
-    TextFile,
-    Video,
-    Web,
-    Window,
-    #[doc(hidden)]
-    Unknown,
-}
-
-impl Icon {
-    /// Look up an icon variant by its kebab-case string name.
-    #[must_use]
-    pub fn from_kebab_case(name: &str) -> Option<Self> {
-        Some(match name {
-            "search" => Self::Search,
-            "settings" => Self::Settings,
-            "play" => Self::Play,
-            "pause" => Self::Pause,
-            "github" => Self::Github,
-            "terminal" => Self::Terminal,
-            "file" => Self::File,
-            "folder" => Self::Folder,
-            "globe" => Self::Globe,
-            "calculator" => Self::Calculator,
-            "clipboard" => Self::Clipboard,
-            "clock" => Self::Clock,
-            "star" => Self::Star,
-            "trash" => Self::Trash,
-            "download" => Self::Download,
-            "upload" => Self::Upload,
-            "check" => Self::Check,
-            "x" => Self::X,
-            "plus" => Self::Plus,
-            "minus" => Self::Minus,
-            "arrow-up" => Self::ArrowUp,
-            "arrow-down" => Self::ArrowDown,
-            "arrow-left" => Self::ArrowLeft,
-            "arrow-right" => Self::ArrowRight,
-            "home" => Self::Home,
-            "mail" => Self::Mail,
-            "bell" => Self::Bell,
-            "zap" => Self::Zap,
-            "package" => Self::Package,
-            "wifi" => Self::Wifi,
-            "monitor" => Self::Monitor,
-            "keyboard" => Self::Keyboard,
-            "camera" => Self::Camera,
-            "image" => Self::Image,
-            "link" => Self::Link,
-            "map-pin" => Self::MapPin,
-            "lock" => Self::Lock,
-            "eye" => Self::Eye,
-            "heart" => Self::Heart,
-            "app" => Self::App,
-            "archive" => Self::Archive,
-            "audio" => Self::Audio,
-            "code" => Self::Code,
-            "color" => Self::Color,
-            "command" => Self::Command,
-            "emoji" => Self::Emoji,
-            "file-search" => Self::FileSearch,
-            "pdf" => Self::Pdf,
-            "puzzle" => Self::Puzzle,
-            "sheet" => Self::Sheet,
-            "slides" => Self::Slides,
-            "snippet" => Self::Snippet,
-            "sort" => Self::Sort,
-            "text-file" => Self::TextFile,
-            "video" => Self::Video,
-            "web" => Self::Web,
-            "window" => Self::Window,
-            "unknown" => Self::Unknown,
-            _ => return None,
-        })
-    }
-
-    /// The serde `kebab-case` representation for one icon.
-    #[must_use]
-    pub const fn serialized_name(self) -> &'static str {
-        match self {
-            Self::Search => "search",
-            Self::Settings => "settings",
-            Self::Play => "play",
-            Self::Pause => "pause",
-            Self::Github => "github",
-            Self::Terminal => "terminal",
-            Self::File => "file",
-            Self::Folder => "folder",
-            Self::Globe => "globe",
-            Self::Calculator => "calculator",
-            Self::Clipboard => "clipboard",
-            Self::Clock => "clock",
-            Self::Star => "star",
-            Self::Trash => "trash",
-            Self::Download => "download",
-            Self::Upload => "upload",
-            Self::Check => "check",
-            Self::X => "x",
-            Self::Plus => "plus",
-            Self::Minus => "minus",
-            Self::ArrowUp => "arrow-up",
-            Self::ArrowDown => "arrow-down",
-            Self::ArrowLeft => "arrow-left",
-            Self::ArrowRight => "arrow-right",
-            Self::Home => "home",
-            Self::Mail => "mail",
-            Self::Bell => "bell",
-            Self::Zap => "zap",
-            Self::Package => "package",
-            Self::Wifi => "wifi",
-            Self::Monitor => "monitor",
-            Self::Keyboard => "keyboard",
-            Self::Camera => "camera",
-            Self::Image => "image",
-            Self::Link => "link",
-            Self::MapPin => "map-pin",
-            Self::Lock => "lock",
-            Self::Eye => "eye",
-            Self::Heart => "heart",
-            Self::App => "app",
-            Self::Archive => "archive",
-            Self::Audio => "audio",
-            Self::Code => "code",
-            Self::Color => "color",
-            Self::Command => "command",
-            Self::Emoji => "emoji",
-            Self::FileSearch => "file-search",
-            Self::Pdf => "pdf",
-            Self::Puzzle => "puzzle",
-            Self::Sheet => "sheet",
-            Self::Slides => "slides",
-            Self::Snippet => "snippet",
-            Self::Sort => "sort",
-            Self::TextFile => "text-file",
-            Self::Video => "video",
-            Self::Web => "web",
-            Self::Window => "window",
-            Self::Unknown => "unknown",
+macro_rules! icons {
+    ($($variant:ident => $name:literal,)*) => {
+        /// Curated built-in icon identifiers (Lucide subset).
+        ///
+        /// Serialized by stable kebab-case name, never discriminant, and
+        /// `#[non_exhaustive]` so newer SDKs can add icons without breaking older
+        /// plugins (host renders placeholder for unknown variants).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+        #[non_exhaustive]
+        pub enum Icon {
+            $(#[serde(rename = $name)] $variant,)*
+            #[doc(hidden)]
+            #[serde(rename = "unknown")]
+            Unknown,
         }
-    }
+
+        impl Icon {
+            /// Every icon that has a drawing.
+            pub const ALL: &[Self] = &[$(Self::$variant),*];
+
+            /// Look up an icon variant by its kebab-case string name.
+            #[must_use]
+            pub fn from_kebab_case(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$variant),)*
+                    "unknown" => Some(Self::Unknown),
+                    _ => None,
+                }
+            }
+
+            /// The serde `kebab-case` representation for one icon.
+            #[must_use]
+            pub const fn serialized_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                    Self::Unknown => "unknown",
+                }
+            }
+        }
+    };
 }
 
-struct IconVisitor;
-
-impl serde::de::Visitor<'_> for IconVisitor {
-    type Value = Icon;
-
-    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-        formatter.write_str("a kebab-case icon name")
-    }
-
-    fn visit_str<E>(self, value: &str) -> Result<Icon, E>
-    where
-        E: serde::de::Error,
-    {
-        Ok(Icon::from_kebab_case(value).unwrap_or(Icon::Unknown))
-    }
+icons! {
+    Search => "search",
+    Settings => "settings",
+    Play => "play",
+    Pause => "pause",
+    Github => "github",
+    Terminal => "terminal",
+    File => "file",
+    Folder => "folder",
+    Globe => "globe",
+    Calculator => "calculator",
+    Clipboard => "clipboard",
+    Clock => "clock",
+    Star => "star",
+    Trash => "trash",
+    Download => "download",
+    Upload => "upload",
+    Check => "check",
+    X => "x",
+    Plus => "plus",
+    Minus => "minus",
+    ArrowUp => "arrow-up",
+    ArrowDown => "arrow-down",
+    ArrowLeft => "arrow-left",
+    ArrowRight => "arrow-right",
+    Home => "home",
+    Mail => "mail",
+    Bell => "bell",
+    Zap => "zap",
+    Package => "package",
+    Wifi => "wifi",
+    Monitor => "monitor",
+    Keyboard => "keyboard",
+    Camera => "camera",
+    Image => "image",
+    Link => "link",
+    MapPin => "map-pin",
+    Lock => "lock",
+    Eye => "eye",
+    Heart => "heart",
+    App => "app",
+    Archive => "archive",
+    Audio => "audio",
+    Code => "code",
+    Color => "color",
+    Command => "command",
+    Emoji => "emoji",
+    FileSearch => "file-search",
+    Pdf => "pdf",
+    Puzzle => "puzzle",
+    Sheet => "sheet",
+    Slides => "slides",
+    Snippet => "snippet",
+    Sort => "sort",
+    TextFile => "text-file",
+    Video => "video",
+    Web => "web",
+    Window => "window",
 }
 
 impl<'de> Deserialize<'de> for Icon {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        deserializer.deserialize_str(IconVisitor)
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Ok(Self::from_kebab_case(&name).unwrap_or(Self::Unknown))
     }
 }
 
@@ -299,10 +179,7 @@ impl<'de> Deserialize<'de> for IconSource {
                 if is_path {
                     Self::BundledFile(name)
                 } else {
-                    match Icon::from_kebab_case(&name) {
-                        Some(icon) => Self::Builtin(icon),
-                        None => Self::Builtin(Icon::Unknown),
-                    }
+                    Self::Builtin(Icon::from_kebab_case(&name).unwrap_or(Icon::Unknown))
                 }
             }
             Repr::Tagged(tagged) => match tagged {
@@ -315,11 +192,6 @@ impl<'de> Deserialize<'de> for IconSource {
 }
 
 impl IconSource {
-    #[must_use]
-    pub fn builtin(icon: Icon) -> Self {
-        Self::Builtin(icon)
-    }
-
     /// The name results use for this icon, if Lumos has it.
     #[must_use]
     pub fn name(&self) -> Option<&'static str> {
@@ -341,15 +213,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_icon_deserialization_known_and_unknown() {
-        let icon: Icon = serde_json::from_str("\"package\"").unwrap();
-        assert_eq!(icon, Icon::Package);
-
+    fn names_from_newer_versions_are_unknown() {
         let icon_unknown: Icon = serde_json::from_str("\"nonexistent-icon\"").unwrap();
         assert_eq!(icon_unknown, Icon::Unknown);
-
-        let icon_explicit_unknown: Icon = serde_json::from_str("\"unknown\"").unwrap();
-        assert_eq!(icon_explicit_unknown, Icon::Unknown);
     }
 
     #[test]
@@ -383,70 +249,7 @@ mod tests {
 
     #[test]
     fn icon_serde_matches_serialized_name() {
-        // `serialized_name` duplicates the derived `Serialize` output by design
-        // (custom `Deserialize` needs the table anyway). This test pins them
-        // together so a new variant cannot drift.
-        let all = [
-            Icon::Search,
-            Icon::Settings,
-            Icon::Play,
-            Icon::Pause,
-            Icon::Github,
-            Icon::Terminal,
-            Icon::File,
-            Icon::Folder,
-            Icon::Globe,
-            Icon::Calculator,
-            Icon::Clipboard,
-            Icon::Clock,
-            Icon::Star,
-            Icon::Trash,
-            Icon::Download,
-            Icon::Upload,
-            Icon::Check,
-            Icon::X,
-            Icon::Plus,
-            Icon::Minus,
-            Icon::ArrowUp,
-            Icon::ArrowDown,
-            Icon::ArrowLeft,
-            Icon::ArrowRight,
-            Icon::Home,
-            Icon::Mail,
-            Icon::Bell,
-            Icon::Zap,
-            Icon::Package,
-            Icon::Wifi,
-            Icon::Monitor,
-            Icon::Keyboard,
-            Icon::Camera,
-            Icon::Image,
-            Icon::Link,
-            Icon::MapPin,
-            Icon::Lock,
-            Icon::Eye,
-            Icon::Heart,
-            Icon::App,
-            Icon::Archive,
-            Icon::Audio,
-            Icon::Code,
-            Icon::Color,
-            Icon::Command,
-            Icon::Emoji,
-            Icon::FileSearch,
-            Icon::Pdf,
-            Icon::Puzzle,
-            Icon::Sheet,
-            Icon::Slides,
-            Icon::Snippet,
-            Icon::Sort,
-            Icon::TextFile,
-            Icon::Video,
-            Icon::Web,
-            Icon::Window,
-            Icon::Unknown,
-        ];
-        for icon in all {
+        for &icon in Icon::ALL {
             let name = icon.serialized_name();
             assert_eq!(Icon::from_kebab_case(name), Some(icon));
             let json = serde_json::to_string(&icon).unwrap();

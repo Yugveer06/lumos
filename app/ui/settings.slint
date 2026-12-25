@@ -2,7 +2,7 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
 import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
-import { Selectable, KeyFocus, FocusKeeper, Entrance, Line, Heading, Keys } from "components/Controls.slint";
+import { Selectable, KeyFocus, FocusKeeper, Entrance, Line, Heading, Keys, Hint } from "components/Controls.slint";
 import { Results, ResultList, Action } from "components/Results.slint";
 import { SearchBar } from "components/Input.slint";
 import { Popover } from "components/Popover.slint";
@@ -122,6 +122,30 @@ component Push inherits Rectangle {
     focus := KeyFocus { clicked => { root.clicked(); } }
 }
 
+// Goes through choices with the arrow keys, or on with Enter and Space.
+component ChoiceFocus inherits FocusScope {
+    in property <int> count;
+    in property <int> current;
+    callback chosen(int);
+
+    focus-on-click: false;
+    changed has-focus => {
+        if (self.has-focus) {
+            FocusKeeper.focused(self.absolute-position.y, self.height);
+        }
+    }
+    key-pressed(event) => {
+        if (event.text == Key.RightArrow || event.text == " " || event.text == Key.Return) {
+            root.chosen(mod(root.current + 1, root.count));
+            return accept;
+        } else if (event.text == Key.LeftArrow) {
+            root.chosen(mod(root.current + root.count - 1, root.count));
+            return accept;
+        }
+        reject
+    }
+}
+
 // A few choices side by side.
 component Segments inherits Rectangle {
     in property <[string]> options;
@@ -152,23 +176,10 @@ component Segments inherits Rectangle {
         }
     }
 
-    focus := FocusScope {
-        focus-on-click: false;
-        changed has-focus => {
-            if (self.has-focus) {
-                FocusKeeper.focused(self.absolute-position.y, self.height);
-            }
-        }
-        key-pressed(event) => {
-            if (event.text == Key.RightArrow || event.text == " " || event.text == Key.Return) {
-                root.chosen(mod(root.current + 1, root.options.length));
-                return accept;
-            } else if (event.text == Key.LeftArrow) {
-                root.chosen(mod(root.current + root.options.length - 1, root.options.length));
-                return accept;
-            }
-            reject
-        }
+    focus := ChoiceFocus {
+        count: root.options.length;
+        current: root.current;
+        chosen(index) => { root.chosen(index); }
     }
 }
 
@@ -274,24 +285,10 @@ component Dropdown inherits Rectangle {
     border-color: LumosTheme.text;
 
     touch := TouchArea { clicked => { popup.show(); } }
-    focus := FocusScope {
-        focus-on-click: false;
-        changed has-focus => {
-            if (self.has-focus) {
-                FocusKeeper.focused(self.absolute-position.y, self.height);
-            }
-        }
-        key-pressed(event) => {
-            let current = root.current;
-            if (event.text == Key.RightArrow || event.text == " " || event.text == Key.Return) {
-                root.chosen(mod(current + 1, root.options.length));
-                return accept;
-            } else if (event.text == Key.LeftArrow) {
-                root.chosen(mod(current + root.options.length - 1, root.options.length));
-                return accept;
-            }
-            reject
-        }
+    focus := ChoiceFocus {
+        count: root.options.length;
+        current: root.current;
+        chosen(index) => { root.chosen(index); }
     }
 
     popup := PopupWindow {
@@ -558,6 +555,12 @@ component RowView inherits VerticalLayout {
             is-chosen: index == root.data.option;
             clicked => { root.chosen(index); }
         }
+        if root.data.error != "": Text {
+            text: root.data.error;
+            font-size: LumosTheme.small;
+            color: LumosTheme.error;
+            wrap: word-wrap;
+        }
     }
 
     if root.data.kind == SettingKind.heading: Text {
@@ -754,21 +757,6 @@ component RowView inherits VerticalLayout {
     }
 }
 
-component Hint inherits HorizontalLayout {
-    in property <string> text;
-    in property <[string]> keys;
-    callback clicked();
-    spacing: 7px;
-    Text {
-        text: root.text;
-        font-size: LumosTheme.small;
-        color: LumosTheme.text-secondary;
-        vertical-alignment: center;
-        TouchArea { clicked => { root.clicked(); } }
-    }
-    Keys { keys: root.keys; }
-}
-
 export { Controls }
 
 export component SettingsWindow inherits Window {
@@ -844,9 +832,6 @@ export component SettingsWindow inherits Window {
     out property <length> title-height: 30px;
     out property <length> title-buttons-width: 120px;
 
-    public function focus-search() { search.focus-search(); }
-    public function move-cursor-to-end() { search.move-cursor-to-end(); }
-
     changed are-filters-open => {
         Results.interactive = !root.are-filters-open;
         if (!root.are-filters-open) {
@@ -859,12 +844,6 @@ export component SettingsWindow inherits Window {
         // What is being typed into the pane is stored when it loses the focus.
         search.focus-search();
         root.selection-changed();
-    }
-
-    function move(delta: int, wraps: bool) {
-        let last = max(Results.items.length - 1, 0);
-        let target = Results.selected + delta;
-        Results.selected = wraps && target < 0 ? last : wraps && target > last ? 0 : clamp(target, 0, last);
     }
 
     property <int> focus-changes: FocusKeeper.changes;
@@ -955,7 +934,7 @@ export component SettingsWindow inherits Window {
                 leaves-with-tab: true;
                 edited(text) => { root.search-changed(text); }
                 accepted => { root.accepted(); }
-                moved(delta, wraps) => { root.move(delta, wraps); }
+                moved(delta, wraps) => { Results.move(delta, wraps); }
                 escaped => {
                     if (root.filter-name != "") {
                         root.filter-left();

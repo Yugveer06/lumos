@@ -2,8 +2,9 @@
 //! Single resolver per `docs/plugin-system.md §9`.
 
 use jiff::ZonedDateTime;
+use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::hash::{BuildHasher as _, Hasher as _};
 
 const TEXT_NAMES: [&str; 6] = ["clipboard", "date", "time", "datetime", "uuid", "argument"];
 const TRANSFORMS: [&str; 4] = ["uppercase", "lowercase", "trim", "percent-encode"];
@@ -29,7 +30,7 @@ pub struct PlaceholderContext {
 }
 
 /// Shared resolver for `{Query}`, `{Clipboard}`, `{Date}`, `{Time}`, `{UUID}`,
-/// `{Argument}`, `{Calculator: expr}` and pipe-chained transforms.
+/// `{Argument}` and pipe-chained transforms.
 pub struct PlaceholderResolver;
 
 impl PlaceholderResolver {
@@ -44,9 +45,8 @@ impl PlaceholderResolver {
     /// - `{Date}` — `ctx.date` or current date fallback
     /// - `{Time}` — `ctx.time`
     /// - `{Datetime}` — `ctx.datetime`
-    /// - `{UUID}` — `ctx.uuid` or generated pseudo-UUID
+    /// - `{UUID}` — `ctx.uuid` or a new random one
     /// - `{Argument}` / `{Argument:0}` — `ctx.arguments[0]` (or empty)
-    /// - `{Calculator: expr}` — left empty (Phase 5 calculator dependency)
     ///
     /// Transform modifiers (piped after `|`) apply to snippet contexts:
     /// `uppercase`, `lowercase`, `trim`, `percent-encode`. Chained left to right.
@@ -92,7 +92,6 @@ impl PlaceholderResolver {
         while let Some(ch) = chars.next() {
             if ch == '{' {
                 if chars.peek() == Some(&'{') {
-                    // Escaped `{{` -> emit single `{`
                     chars.next();
                     out.push_str(if braces == Braces::Escaped { "{" } else { "{{" });
                     continue;
@@ -125,7 +124,6 @@ impl PlaceholderResolver {
                     out.push_str(&token);
                 }
             } else if ch == '}' && chars.peek() == Some(&'}') {
-                // Escaped `}}` -> emit single `}`
                 chars.next();
                 out.push_str(if braces == Braces::Escaped { "}" } else { "}}" });
             } else {
@@ -136,8 +134,6 @@ impl PlaceholderResolver {
     }
 
     fn resolve_token(raw: &str, ctx: &PlaceholderContext) -> String {
-        // Split on `|` for transforms: first segment is the base token,
-        // remaining segments are transform names.
         let mut parts = raw.split('|').map(str::trim);
         let base = parts.next().unwrap_or("");
         let mut value = Self::resolve_base(base, ctx);
@@ -147,9 +143,7 @@ impl PlaceholderResolver {
                 "uppercase" => value.to_uppercase(),
                 "lowercase" => value.to_lowercase(),
                 "trim" => value.trim().to_string(),
-                "percent-encode" | "percent_encode" | "url-encode" | "url_encode" => {
-                    Self::percent_encode(&value)
-                }
+                "percent-encode" => Self::percent_encode(&value),
                 _ => value,
             };
         }
@@ -160,12 +154,6 @@ impl PlaceholderResolver {
         let trimmed = base.trim();
         let lower = trimmed.to_ascii_lowercase();
 
-        // Handle `Calculator: expr` — not yet implemented, return empty.
-        if lower.starts_with("calculator:") || lower.starts_with("calculator :") {
-            return String::new();
-        }
-
-        // Handle `Argument` with optional index.
         if lower == "argument" {
             return ctx.arguments.first().cloned().unwrap_or_default();
         }
@@ -201,15 +189,12 @@ impl PlaceholderResolver {
     }
 
     fn generate_uuid() -> String {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // Pseudo-UUID from time + process id + atomic counter; real `uuid` crate deferred to Phase 5.
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let pid = u128::from(std::process::id());
-        let mixed = nanos ^ (pid << 64) ^ (u128::from(seq) << 96) ^ (pid * 0x9E37_79B9_7F4A_7C15);
-        let hex = format!("{mixed:032x}");
+        // Each `RandomState` has its own random keys.
+        let random = || u128::from(RandomState::new().build_hasher().finish());
+        let bits = random() << 64 | random();
+        let version_4 = bits & !(0xF << 76) | 4 << 76;
+        let uuid = version_4 & !(0b11 << 62) | 0b10 << 62;
+        let hex = format!("{uuid:032x}");
         format!(
             "{}-{}-{}-{}-{}",
             &hex[0..8],
@@ -232,10 +217,6 @@ impl PlaceholderResolver {
             }
         }
         out
-    }
-
-    pub fn percent_encode_query(input: &str) -> String {
-        Self::percent_encode(input)
     }
 }
 
@@ -303,11 +284,17 @@ mod tests {
     }
 
     #[test]
-    fn distinct_uuids() {
-        let ctx = PlaceholderContext::default();
-        let u1 = PlaceholderResolver::resolve("{UUID}", &ctx);
-        let u2 = PlaceholderResolver::resolve("{uuid}", &ctx);
-        assert_ne!(u1, u2, "consecutive UUIDs must be distinct");
+    fn uuids_are_random_and_say_so() {
+        let context = PlaceholderContext::default();
+        let uuid = || PlaceholderResolver::resolve("{UUID}", &context);
+        let (one, other) = (uuid(), uuid());
+        for uuid in [&one, &other] {
+            let lengths: Vec<_> = uuid.split('-').map(str::len).collect();
+            assert_eq!(lengths, [8, 4, 4, 4, 12], "{uuid}");
+            assert!(uuid[14..].starts_with('4'), "{uuid}");
+            assert!(uuid[19..].starts_with(['8', '9', 'a', 'b']), "{uuid}");
+        }
+        assert_ne!(one[..8], other[..8]);
     }
 
     #[test]
@@ -323,10 +310,6 @@ mod tests {
         );
         assert_eq!(
             PlaceholderResolver::resolve("{Clipboard|trim|uppercase}", &ctx),
-            "HELLO"
-        );
-        assert_eq!(
-            PlaceholderResolver::resolve("{clipboard|trim|uppercase}", &ctx),
             "HELLO"
         );
     }

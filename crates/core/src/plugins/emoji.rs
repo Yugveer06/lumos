@@ -1,6 +1,6 @@
 //! `lumos.emoji` built-in plugin: a grid of emoji and symbols to paste.
 
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use crate::plugins::user_items::action;
 use crate::settings::PluginSettings;
 use crate::stored;
@@ -13,8 +13,6 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-
-pub const MANIFEST_TOML: &str = include_str!("emoji/plugin.toml");
 
 /// `## Group` lines, each followed by its emoji: text, name, search words
 /// separated by `|`, and the text in the lightest skin tone if it has any.
@@ -34,10 +32,9 @@ const TABS: [&str; 11] = [
     "emoji", "😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "✅", "🏁", "→",
 ];
 
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded emoji/plugin.toml is invalid")
+    builtin_manifest(include_str!("emoji/plugin.toml"))
 }
 
 struct Emoji {
@@ -223,14 +220,6 @@ impl CommandProvider for EmojiPlugin {
 
     fn name(&self) -> &'static str {
         "Emoji & Symbols"
-    }
-
-    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
     fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {

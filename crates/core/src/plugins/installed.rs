@@ -1,11 +1,11 @@
 //! `lumos.plugins` built-in plugin, and finding the plugins that others wrote.
 
-use crate::plugins::plugin_manifest_from_toml;
 use crate::plugins::user_items::{field, rejected};
+use crate::plugins::{builtin_manifest, plugin_manifest_from_toml};
 use crate::settings::PluginSettings;
 use api::{
-    AfterAction, ApiError, BrowserApi, Command, CommandMode, CommandProvider, Form, FormError,
-    MetadataItem, PluginManifest, PluginSource, SettingsApi,
+    AfterAction, ApiError, BrowserApi, CommandMode, CommandProvider, Form, FormError, MetadataItem,
+    PluginManifest, PluginSource, SettingsApi,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -13,17 +13,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub const MANIFEST_TOML: &str = include_str!("installed/plugin.toml");
 const TEMPLATE_MANIFEST: &str = include_str!("installed/template.toml");
 const TEMPLATE_SCRIPT: &str = include_str!("installed/template.luau");
 
 const ID: &str = "lumos.plugins";
 const MANIFEST_FILE: &str = "plugin.toml";
 
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded installed/plugin.toml is invalid")
+    builtin_manifest(include_str!("installed/plugin.toml"))
 }
 
 /// A folder that should hold a plugin, and what became of it.
@@ -32,9 +30,12 @@ pub struct Installed {
     pub manifest: Result<PluginManifest, String>,
 }
 
+/// Says what is wrong with the permissions a plugin asks for.
+pub type CheckPermissions = fn(&[String]) -> Result<(), String>;
+
 /// Every folder with a `plugin.toml`, by name.
 #[must_use]
-pub fn scan(folder: &Path) -> Vec<Installed> {
+pub fn scan(folder: &Path, check: CheckPermissions) -> Vec<Installed> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut folders: Vec<PathBuf> = entries
         .map(|entry| entry.path())
@@ -49,6 +50,7 @@ pub fn scan(folder: &Path) -> Vec<Installed> {
                 if ids.contains(&manifest.id) {
                     return Err(format!("another plugin already is {}", manifest.id));
                 }
+                check(&manifest.capabilities)?;
                 ids.push(manifest.id.clone());
                 Ok(manifest)
             });
@@ -125,6 +127,7 @@ pub struct PluginsPlugin {
     folder: PathBuf,
     browser: Rc<dyn BrowserApi>,
     settings: Arc<dyn SettingsApi>,
+    check: CheckPermissions,
 }
 
 impl PluginsPlugin {
@@ -133,11 +136,13 @@ impl PluginsPlugin {
         folder: PathBuf,
         browser: Rc<dyn BrowserApi>,
         settings: Arc<dyn SettingsApi>,
+        check: CheckPermissions,
     ) -> Self {
         Self {
             folder,
             browser,
             settings,
+            check,
         }
     }
 
@@ -190,14 +195,6 @@ impl CommandProvider for PluginsPlugin {
         "Plugins"
     }
 
-    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
-    }
-
     fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
         if command_id.strip_prefix(ID) != Some("/open-folder") {
             return Err(ApiError::ItemNotFound(command_id.to_string()));
@@ -234,7 +231,7 @@ impl CommandProvider for PluginsPlugin {
 
     /// Folders that hold no working plugin, and why.
     fn statistics(&self) -> Vec<MetadataItem> {
-        scan(&self.folder)
+        scan(&self.folder, self.check)
             .into_iter()
             .filter_map(|installed| {
                 Some(MetadataItem {
@@ -249,14 +246,17 @@ impl CommandProvider for PluginsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::MemorySettings;
+    use crate::test_support::{MemoryBrowser, MemorySettings};
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    struct NoBrowser;
-    impl BrowserApi for NoBrowser {
-        fn open_url(&self, _url: &str) -> Result<(), ApiError> {
-            Ok(())
-        }
+    fn check(names: &[String]) -> Result<(), String> {
+        let wrong = names.iter().find(|name| name.starts_with("net:"));
+        wrong.map_or(Ok(()), |name| Err(format!("unknown permission \"{name}\"")))
+    }
+
+    fn plugin(folder: &Folder, settings: Arc<MemorySettings>) -> PluginsPlugin {
+        let browser = Rc::new(MemoryBrowser::default());
+        PluginsPlugin::new(folder.0.clone(), browser, settings, check)
     }
 
     struct Folder(PathBuf);
@@ -289,7 +289,7 @@ mod tests {
     fn a_created_plugin_is_found_and_allowed() {
         let folder = Folder::new();
         let settings = Arc::new(MemorySettings::default());
-        let plugin = PluginsPlugin::new(folder.0.clone(), Rc::new(NoBrowser), settings.clone());
+        let plugin = plugin(&folder, settings.clone());
         plugin.create("Müller's Notes 2").unwrap();
         assert_eq!(
             plugin.create("müller s notes 2").unwrap_err().field_id,
@@ -298,7 +298,7 @@ mod tests {
         for name in ["", "\u{1F525}", "a\"b"] {
             assert!(plugin.create(name).is_err(), "{name}");
         }
-        let found = scan(&folder.0);
+        let found = scan(&folder.0, check);
         assert_eq!(found.len(), 1);
         let manifest = found[0].manifest.as_ref().unwrap();
         assert_eq!(manifest.id, "my.m-ller-s-notes-2");
@@ -315,24 +315,22 @@ mod tests {
         folder.add("c", &manifest_of("lumos.calculator", "ListView"));
         folder.add("d", &manifest_of("me.form", "FormView"));
         folder.add("e", "not toml");
+        let asks = "[capabilities]\nrequired = [\"net:a.example\"]\n";
+        folder.add("f", &(manifest_of("me.mistyped", "ListView") + asks));
         fs::create_dir_all(folder.0.join("empty")).unwrap();
-        let found = scan(&folder.0);
+        let found = scan(&folder.0, check);
         let is_fine: Vec<bool> = found.iter().map(|f| f.manifest.is_ok()).collect();
-        assert_eq!(is_fine, [true, false, false, false, false]);
-        let plugin = PluginsPlugin::new(
-            folder.0.clone(),
-            Rc::new(NoBrowser),
-            Arc::new(MemorySettings::default()),
-        );
-        let problems = plugin.statistics();
-        assert_eq!(problems.len(), 4);
+        assert_eq!(is_fine, [true, false, false, false, false, false]);
+        let problems = plugin(&folder, Arc::default()).statistics();
+        assert_eq!(problems.len(), 5);
+        assert_eq!(problems[4].value, "unknown permission \"net:a.example\"");
         assert_eq!(problems[0].value, "another plugin already is me.fine");
     }
 
     #[test]
     fn the_examples_are_valid() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
-        let found = scan(&examples);
+        let found = scan(&examples, check);
         assert!(found.len() >= 2);
         for installed in found {
             assert_eq!(installed.manifest.err(), None);

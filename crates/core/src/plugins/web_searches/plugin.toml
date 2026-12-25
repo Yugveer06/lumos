@@ -14,24 +14,18 @@ id = "google"
 title = "Google Search"
 description = "Search with Google"
 mode = "WebSearch"
-icon = "web"
-accepts_fallback_query = true
 
 [[commands]]
 id = "bing"
 title = "Bing"
 description = "Search with Bing"
 mode = "WebSearch"
-icon = "web"
-accepts_fallback_query = true
 
 [[commands]]
 id = "duckduckgo"
 title = "DuckDuckGo"
 description = "Search with DuckDuckGo"
 mode = "WebSearch"
-icon = "web"
-accepts_fallback_query = true
 
 [settings]
 has_reset = false

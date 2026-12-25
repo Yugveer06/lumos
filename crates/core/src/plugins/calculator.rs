@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use crate::plugins::user_items::action;
 use api::{
     ActionTarget, AfterAction, ApiError, ClipboardApi, Command, CommandProvider, PageAction,
@@ -18,8 +18,6 @@ use api::{
 };
 pub use currency::ExchangeRates;
 pub use history::History;
-
-pub const MANIFEST_TOML: &str = include_str!("calculator/plugin.toml");
 
 const COPY_ACTION: &str = "copy";
 
@@ -31,10 +29,9 @@ const TRIGGER_WORDS: &[&str] = &[
     "to", "in", "as", "of", "mod", "sqrt", "cbrt", "sin", "cos", "tan", "ln", "log", "abs",
 ];
 
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded calculator/plugin.toml is invalid")
+    builtin_manifest(include_str!("calculator/plugin.toml"))
 }
 
 pub struct CalculatorPlugin {
@@ -56,14 +53,6 @@ impl CommandProvider for CalculatorPlugin {
 
     fn name(&self) -> &'static str {
         "Calculator"
-    }
-
-    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
     fn view_items(
@@ -155,13 +144,14 @@ impl WidgetProvider for CalculatorWidget {
         self.answer(query).map(|answer| card(query, answer))
     }
 
-    fn action_ran(&self, query: &str, action_id: &str) {
-        if action_id == COPY_ACTION
-            && let Some(answer) = self.answer(query)
+    /// Keeps what was copied; the answer can be another one by now.
+    fn action_ran(&self, query: &str, action: &WidgetAction) {
+        if action.id == COPY_ACTION
+            && let ActionTarget::CopyToClipboard(value) = &action.target
         {
             self.history.record(history::Entry {
                 expression: query.trim().to_string(),
-                value: answer.value,
+                value: value.clone(),
             });
         }
     }
@@ -223,20 +213,9 @@ fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
     if !looks_like_calculation(&tokens) {
         return None;
     }
-    rewrite_everyday_notation(&mut tokens);
-    let expression: String = tokens.iter().map(|token| token.text.as_str()).collect();
-
-    let result = fend_core::evaluate_with_interrupt(
-        &expression,
-        &mut fend_core::Context::new(),
-        &Deadline::after(limit),
-    )
-    .ok()?;
-    let output = result.get_main_result();
-    let (value, approximate) = match output.strip_prefix("approx. ") {
-        Some(value) => (value, true),
-        None => (output, false),
-    };
+    let expression = in_engine_notation(&mut tokens);
+    let (value, approximate) = calculate(&expression, limit)?;
+    let value = value.as_str();
     if value.is_empty() || value == query {
         return None;
     }
@@ -255,6 +234,26 @@ fn evaluate(query: &str, limit: Duration) -> Option<Answer> {
         value: value.to_string(),
         display,
         label: label.to_string(),
+    })
+}
+
+fn in_engine_notation(tokens: &mut Vec<Token>) -> String {
+    rewrite_everyday_notation(tokens);
+    tokens.iter().map(|token| token.text.as_str()).collect()
+}
+
+/// What the engine makes of `expression`, and whether that is approximate.
+fn calculate(expression: &str, limit: Duration) -> Option<(String, bool)> {
+    let result = fend_core::evaluate_with_interrupt(
+        expression,
+        &mut fend_core::Context::new(),
+        &Deadline::after(limit),
+    )
+    .ok()?;
+    let output = result.get_main_result();
+    Some(match output.strip_prefix("approx. ") {
+        Some(value) => (value.to_string(), true),
+        None => (output.to_string(), false),
     })
 }
 
@@ -733,6 +732,9 @@ mod tests {
             ("half of 50", "25"),
             ("20 percent of 50", "10"),
             ("20% off 50", "40"),
+            ("20% Off 50", "40"),
+            ("15% Tip On 80", "92"),
+            ("20% VAT on 10", "12"),
             ("15% tip on 80", "92"),
             ("50 as a percentage of 200", "25%"),
             ("50 is what % of 200", "25%"),

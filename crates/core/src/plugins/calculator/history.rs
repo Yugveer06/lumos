@@ -1,5 +1,6 @@
 //! Answers the user copied, newest first.
 
+use crate::stored;
 use api::{ApiError, StorageApi};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -20,10 +21,7 @@ pub struct History {
 
 impl History {
     pub fn open(storage: Arc<dyn StorageApi>) -> Self {
-        let entries = storage
-            .load(STORAGE_KEY)
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let entries = stored::load(storage.as_ref(), STORAGE_KEY).unwrap_or_default();
         Self {
             storage,
             entries: Mutex::new(entries),

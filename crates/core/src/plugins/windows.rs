@@ -2,15 +2,12 @@
 
 use std::rc::Rc;
 
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use api::{ApiError, Command, CommandProvider, PluginManifest, WindowsApi};
 
-pub const MANIFEST_TOML: &str = include_str!("windows/plugin.toml");
-
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded windows/plugin.toml is invalid")
+    builtin_manifest(include_str!("windows/plugin.toml"))
 }
 
 pub struct WindowsPlugin {
@@ -31,14 +28,6 @@ impl CommandProvider for WindowsPlugin {
 
     fn name(&self) -> &'static str {
         "Windows"
-    }
-
-    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
     fn view_items(

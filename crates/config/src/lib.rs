@@ -19,22 +19,19 @@ pub struct SettingsFile {
 }
 
 impl SettingsFile {
-    pub fn open_default() -> Self {
-        let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-        Self::open(&base.join("Lumos").join("settings.toml"))
-    }
-
     pub fn open(path: &Path) -> Self {
-        let sections = match fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-                // The next change would otherwise overwrite what the user wrote.
-                let kept = path.with_extension("invalid.toml");
-                let _ = fs::copy(path, &kept);
-                eprintln!("Ignoring settings, kept as {}: {e}", kept.display());
-                Sections::new()
-            }),
-            Err(_) => Sections::new(),
+        let read = match fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Sections::new()),
+            Err(e) => Err(e.to_string()),
         };
+        let sections = read.unwrap_or_else(|e| {
+            // The next change would otherwise overwrite what the user wrote.
+            let kept = path.with_extension("invalid.toml");
+            let _ = fs::copy(path, &kept);
+            eprintln!("Ignoring settings, kept as {}: {e}", kept.display());
+            Sections::new()
+        });
         Self {
             path: path.to_path_buf(),
             sections: Mutex::new(sections),
@@ -65,8 +62,9 @@ impl SettingsApi for SettingsFile {
         let mut sections = self.lock();
         let table = sections.entry(section.to_string()).or_default();
         match value {
+            // TOML has no null, and one would keep every later change from being saved.
+            None | Some(Value::Null) => table.remove(key),
             Some(value) => table.insert(key.to_string(), value),
-            None => table.remove(key),
         };
         sections.retain(|_, table| !table.is_empty());
         if let Err(e) = self.write(&sections) {
@@ -121,17 +119,27 @@ mod tests {
 
     #[test]
     fn an_unreadable_file_is_kept_aside() {
-        let path = temp_file("invalid");
-        fs::write(&path, "hotkey = = oops").unwrap();
+        for written in [b"hotkey = = oops".as_slice(), b"\xFF\xFEt\0r\0"] {
+            let path = temp_file("invalid");
+            fs::write(&path, written).unwrap();
+            let settings = SettingsFile::open(&path);
+            settings.set_value("general", "tray", Some(json!(false)));
+            let kept = fs::read(path.with_extension("invalid.toml")).unwrap();
+            assert_eq!(kept, written);
+            let reopened = SettingsFile::open(&path);
+            assert_eq!(reopened.value("general", "tray"), Some(json!(false)));
+        }
+    }
+
+    #[test]
+    fn a_null_restores_the_default_and_later_changes_are_saved() {
+        let path = temp_file("null");
         let settings = SettingsFile::open(&path);
+        settings.set_value("general", "scale", Some(json!(2.0)));
+        settings.set_value("general", "scale", Some(json!(f64::NAN)));
         settings.set_value("general", "tray", Some(json!(false)));
-        assert_eq!(
-            fs::read_to_string(path.with_extension("invalid.toml")).unwrap(),
-            "hotkey = = oops"
-        );
-        assert_eq!(
-            SettingsFile::open(&path).value("general", "tray"),
-            Some(json!(false))
-        );
+        let reopened = SettingsFile::open(&path);
+        assert_eq!(reopened.value("general", "scale"), None);
+        assert_eq!(reopened.value("general", "tray"), Some(json!(false)));
     }
 }

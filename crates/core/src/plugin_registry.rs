@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use api::{
-    CommandProvider, IconSource, PluginManifest, PluginSource, WidgetDescriptor, WidgetMode,
+    CommandProvider, PluginManifest, PluginSource, WidgetAction, WidgetDescriptor, WidgetMode,
     WidgetProvider,
 };
 
@@ -23,63 +23,22 @@ pub struct RegisteredWidget {
     pub provider: Box<dyn WidgetProvider>,
 }
 
-/// Fallback command ("Use with...") derived from `CommandManifest.accepts_fallback_query`.
-#[derive(Debug, Clone)]
-pub struct FallbackEntry {
-    pub plugin_id: String,
-    pub command_id: String,
-    pub title: String,
-    pub subtitle: String,
-    pub icon: Option<IconSource>,
-}
-
 /// Central registry holding built-in and external plugins.
+#[derive(Default)]
 pub struct PluginRegistry {
     plugins: Vec<RegisteredPlugin>,
     widget_providers: Vec<RegisteredWidget>,
     widget_keyword_index: HashMap<String, Vec<usize>>,
-    fallback_commands: Vec<FallbackEntry>,
-}
-
-impl Default for PluginRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl PluginRegistry {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            plugins: Vec::new(),
-            widget_providers: Vec::new(),
-            widget_keyword_index: HashMap::new(),
-            fallback_commands: Vec::new(),
-        }
-    }
-
-    /// Register a plugin and index its fallback commands.
-    /// Panics on duplicate plugin ids. Duplicates are a host programming error
-    /// for built-ins; the Phase 3b external loader must validate the plugin
-    /// directory beforehand so a corrupt on-disk manifest never reaches this
-    /// assert.
+    /// Panics on duplicate plugin ids, which `scan` keeps installed plugins from having.
     pub fn register(&mut self, manifest: PluginManifest, provider: Box<dyn CommandProvider>) {
         assert!(
             !self.plugins.iter().any(|p| p.manifest.id == manifest.id),
             "plugin '{}' is already registered",
             manifest.id
         );
-        for cmd in &manifest.commands {
-            if cmd.accepts_fallback_query {
-                self.fallback_commands.push(FallbackEntry {
-                    plugin_id: manifest.id.clone(),
-                    command_id: cmd.id.clone(),
-                    title: cmd.title.clone(),
-                    subtitle: manifest.name.clone(),
-                    icon: cmd.icon.clone().or_else(|| manifest.icon.clone()),
-                });
-            }
-        }
         self.plugins.push(RegisteredPlugin { manifest, provider });
     }
 
@@ -108,24 +67,14 @@ impl PluginRegistry {
         &self.plugins
     }
 
-    pub fn fallback_commands(&self) -> &[FallbackEntry] {
-        &self.fallback_commands
-    }
-
     pub fn widget_providers(&self) -> &[RegisteredWidget] {
         &self.widget_providers
     }
 
     /// Tier 1: sync dispatch on UI thread. Iterates `WidgetSync` providers
-    /// only (built-in, <1 ms); first `Some` wins.
+    /// only (built-in, <1 ms) of plugins that `allows` accepts; first `Some` wins.
     #[must_use]
-    pub fn evaluate_widget_sync(&self, query: &str) -> Option<WidgetDescriptor> {
-        self.evaluate_widget_sync_where(query, |_| true)
-    }
-
-    /// Like [`Self::evaluate_widget_sync`] for the plugins that `allows` accepts.
-    #[must_use]
-    pub fn evaluate_widget_sync_where(
+    pub fn evaluate_widget_sync(
         &self,
         query: &str,
         allows: impl Fn(&str) -> bool,
@@ -142,12 +91,12 @@ impl PluginRegistry {
     }
 
     /// Tell the provider that answers `query` that one of its actions ran.
-    pub fn widget_action_ran(&self, query: &str, action_id: &str) {
+    pub fn widget_action_ran(&self, query: &str, action: &WidgetAction) {
         let answering = self.widget_providers.iter().find(|widget| {
             widget.mode == WidgetMode::Sync && widget.provider.evaluate_sync(query).is_some()
         });
         if let Some(widget) = answering {
-            widget.provider.action_ran(query, action_id);
+            widget.provider.action_ran(query, action);
         }
     }
 
@@ -155,8 +104,7 @@ impl PluginRegistry {
     /// Only called when query contains any indexed keyword at word boundary.
     /// If multiple providers match, first one that returns `Some` wins.
     /// `timeout_ms` is respected per-provider; providers that exceed it are
-    /// treated as `None` (Phase 3a providers are in-process and synchronous,
-    /// so the caller only needs to enforce timeouts once native plugins land).
+    /// treated as `None`.
     #[must_use]
     pub fn evaluate_widget_async(&self, query: &str) -> Option<WidgetDescriptor> {
         let candidates = self.matching_widget_indices(query);
@@ -241,7 +189,7 @@ impl PluginRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{CommandMode, Icon, PluginManifest, PluginSource, WidgetMode};
+    use api::{Icon, PluginManifest, PluginSource, WidgetMode};
 
     struct DummyProvider;
     impl CommandProvider for DummyProvider {
@@ -250,12 +198,6 @@ mod tests {
         }
         fn name(&self) -> &'static str {
             "Dummy"
-        }
-        fn query(&self, _text: &str, _max_results: usize) -> Vec<api::Command> {
-            Vec::new()
-        }
-        fn execute(&self, _command_id: &str) -> Result<(), api::ApiError> {
-            Ok(())
         }
     }
 
@@ -326,41 +268,8 @@ mod tests {
     }
 
     #[test]
-    fn register_and_fallback() {
-        let mut reg = PluginRegistry::new();
-        let manifest = PluginManifest {
-            id: "lumos.web-searches".into(),
-            name: "Web Searches".into(),
-            description: None,
-            author: "lumos".into(),
-            version: "1.0.0".into(),
-            icon: Some(Icon::Globe.into()),
-            source: PluginSource::Builtin,
-            capabilities: Vec::new(),
-            commands: vec![api::CommandManifest {
-                id: "google".into(),
-                title: "Google Search".into(),
-                description: None,
-                mode: CommandMode::WebSearch,
-                icon: None,
-                keyword: None,
-                filters: Vec::new(),
-                remembers_filter: false,
-                accepts_fallback_query: true,
-                settings: None,
-            }],
-            tools: Vec::new(),
-            settings: None,
-            widget: None,
-        };
-        reg.register(manifest, Box::new(DummyProvider));
-        assert_eq!(reg.fallback_commands().len(), 1);
-        assert_eq!(reg.fallback_commands()[0].title, "Google Search");
-    }
-
-    #[test]
     fn sync_widget_dispatch() {
-        let mut reg = PluginRegistry::new();
+        let mut reg = PluginRegistry::default();
         reg.register_widget(RegisteredWidget {
             plugin_id: String::new(),
             mode: WidgetMode::Sync,
@@ -369,15 +278,15 @@ mod tests {
             timeout_ms: 0,
             provider: Box::new(SyncWidget),
         });
-        assert!(reg.evaluate_widget_sync("2+2").is_some());
-        assert!(reg.evaluate_widget_sync("").is_none());
+        assert!(reg.evaluate_widget_sync("2+2", |_| true).is_some());
+        assert!(reg.evaluate_widget_sync("", |_| true).is_none());
     }
 
     #[test]
     fn async_provider_skipped_by_sync_dispatch() {
         // An async-mode provider that also implements evaluate_sync must NOT
-        // fire on the UI thread (sync dispatch is WidgetSync-only per §7/§8).
-        let mut reg = PluginRegistry::new();
+        // fire on the UI thread (sync dispatch is WidgetSync-only).
+        let mut reg = PluginRegistry::default();
         reg.register_widget(RegisteredWidget {
             plugin_id: String::new(),
             mode: WidgetMode::Async,
@@ -386,13 +295,13 @@ mod tests {
             timeout_ms: 200,
             provider: Box::new(BothWidget),
         });
-        assert!(reg.evaluate_widget_sync("2+2").is_none());
+        assert!(reg.evaluate_widget_sync("2+2", |_| true).is_none());
         assert!(reg.evaluate_widget_async("play").is_some());
     }
 
     #[test]
     fn async_keyword_gated() {
-        let mut reg = PluginRegistry::new();
+        let mut reg = PluginRegistry::default();
         reg.register_widget(RegisteredWidget {
             plugin_id: String::new(),
             mode: WidgetMode::Async,
@@ -409,7 +318,7 @@ mod tests {
 
     #[test]
     fn keyword_index_case_insensitive() {
-        let mut reg = PluginRegistry::new();
+        let mut reg = PluginRegistry::default();
         reg.register_widget(RegisteredWidget {
             plugin_id: String::new(),
             mode: WidgetMode::Async,
@@ -423,7 +332,7 @@ mod tests {
 
     #[test]
     fn keyword_index_unicode_and_punctuation() {
-        let mut reg = PluginRegistry::new();
+        let mut reg = PluginRegistry::default();
         reg.register_widget(RegisteredWidget {
             plugin_id: String::new(),
             mode: WidgetMode::Async,
@@ -447,7 +356,7 @@ mod tests {
 
     #[test]
     fn duplicate_plugin_id_panics() {
-        let mut reg = PluginRegistry::new();
+        let mut reg = PluginRegistry::default();
         let manifest = PluginManifest {
             id: "lumos.web-searches".into(),
             name: "Web Searches".into(),

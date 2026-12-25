@@ -83,8 +83,6 @@ pub struct CommandManifest {
     /// The page opens with the choice made last instead of the first one.
     #[serde(default)]
     pub remembers_filter: bool,
-    #[serde(default)]
-    pub accepts_fallback_query: bool,
     pub settings: Option<SettingsSchema>,
 }
 

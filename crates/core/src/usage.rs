@@ -14,6 +14,9 @@ const MAX_ENTRIES: usize = 200;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Used {
     command: Command,
+    /// Whose result it was.
+    #[serde(default)]
+    plugin_id: Option<String>,
     count: u32,
     last_opened: String,
 }
@@ -33,14 +36,17 @@ impl Usage {
         }
     }
 
-    pub fn record(&self, command: Command) {
+    /// Without a plugin, it stays that of the last time.
+    pub fn record(&self, command: Command, plugin_id: Option<String>) {
         let mut entries = self.entries.borrow_mut();
         let previous = entries
             .iter()
             .position(|used| used.command.id == command.id);
-        let count = previous.map_or(0, |position| entries.remove(position).count);
+        let previous = previous.map(|position| entries.remove(position));
+        let count = previous.as_ref().map_or(0, |used| used.count);
         let used = Used {
             command,
+            plugin_id: plugin_id.or(previous.and_then(|used| used.plugin_id)),
             count: count.saturating_add(1),
             last_opened: ZonedDateTime::now().to_string(),
         };
@@ -65,9 +71,18 @@ impl Usage {
         }
     }
 
-    pub fn recent(&self) -> Vec<Command> {
+    /// The first `max` that `choose` makes something of, from the command and
+    /// the plugin it came from.
+    pub fn recent(
+        &self,
+        max: usize,
+        choose: impl Fn(&Command, Option<&str>) -> Option<Command>,
+    ) -> Vec<Command> {
         let entries = self.entries.borrow();
-        entries.iter().map(|used| used.command.clone()).collect()
+        let chosen = entries
+            .iter()
+            .filter_map(|used| choose(&used.command, used.plugin_id.as_deref()));
+        chosen.take(max).collect()
     }
 
     pub fn facts(&self, id: &str) -> Vec<MetadataItem> {
@@ -102,14 +117,23 @@ mod tests {
         let storage = Arc::new(MemoryStorage::default());
         let usage = Usage::open(storage.clone());
         for id in ["a", "b", "a"] {
-            usage.record(Command {
+            let command = Command {
                 id: id.to_string(),
                 ..Command::default()
-            });
+            };
+            usage.record(command, (id == "b").then(|| "plugin".to_string()));
         }
         let reopened = Usage::open(storage);
-        let ids: Vec<_> = reopened.recent().into_iter().map(|c| c.id).collect();
-        assert_eq!(ids, ["a", "b"]);
+        let recent = |max| -> Vec<_> {
+            let name = |c: &Command, plugin: Option<&str>| Command {
+                title: format!("{} {}", c.id, plugin.unwrap_or("?")),
+                ..Command::default()
+            };
+            let found = reopened.recent(max, |command, plugin| Some(name(command, plugin)));
+            found.into_iter().map(|command| command.title).collect()
+        };
+        assert_eq!(recent(9), ["a ?", "b plugin"]);
+        assert_eq!(recent(1), ["a ?"]);
         let values = |id| -> Vec<_> { reopened.facts(id).into_iter().map(|f| f.value).collect() };
         assert_eq!(values("a"), ["2 times", "Today"]);
         assert_eq!(values("b")[0], "Once");

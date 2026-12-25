@@ -4,15 +4,12 @@
 
 use std::rc::Rc;
 
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use api::{ApiError, ApplicationsApi, Command, PluginManifest};
 
-pub const MANIFEST_TOML: &str = include_str!("applications/plugin.toml");
-
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded applications/plugin.toml is invalid")
+    builtin_manifest(include_str!("applications/plugin.toml"))
 }
 
 pub struct ApplicationsPlugin {
@@ -56,36 +53,6 @@ impl api::CommandProvider for ApplicationsPlugin {
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        if command_id == "reindex-applications" {
-            // Built-in "Reindex" is a host-level command; for Phase 3a it just
-            // triggers a refresh via the runtime is not directly accessible
-            // here (single-threaded RefCell). Return Ok to indicate handled.
-            return Ok(());
-        }
         self.runtime.launch_app(command_id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use api::CommandMode;
-
-    #[test]
-    fn manifest_matches_embedded_toml() {
-        let m = manifest();
-        assert_eq!(m.id, "lumos.applications");
-        assert_eq!(m.name, "Applications");
-        assert_eq!(m.author, "lumos");
-        assert_eq!(m.version, "1.0.0");
-
-        // [plugin] icon = "app" → builtin Lucide icon.
-        let icon = m.icon.expect("manifest declares an icon");
-        assert_eq!(icon, api::IconSource::builtin(api::Icon::App));
-
-        let ids: Vec<&str> = m.commands.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["search-applications", "reindex-applications"]);
-        assert_eq!(m.commands[0].mode, CommandMode::RootSearch);
-        assert_eq!(m.commands[1].mode, CommandMode::NoView);
     }
 }

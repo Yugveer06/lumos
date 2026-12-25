@@ -4,7 +4,9 @@
 use crate::placeholder::PlaceholderResolver;
 use crate::settings::PluginSettings;
 use crate::stored;
-use api::{ApiError, FormError, FormField, PageAction, SettingsFieldType, StorageApi};
+use api::{
+    AfterAction, ApiError, Command, FormError, FormField, PageAction, SettingsFieldType, StorageApi,
+};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,7 +16,6 @@ use std::sync::Arc;
 pub struct UserItem {
     pub id: u64,
     pub name: String,
-    #[serde(alias = "link")]
     pub text: String,
 }
 
@@ -33,10 +34,16 @@ impl UserItem {
     }
 }
 
+/// Stands on the page as long as there are no items.
+pub const NEW_ITEM: &str = "new";
+
 /// What sets one kind of item apart from another.
 pub struct ItemKind {
     pub plugin_id: &'static str,
     pub storage_key: &'static str,
+    /// What one of them is called.
+    pub title: &'static str,
+    pub icon: &'static str,
     /// Placeholder filled with the words typed after the name.
     pub words_token: &'static str,
 }
@@ -77,11 +84,58 @@ impl UserItems {
         self.settings.alias(&item.key())
     }
 
+    /// Whether the item with `key` needs words typed after its name.
+    pub fn takes_query(&self, key: &str) -> bool {
+        self.find(key).is_some_and(|item| self.takes_words(&item))
+    }
+
     pub fn takes_words(&self, item: &UserItem) -> bool {
         item.has_token(self.kind.words_token)
     }
 
-    pub fn matching(&self, text: &str, max_results: usize) -> Vec<UserItem> {
+    /// Rows of the page that lists the items, or one that offers to make the first.
+    pub fn rows(
+        &self,
+        text: &str,
+        max_results: usize,
+        row: impl Fn(&UserItem) -> Command,
+    ) -> Vec<Command> {
+        if self.items.borrow().is_empty() {
+            return vec![Command {
+                id: NEW_ITEM.to_string(),
+                title: format!("Create {}", self.kind.title),
+                subtitle: "You have none yet".to_string(),
+                kind: "Command".to_string(),
+                icon: Some(self.kind.icon.to_string()),
+                ..Command::default()
+            }];
+        }
+        self.matching(text, max_results).iter().map(row).collect()
+    }
+
+    /// Runs what every kind of item can do, and `other` for the rest.
+    pub fn run_action(
+        &self,
+        key: &str,
+        action_id: &str,
+        other: impl FnOnce(&UserItem) -> Result<AfterAction, ApiError>,
+    ) -> Result<AfterAction, ApiError> {
+        if action_id == "create" {
+            return Ok(AfterAction::Create);
+        }
+        let not_found = || ApiError::ItemNotFound(key.to_string());
+        let item = self.find(key).ok_or_else(not_found)?;
+        match action_id {
+            "edit" => Ok(AfterAction::Edit),
+            "delete" => {
+                self.remove(&item)?;
+                Ok(AfterAction::Reload)
+            }
+            _ => other(&item),
+        }
+    }
+
+    fn matching(&self, text: &str, max_results: usize) -> Vec<UserItem> {
         let text = text.trim().to_lowercase();
         self.all()
             .into_iter()
@@ -98,17 +152,23 @@ impl UserItems {
     /// carries the words that follow, and those words. Longest names first.
     pub fn addressed(&self, text: &str, max_results: usize) -> Vec<(UserItem, String, String)> {
         let text = text.trim();
-        let mut found: Vec<_> = self
-            .all()
-            .into_iter()
-            .filter(|item| self.takes_words(item) && self.settings.is_command_enabled(&item.key()))
+        if !text.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        let items = self.items.borrow();
+        let mut found: Vec<_> = items
+            .iter()
             .filter_map(|item| {
-                let alias = self.alias(&item);
                 let (length, words) = words_after(text, &item.name)
                     .map(|words| (item.name.len(), words))
-                    .or_else(|| Some((alias.len(), words_after(text, &alias)?)))?;
+                    .or_else(|| {
+                        let alias = self.alias(item);
+                        Some((alias.len(), words_after(text, &alias)?))
+                    })?;
+                let is_addressed =
+                    self.takes_words(item) && self.settings.is_command_enabled(&item.key());
                 let id = format!("{}/{}/{words}", self.kind.plugin_id, item.id);
-                Some((length, (item, id, words.to_string())))
+                is_addressed.then(|| (length, (item.clone(), id, words.to_string())))
             })
             .collect();
         found.sort_by_key(|(length, _)| std::cmp::Reverse(*length));
@@ -168,7 +228,7 @@ impl UserItems {
         Ok(name.to_string())
     }
 
-    pub fn remove(&self, item: &UserItem) -> Result<(), ApiError> {
+    fn remove(&self, item: &UserItem) -> Result<(), ApiError> {
         let mut items = self.all();
         items.retain(|other| other.id != item.id);
         self.replace(items)?;
@@ -245,6 +305,8 @@ mod tests {
         let kind = ItemKind {
             plugin_id: "test",
             storage_key: "things",
+            title: "Thing",
+            icon: "link",
             words_token: "query",
         };
         let settings = PluginSettings::new(Arc::new(MemorySettings::default()), &manifest());
@@ -277,13 +339,5 @@ mod tests {
         storage.save("things", "[{oops").unwrap();
         save(&open(&storage), None, "a");
         assert_eq!(storage.load("things-unreadable").as_deref(), Some("[{oops"));
-    }
-
-    #[test]
-    fn reads_quicklinks_saved_as_links() {
-        let storage: Arc<MemoryStorage> = Arc::default();
-        let saved = r#"[{"id":4,"name":"a","link":"https://a.example"}]"#;
-        storage.save("things", saved).unwrap();
-        assert_eq!(open(&storage).find("4").unwrap().text, "https://a.example");
     }
 }

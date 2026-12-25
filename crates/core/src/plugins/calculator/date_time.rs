@@ -2,7 +2,7 @@
 
 use super::Answer;
 use jiff::civil::{Date, Time, Weekday};
-use jiff::tz::TimeZone;
+use jiff::tz::{Offset, TimeZone};
 use jiff::{Span, Timestamp, Unit, ZonedDateTime};
 
 const DATE_FORMAT: &str = "%a, %-d %b %Y";
@@ -308,6 +308,12 @@ fn time_zone(words: &[&str]) -> Option<TimeZone> {
     if let Some(zone) = known {
         return TimeZone::get(zone).ok();
     }
+    if let Some(offset) = place
+        .strip_prefix("gmt")
+        .or_else(|| place.strip_prefix("utc"))
+    {
+        return fixed_offset(offset.trim_start());
+    }
     let city = place.replace(' ', "_");
     let zone = jiff::tz::db().available().find(|zone| {
         zone.as_str()
@@ -315,6 +321,21 @@ fn time_zone(words: &[&str]) -> Option<TimeZone> {
             .is_some_and(|(_, name)| name.eq_ignore_ascii_case(&city))
     })?;
     TimeZone::get(zone.as_str()).ok()
+}
+
+/// `+5` and `-3:30`. The zones that are named like this mean the opposite.
+fn fixed_offset(text: &str) -> Option<TimeZone> {
+    let (sign, text) = match text.strip_prefix('+') {
+        Some(text) => (1, text),
+        None => (-1, text.strip_prefix('-')?),
+    };
+    let (hours, minutes) = text.split_once(':').unwrap_or((text, "0"));
+    let (hours, minutes): (i32, i32) = (hours.parse().ok()?, minutes.parse().ok()?);
+    if !(0..=14).contains(&hours) || !(0..60).contains(&minutes) {
+        return None;
+    }
+    let offset = Offset::from_seconds(sign * (hours * 60 + minutes) * 60).ok()?;
+    Some(TimeZone::fixed(offset))
 }
 
 fn unix_time(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
@@ -824,7 +845,7 @@ fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Dat
                 .or_else(|| month_number(second).zip(day_number(first)))?;
             let year = match rest {
                 [] => None,
-                [year] => Some(year.parse().ok()?),
+                [year] => Some(year_number(year)?),
                 _ => return None,
             };
             (month, day, year)
@@ -1003,6 +1024,8 @@ mod tests {
             ("12am utc in new delhi", "05:30", "Today, 24 Dec, GMT+5:30"),
             ("what time is it in tokyo?", "18:30", "Today, 24 Dec, GMT+9"),
             ("time tokyo", "18:30", "Today, 24 Dec, GMT+9"),
+            ("time in gmt+5", "14:30", "Today, 24 Dec, GMT+5"),
+            ("time in UTC-3:30", "06:00", "Today, 24 Dec, GMT-3:30"),
             ("5pm to tokyo time", "01:00", "Tomorrow, 25 Dec, GMT+9"),
             ("5pm est", "23:00", "Today, 24 Dec, GMT+1"),
             ("9 am tokyo time", "01:00", "Today, 24 Dec, GMT+1"),

@@ -70,9 +70,9 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
         value.and_then(|value| value.as_str().map(String::from))
     };
     let chosen = text(THEME).unwrap_or_else(|| DEFAULT_THEME.to_string());
-    let (mut themes, _) = Theme::all(&folder());
-    let position = themes.iter().position(|theme| theme.name == chosen);
-    let theme = themes.swap_remove(position.unwrap_or(0));
+    let theme = Theme::named(&chosen, &folder())
+        .or_else(|| Theme::named(DEFAULT_THEME, &folder()))
+        .expect("the default theme is built in");
     let layout = text(LAYOUT).and_then(|id| LAYOUTS.iter().find(|(_, known, _)| *known == id));
     let system = platform.appearance();
     Look {
@@ -145,15 +145,15 @@ pub fn forget_applied() {
     APPLIED.set(None);
 }
 
-/// Brings the launcher up to date. `true` if anything changed.
+/// Brings the launcher up to date.
 pub fn refresh(
     window: &LauncherWindow,
     settings: &dyn SettingsApi,
     platform: &dyn PlatformServices,
-) -> bool {
+) {
     let look = look(settings, platform);
     if APPLIED.with_borrow(|applied| applied.as_ref() == Some(&look)) {
-        return false;
+        return;
     }
     set_tokens(&window.global::<LumosTheme>(), &look);
     if let Ok(handle) = window.window().window_handle().window_handle() {
@@ -165,7 +165,6 @@ pub fn refresh(
         platform.style_window(handle.as_raw(), corners, look.is_dark);
         APPLIED.set(Some(look));
     }
-    true
 }
 
 pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn PlatformServices) {

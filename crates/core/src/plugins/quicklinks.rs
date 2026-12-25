@@ -3,9 +3,9 @@
 mod target;
 
 use crate::placeholder::{PlaceholderContext, PlaceholderResolver};
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use crate::plugins::user_items::{
-    ItemKind, UserItem, UserItems, action, alias_field, field, rejected,
+    ItemKind, NEW_ITEM, UserItem, UserItems, action, alias_field, field, rejected,
 };
 use crate::settings::PluginSettings;
 use api::{
@@ -16,16 +16,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub const MANIFEST_TOML: &str = include_str!("quicklinks/plugin.toml");
-
 const ID: &str = "lumos.quicklinks";
-const NEW_ITEM: &str = "new";
 const MAX_COPIED_LINK_LENGTH: usize = 2000;
 
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded quicklinks/plugin.toml is invalid")
+    builtin_manifest(include_str!("quicklinks/plugin.toml"))
 }
 
 pub struct QuicklinksPlugin {
@@ -45,6 +41,8 @@ impl QuicklinksPlugin {
         let kind = ItemKind {
             plugin_id: ID,
             storage_key: "quicklinks",
+            title: "Quicklink",
+            icon: "link",
             words_token: "query",
         };
         Self {
@@ -61,7 +59,7 @@ impl QuicklinksPlugin {
             if target::is_path(&quicklink.text) {
                 text.trim().to_string()
             } else {
-                PlaceholderResolver::percent_encode_query(text.trim())
+                PlaceholderResolver::percent_encode(text.trim())
             }
         };
         let context = PlaceholderContext {
@@ -125,8 +123,7 @@ impl CommandProvider for QuicklinksPlugin {
     }
 
     fn takes_query(&self, command_id: &str) -> bool {
-        let quicklink = self.items.find(command_id);
-        quicklink.is_some_and(|quicklink| self.items.takes_words(&quicklink))
+        self.items.takes_query(command_id)
     }
 
     fn view_items(
@@ -136,24 +133,10 @@ impl CommandProvider for QuicklinksPlugin {
         _filter: usize,
         max_results: usize,
     ) -> Vec<Command> {
-        if self.items.all().is_empty() {
-            return vec![Command {
-                id: NEW_ITEM.to_string(),
-                title: "Create Quicklink".to_string(),
-                subtitle: "You have none yet".to_string(),
-                kind: "Command".to_string(),
-                icon: Some("link".to_string()),
-                ..Command::default()
-            }];
-        }
-        let found = self.items.matching(text, max_results);
-        found
-            .iter()
-            .map(|quicklink| Command {
-                subtitle: quicklink.text.clone(),
-                ..self.command(quicklink)
-            })
-            .collect()
+        self.items.rows(text, max_results, |quicklink| Command {
+            subtitle: quicklink.text.clone(),
+            ..self.command(quicklink)
+        })
     }
 
     fn view_actions(&self, _command_id: &str, item_id: &str) -> Vec<PageAction> {
@@ -175,30 +158,21 @@ impl CommandProvider for QuicklinksPlugin {
         item_id: &str,
         action_id: &str,
     ) -> Result<AfterAction, ApiError> {
-        if action_id == "create" {
-            return Ok(AfterAction::Create);
-        }
-        let not_found = || ApiError::ItemNotFound(item_id.to_string());
-        let quicklink = self.items.find(item_id).ok_or_else(not_found)?;
-        match action_id {
-            "open" if self.items.takes_words(&quicklink) => {
-                Ok(AfterAction::Search(format!("{} ", quicklink.name)))
-            }
-            "open" => {
-                self.open(&quicklink, "")?;
-                Ok(AfterAction::Close)
-            }
-            "edit" => Ok(AfterAction::Edit),
-            "copy" => {
-                self.clipboard.set_text(&quicklink.text)?;
-                Ok(AfterAction::Close)
-            }
-            "delete" => {
-                self.items.remove(&quicklink)?;
-                Ok(AfterAction::Reload)
-            }
-            _ => Err(ApiError::ItemNotFound(action_id.to_string())),
-        }
+        self.items
+            .run_action(item_id, action_id, |quicklink| match action_id {
+                "open" if self.items.takes_words(quicklink) => {
+                    Ok(AfterAction::Search(format!("{} ", quicklink.name)))
+                }
+                "open" => {
+                    self.open(quicklink, "")?;
+                    Ok(AfterAction::Close)
+                }
+                "copy" => {
+                    self.clipboard.set_text(&quicklink.text)?;
+                    Ok(AfterAction::Close)
+                }
+                _ => Err(ApiError::ItemNotFound(action_id.to_string())),
+            })
     }
 
     fn form(&self, _command_id: &str, item_id: Option<&str>) -> Option<Form> {
@@ -262,29 +236,19 @@ fn copied_link(clipboard: &dyn ClipboardApi) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemoryClipboard, MemorySettings, MemoryStorage};
-    use std::cell::RefCell;
-
-    #[derive(Default)]
-    struct Browser(RefCell<Vec<String>>);
-    impl BrowserApi for Browser {
-        fn open_url(&self, url: &str) -> Result<(), ApiError> {
-            self.0.borrow_mut().push(url.to_string());
-            Ok(())
-        }
-    }
+    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage};
 
     struct Fixture {
         plugin: QuicklinksPlugin,
         settings: Arc<MemorySettings>,
         clipboard: Rc<MemoryClipboard>,
-        browser: Rc<Browser>,
+        browser: Rc<MemoryBrowser>,
     }
 
     fn fixture() -> Fixture {
         let settings = Arc::new(MemorySettings::default());
         let clipboard = Rc::new(MemoryClipboard::default());
-        let browser = Rc::new(Browser::default());
+        let browser = Rc::new(MemoryBrowser::default());
         Fixture {
             plugin: QuicklinksPlugin::new(
                 Arc::new(MemoryStorage::default()),

@@ -8,7 +8,6 @@ name = "launcher"
 
 [dependencies]
 api.workspace = true
-runtime.workspace = true
 fend-core.workspace = true
 jiff.workspace = true
 serde.workspace = true

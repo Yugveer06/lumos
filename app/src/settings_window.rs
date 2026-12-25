@@ -238,14 +238,6 @@ pub fn refresh() {
     with_state(State::refresh);
 }
 
-/// The list of plugins is another one than before.
-pub fn plugins_changed() {
-    with_state(|state| {
-        state.refresh();
-        state.show_items();
-    });
-}
-
 fn bring_to_front(window: &SettingsWindow) {
     #[cfg(target_os = "windows")]
     if let Ok(handle) = window.window().window_handle().window_handle() {
@@ -448,10 +440,8 @@ impl State {
                 },
                 _ => place,
             };
-            items.push(Item {
-                icon: own_icon(&row.target).to_string(),
-                ..item(place, &row.view, "Lumos", true)
-            });
+            let icon = own_icon(&row.target);
+            items.push(item(place, icon, &row.view, "Lumos", true));
         }
         let core = self.host.core.borrow();
         let plugins = core.registry().plugins().iter();
@@ -484,12 +474,15 @@ impl State {
                     Target::Command(id) => Some(id.as_str()),
                     _ => None,
                 };
-                let icon = manifest.icon_name(command).to_string();
-                let place = place(Some(row.target));
-                items.push(Item {
+                let icon = manifest.icon_name(command);
+                let (owner, is_builtin) = (&manifest.name, is_builtin(manifest));
+                items.push(item(
+                    place(Some(row.target)),
                     icon,
-                    ..item(place, &row.view, &manifest.name, is_builtin(manifest))
-                });
+                    &row.view,
+                    owner,
+                    is_builtin,
+                ));
             }
         }
         items
@@ -579,14 +572,11 @@ impl State {
         }
     }
 
-    fn page_filters(&self) -> Vec<(String, Action)> {
-        let page = |id: &str, title: &str, icon: &str| {
-            let shown = Action {
-                icon_name: icon.into(),
-                is_chosen: self.filter.as_deref().unwrap_or_default() == id,
-                ..shown_action(&action(id, title, ""))
-            };
-            (id.to_string(), shown)
+    fn page_filters(&self) -> Vec<Action> {
+        let page = |id: &str, title: &str, icon: &str| Action {
+            icon_name: icon.into(),
+            is_chosen: self.filter.as_deref().unwrap_or_default() == id,
+            ..shown_action(&action(id, title, ""))
         };
         let mut pages = vec![
             page("", "All Settings", "settings"),
@@ -604,12 +594,8 @@ impl State {
         if self.items.is_empty() {
             self.items = self.collect_items();
         }
-        let id = self.filter.clone().unwrap_or_default();
-        let chosen = self
-            .page_filters()
-            .into_iter()
-            .find(|(page, _)| *page == id);
-        let chosen = chosen.map(|(_, action)| action).unwrap_or_default();
+        let mut pages = self.page_filters().into_iter();
+        let chosen = pages.find(|page| page.is_chosen).unwrap_or_default();
         let name = if self.filter.is_some() {
             chosen.title.clone()
         } else {
@@ -628,6 +614,7 @@ impl State {
         };
         if page != LUMOS {
             self.place = Place { page, only: None };
+            self.error = None;
         }
         self.set_filter(None);
         self.rows.set_vec(Vec::new());
@@ -635,11 +622,7 @@ impl State {
     }
 
     fn open_filters(&mut self) {
-        self.filters = self
-            .page_filters()
-            .into_iter()
-            .map(|(_, action)| action)
-            .collect();
+        self.filters = self.page_filters();
         let chosen = self.filters.iter().position(|filter| filter.is_chosen);
         self.window.set_filter_search(SharedString::default());
         self.show_filters("");
@@ -910,6 +893,7 @@ impl State {
             row.view.title = match row.view.kind {
                 SettingKind::Hotkey => "Shortcut",
                 SettingKind::List => "Add",
+                SettingKind::Text if matches!(row.target, Target::CommandAlias(_)) => "Alias",
                 SettingKind::Text => "Value",
                 _ => "",
             }
@@ -1065,9 +1049,10 @@ impl State {
         let settings = self.host.settings.as_ref();
         match self.target(row) {
             Target::Themes => {
-                let (themes, _) = Theme::all(&theme::folder());
-                if let Some(theme) = themes.get(card) {
-                    theme::choose_theme(settings, &theme.name);
+                // The folder can hold other themes by now than those shown.
+                let shown = self.rows.row_data(row);
+                if let Some(card) = shown.and_then(|row| row.cards.row_data(card)) {
+                    theme::choose_theme(settings, &card.title);
                 }
             }
             Target::Layouts => {
@@ -1109,7 +1094,17 @@ impl State {
             rows.extend(permission_rows(manifest));
         }
         let fields = manifest.settings.iter().flat_map(|schema| &schema.fields);
-        rows.extend(fields.map(|field| self.field_row(field, settings)));
+        rows.extend(fields.map(|field| self.field_row(&manifest.id, field, settings)));
+
+        let command_row = |id: &str, title: &str, description: &str, has_hotkey: bool| {
+            let target = Target::Command(id.to_string());
+            let mut row = Row::new(target, SettingKind::Command, title, description)
+                .value(shown_hotkey(&settings.hotkey(id)))
+                .checked(settings.is_command_enabled(id));
+            row.view.alias = settings.alias(id).into();
+            row.view.has_hotkey = has_hotkey;
+            row
+        };
 
         let commands: Vec<&CommandManifest> = manifest
             .commands
@@ -1120,20 +1115,17 @@ impl State {
             rows.push(Row::heading("Commands"));
         }
         for command in commands {
-            let mut row = Row::new(
-                Target::Command(command.id.clone()),
-                SettingKind::Command,
-                &command.title,
-                command.description.as_deref().unwrap_or_default(),
-            )
-            .value(shown_hotkey(&settings.hotkey(&command.id)))
-            .checked(settings.is_command_enabled(&command.id));
-            row.view.alias = settings.alias(&command.id).into();
-            row.view.has_hotkey = matches!(
+            let has_hotkey = matches!(
                 command.mode,
                 CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
             );
-            rows.push(row);
+            let description = command.description.as_deref().unwrap_or_default();
+            rows.push(command_row(
+                &command.id,
+                &command.title,
+                description,
+                has_hotkey,
+            ));
         }
 
         let core = self.host.core.borrow();
@@ -1142,17 +1134,12 @@ impl State {
             rows.push(Row::heading(&format!("Your {}", manifest.name)));
         }
         for command in made {
-            let mut row = Row::new(
-                Target::Command(command.id.clone()),
-                SettingKind::Command,
+            rows.push(command_row(
+                &command.id,
                 &command.title,
                 &command.action,
-            )
-            .value(shown_hotkey(&settings.hotkey(&command.id)))
-            .checked(settings.is_command_enabled(&command.id));
-            row.view.alias = settings.alias(&command.id).into();
-            row.view.has_hotkey = true;
-            rows.push(row);
+                true,
+            ));
         }
 
         let mut plugins = core.registry().plugins().iter();
@@ -1172,7 +1159,7 @@ impl State {
         rows
     }
 
-    fn field_row(&self, field: &SettingsField, settings: &PluginSettings) -> Row {
+    fn field_row(&self, plugin: &str, field: &SettingsField, settings: &PluginSettings) -> Row {
         let description = field.description.as_deref().unwrap_or_default();
         let row = |kind| {
             Row::new(
@@ -1200,7 +1187,7 @@ impl State {
             }
             SettingsFieldType::PathList | SettingsFieldType::StringList => {
                 let mut row = row(SettingKind::List);
-                row.view.entries = strings(&self.entries(field, settings));
+                row.view.entries = strings(&self.entries(plugin, field, settings));
                 row.view.picks_folders = field.field_type == SettingsFieldType::PathList;
                 row
             }
@@ -1216,9 +1203,14 @@ impl State {
     }
 
     /// What is in effect, which for folders includes the usual ones.
-    fn entries(&self, field: &SettingsField, settings: &PluginSettings) -> Vec<String> {
+    fn entries(
+        &self,
+        plugin: &str,
+        field: &SettingsField,
+        settings: &PluginSettings,
+    ) -> Vec<String> {
         let entries = settings.list(&field.key);
-        if self.place.page != FILE_SEARCH || field.key != FOLDERS {
+        if plugin != FILE_SEARCH || field.key != FOLDERS {
             return entries;
         }
         let chosen = entries.into_iter().map(PathBuf::from).collect();
@@ -1390,7 +1382,7 @@ impl State {
         if let Target::Field(field) = self.target(row)
             && let Some((_, settings)) = self.plugin()
         {
-            let mut entries = self.entries(&field, &settings);
+            let mut entries = self.entries(&self.place.page, &field, &settings);
             let before = entries.clone();
             change(&mut entries);
             if entries != before {
@@ -1402,14 +1394,15 @@ impl State {
 
     fn pick_folder(&self, row: usize) {
         let platform = self.platform().clone();
-        let page = self.place.page.clone();
+        let (page, target) = (self.place.page.clone(), self.target(row));
         std::thread::spawn(move || {
             let Some(folder) = platform.pick_folder("Choose a folder to search") else {
                 return;
             };
             let _ = slint::invoke_from_event_loop(move || {
                 with_state(|state| {
-                    if state.place.page == page {
+                    // The window stays usable, so the row can be another one by now.
+                    if state.place.page == page && state.target(row) == target {
                         state.add_entry(row, &folder.to_string_lossy());
                     }
                 });
@@ -1509,8 +1502,8 @@ fn parse(field_type: &SettingsFieldType, text: &str) -> Result<Value, String> {
             Ok(json!(number))
         }
         SettingsFieldType::Float => {
-            let number: f64 = text.parse().map_err(|_| "Enter a number".to_string())?;
-            Ok(json!(number))
+            let number = text.parse().ok().filter(|number: &f64| number.is_finite());
+            Ok(json!(number.ok_or("Enter a number")?))
         }
         _ => Ok(json!(text)),
     }
@@ -1562,13 +1555,13 @@ fn space_keys_row(is_on: bool) -> Row {
     .checked(is_on)
 }
 
-fn item(place: Place, view: &SettingRow, owner: &str, is_builtin: bool) -> Item {
+fn item(place: Place, icon: &str, view: &SettingRow, owner: &str, is_builtin: bool) -> Item {
     Item {
         place,
         title: view.title.to_string(),
         description: view.description.to_string(),
         value: value_of(view),
-        icon: String::new(),
+        icon: icon.to_string(),
         owner: owner.to_string(),
         is_builtin,
     }
@@ -1679,6 +1672,10 @@ mod tests {
         assert!(parse(&field, "0").is_err());
         assert!(parse(&field, "10").is_err());
         assert!(parse(&field, "x").is_err());
+        assert_eq!(parse(&SettingsFieldType::Float, "1.5"), Ok(json!(1.5)));
+        for text in ["nan", "inf", "x"] {
+            assert!(parse(&SettingsFieldType::Float, text).is_err(), "{text}");
+        }
         assert_eq!(parse(&SettingsFieldType::String, " a "), Ok(json!("a")));
     }
 

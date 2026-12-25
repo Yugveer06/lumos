@@ -404,7 +404,8 @@ pub fn split_at_match<'a>(title: &'a str, query: &str) -> (&'a str, &'a str, &'a
     let found = title.char_indices().find_map(|(start, _)| {
         let end = start + query.len();
         let part = title.get(start..end)?;
-        (part.to_lowercase() == query).then_some((start, end))
+        let is_match = part.chars().flat_map(char::to_lowercase).eq(query.chars());
+        is_match.then_some((start, end))
     });
     match found {
         Some((start, end)) if start < end => (&title[..start], &title[start..end], &title[end..]),
@@ -558,9 +559,9 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
     if let Some(detail) = from_page {
         return page_detail(detail, item);
     }
-    let mut facts = Vec::new();
+    let mut facts: Vec<Fact> = Vec::new();
     if !item.kind.is_empty() {
-        facts.push(("Type", item.kind.to_string()));
+        facts.push(fact("Type", item.kind.clone()));
     }
     let is_path = Path::new(item.icon_key.as_str()).is_absolute();
     if !item.subtitle.is_empty() {
@@ -572,14 +573,10 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
             "Answer" => "Calculation",
             _ => "Where",
         };
-        facts.push((label, item.subtitle.to_string()));
+        facts.push(fact(label, item.subtitle.clone()));
     } else if is_path {
-        facts.push(("Where", item.icon_key.to_string()));
+        facts.push(fact("Where", item.icon_key.clone()));
     }
-    let mut facts: Vec<Fact> = facts
-        .into_iter()
-        .map(|(label, value)| fact(label, value))
-        .collect();
     if current_page().is_none() {
         let usage = core.usage_facts(&item.id).into_iter();
         facts.extend(usage.map(|used| fact(&used.label, used.value)));
@@ -875,7 +872,7 @@ impl Palette {
             return;
         }
         let core = self.core.borrow();
-        core.widget_action_ran(&window.get_search_text(), id);
+        core.widget_action_ran(&window.get_search_text(), &action);
         self.hide(window);
     }
 
@@ -890,7 +887,6 @@ impl Palette {
                 results.set_selected(selected.min(last).max(0));
                 page::user_commands_changed();
             }
-            Ok(AfterAction::Wait) => {}
             Ok(AfterAction::Edit) => {
                 page::open_form(window, &self.core, view.clone(), Some(item.to_string()));
             }
@@ -1049,7 +1045,6 @@ impl Palette {
             return;
         }
         match id {
-            "settings" => window.invoke_open_settings(),
             "copy-version" => {
                 let version = concat!("Lumos v", env!("CARGO_PKG_VERSION"));
                 if let Err(e) = self.platform.set_clipboard_text(version) {
@@ -1057,11 +1052,9 @@ impl Palette {
                 }
                 self.hide(window);
             }
-            "quit" => {
-                self.hide(window);
-                let _ = slint::quit_event_loop();
+            _ => {
+                self.run_host_command(window, id);
             }
-            _ => {}
         }
     }
 
@@ -1207,9 +1200,9 @@ pub fn held_digit(text: &str) -> Option<i32> {
 
 fn open_lumos_menu(window: &LauncherWindow) {
     let actions = [
-        action("settings", "Settings", "Ctrl ,"),
+        action("lumos.system/settings", "Settings", "Ctrl ,"),
         action("copy-version", "Copy Version", ""),
-        action("quit", "Quit Lumos", ""),
+        action("lumos.system/quit", "Quit Lumos", ""),
     ];
     let actions = actions.iter().map(shown_action).collect();
     open_menu(window, MenuKind::Lumos, actions);

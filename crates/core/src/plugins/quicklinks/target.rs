@@ -33,8 +33,8 @@ pub fn parse(text: &str) -> Result<String, String> {
         return Ok(text.to_string());
     }
     let host = text.split(['/', '?', '#']).next().unwrap_or_default();
-    let is_local = host == "localhost" || host.starts_with("localhost:");
-    if is_local {
+    // Names without a dot are on the own network, where few have certificates.
+    if host == "localhost" || (has_port(host) && !host.contains('.')) {
         return Ok(format!("http://{text}"));
     }
     if host.contains('.') && !host.contains([' ', '{', '\\']) && !host.starts_with('.') {
@@ -70,11 +70,24 @@ fn resolved_braces(link: &str) -> String {
     PlaceholderResolver::resolve(link, &crate::PlaceholderContext::default())
 }
 
-/// `host:port` looks like a scheme too, but schemes rarely have dots.
+fn has_port(host: &str) -> bool {
+    host.split_once(':').is_some_and(|(name, port)| {
+        !name.is_empty() && !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit())
+    })
+}
+
+/// `host:port` looks like a scheme too.
 fn has_scheme(link: &str) -> bool {
+    let host = link.split(['/', '?', '#']).next().unwrap_or_default();
+    // Only phone numbers follow a scheme as mere digits.
+    let is_number = ["tel:", "sms:"]
+        .iter()
+        .any(|scheme| host.starts_with(scheme));
+    if has_port(host) && !is_number {
+        return false;
+    }
     link.split_once(':').is_some_and(|(scheme, _)| {
         scheme.len() > 1
-            && scheme != "localhost"
             && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
             && scheme
                 .chars()
@@ -93,6 +106,9 @@ mod tests {
             (" github.com/rust-lang ", "https://github.com/rust-lang"),
             ("a.example:8080/x", "https://a.example:8080/x"),
             ("localhost:3000", "http://localhost:3000"),
+            ("nas:5000", "http://nas:5000"),
+            ("devbox:8080/admin?a=b", "http://devbox:8080/admin?a=b"),
+            ("tel:112", "tel:112"),
             ("mailto:a@b.example", "mailto:a@b.example"),
             ("ms-settings:display", "ms-settings:display"),
             ("\\\\server\\share", "\\\\server\\share"),

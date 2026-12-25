@@ -1,8 +1,7 @@
-//! Built-in plugin modules (Phase 3a).
-//! Each module embeds its `plugin.toml` via `include_str!()`.
+//! Built-in plugins. Each module embeds its `plugin.toml`.
 
 mod manifest_file;
-pub(crate) use manifest_file::plugin_manifest_from_toml;
+pub(crate) use manifest_file::{builtin_manifest, plugin_manifest_from_toml};
 
 pub mod applications;
 pub mod calculator;

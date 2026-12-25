@@ -49,7 +49,6 @@ pub struct Command {
     pub kind: String,
     /// Name of an icon. On a `GridView` page, the text the tile shows.
     pub icon: Option<String>,
-    pub keywords: Vec<String>,
     /// Rows of one section must be adjacent; its name heads the first.
     #[serde(default)]
     pub section: Option<String>,
@@ -58,9 +57,6 @@ pub struct Command {
 
 /// The semantic application API. Both Lumos core and plugins call this —
 /// one surface, no bypassing (plan §4).
-///
-/// `Send` today (Phase 1 is single-threaded UI); `Sync` is added when the
-/// runtime is shared across threads.
 pub trait ApplicationsApi: Send {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError>;
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError>;
@@ -118,13 +114,19 @@ pub struct WindowInfo {
 }
 
 /// A source of commands. Lumos merges results from all providers and ranks
-/// them centrally (plan §5). No `Send` bound in Phase 1 (single-threaded
-/// UI); the bound returns when plugin providers run on background threads.
+/// them centrally (plan §5).
 pub trait CommandProvider {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
-    fn query(&self, text: &str, max_results: usize) -> Vec<Command>;
-    fn execute(&self, command_id: &str) -> Result<(), ApiError>;
+
+    /// Results for the root search, for providers that have any.
+    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
+        Vec::new()
+    }
+
+    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        Err(ApiError::ItemNotFound(command_id.to_string()))
+    }
 
     /// Runs a command chosen in the root search or by its shortcut.
     fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
@@ -166,13 +168,6 @@ pub trait CommandProvider {
     /// Label and value pairs shown on the plugin's settings page.
     fn statistics(&self) -> Vec<MetadataItem> {
         Vec::new()
-    }
-
-    /// Execute a fallback command with the unmatched root-search `query`
-    /// available for `{Query}` injection into URL templates (spec §9).
-    /// Defaults to `execute` for providers that don't accept fallback queries.
-    fn execute_query(&self, command_id: &str, _query: &str) -> Result<(), ApiError> {
-        self.execute(command_id)
     }
 
     /// Choices that narrow the page of a `ListView` or `GridView` command. The first is the

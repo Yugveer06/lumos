@@ -7,7 +7,7 @@ use launcher::PluginSettings;
 use launcher::plugin_registry::RegisteredPlugin;
 use launcher::plugins::installed::scan;
 use platform::PlatformServices;
-use plugin_host::{HostActions, ScriptPlugin};
+use plugin_host::{HostActions, Permissions, ScriptPlugin};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,10 @@ thread_local! {
 
 pub fn folder() -> PathBuf {
     runtime::data_folder().join("plugins")
+}
+
+pub fn check_permissions(names: &[String]) -> Result<(), String> {
+    Permissions::parse(names).map(drop)
 }
 
 /// Call once, before [`rescan`].
@@ -115,7 +119,7 @@ pub fn rescan() {
     ) else {
         return;
     };
-    let found = scan(&folder());
+    let found = scan(&folder(), check_permissions);
     let plugins = found
         .into_iter()
         .filter_map(|installed| {
@@ -144,7 +148,7 @@ pub fn rescan() {
     if let Some(hotkeys) = HOTKEYS.with_borrow(Clone::clone) {
         hotkeys.follow_commands();
     }
-    settings_window::plugins_changed();
+    settings_window::refresh();
 }
 
 /// The plugin's settings as they are at the time of asking.

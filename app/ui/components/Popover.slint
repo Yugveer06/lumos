@@ -1,11 +1,11 @@
 //! Menu of actions with its own search.
 import { ListView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
-import { Line, Selectable, Keys } from "Controls.slint";
+import { Line, Selectable, Keys, MenuSurface } from "Controls.slint";
 import { Action } from "Results.slint";
 import { KindIcon, CheckIcon } from "Icons.slint";
 
-export component Popover inherits Rectangle {
+export component Popover inherits MenuSurface {
     in property <string> placeholder;
     in property <string> nothing;
     // With Ctrl, closes the menu that it opened.
@@ -20,25 +20,7 @@ export component Popover inherits Rectangle {
 
     property <length> row-height: max(LumosTheme.row-height, 26px);
 
-    property <float> shown: 0;
-    init => { root.shown = 1; }
-    animate shown {
-        duration: LumosTheme.calm;
-        easing: ease-out;
-    }
-    opacity: root.shown;
-    // How far the menu still is from its place.
-    out property <length> lift: (1 - root.shown) * 8px;
-
     height: min(max(root.actions.length, 1), 8) * root.row-height + 43px;
-    border-radius: LumosTheme.radius + 2px;
-    border-width: 1px;
-    border-color: LumosTheme.line;
-    background: LumosTheme.menu;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: #00000080;
-
     function move(delta: int) {
         root.selected = clamp(root.selected + delta, 0, max(root.actions.length - 1, 0));
         let top = root.selected * root.row-height;
@@ -48,9 +30,6 @@ export component Popover inherits Rectangle {
             list.viewport-y = list.visible-height - top - root.row-height;
         }
     }
-
-    // Keeps clicks beside the rows from closing the menu.
-    TouchArea { }
 
     if input.text == "": Text {
         x: 14px;
@@ -149,7 +128,6 @@ export component Popover inherits Rectangle {
             }
 
             TouchArea {
-                moved => { root.selected = index; }
                 changed has-hover => {
                     if (self.has-hover) {
                         root.selected = index;

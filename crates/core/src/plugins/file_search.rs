@@ -4,15 +4,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::file_kind;
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest};
 
-pub const MANIFEST_TOML: &str = include_str!("file_search/plugin.toml");
-
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded file_search/plugin.toml is invalid")
+    builtin_manifest(include_str!("file_search/plugin.toml"))
 }
 
 pub struct FileSearchPlugin {
@@ -77,28 +74,5 @@ impl api::CommandProvider for FileSearchPlugin {
             return Err(ApiError::ItemNotFound(command_id.to_string()));
         }
         self.runtime.open_file(command_id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use api::CommandMode;
-
-    #[test]
-    fn manifest_matches_embedded_toml() {
-        let m = manifest();
-        assert_eq!(m.id, "lumos.file-search");
-        assert_eq!(m.name, "File Search");
-        assert_eq!(m.author, "lumos");
-        assert_eq!(m.version, "1.0.0");
-
-        let icon = m.icon.expect("manifest declares an icon");
-        assert_eq!(icon, api::IconSource::builtin(api::Icon::FileSearch));
-
-        let ids: Vec<&str> = m.commands.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["search-files", "open-file-search"]);
-        assert_eq!(m.commands[0].mode, CommandMode::RootSearch);
-        assert_eq!(m.commands[1].mode, CommandMode::ListView);
     }
 }

@@ -282,14 +282,6 @@ impl CommandProvider for ScriptPlugin {
         &self.manifest.name
     }
 
-    fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
-    }
-
     fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
         let command = command_id
             .strip_prefix(self.manifest.id.as_str())

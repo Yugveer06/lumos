@@ -7,9 +7,7 @@
 //! declared in `plugin.toml` the single source of truth — the Rust code can
 //! never silently drift from it.
 //!
-//! `source` always comes from the `[plugin]` table (missing → `Builtin`).
-//! External loaders inject `NativeProcess`/`Wasm` after parsing; `plugin.toml`
-//! never declares it.
+//! `source` is `Builtin` until the loader of installed plugins says otherwise.
 
 use api::{
     Capability, CommandManifest, PluginManifest, SettingsSchema, ToolManifest, WidgetManifest,
@@ -45,4 +43,9 @@ pub fn plugin_manifest_from_toml(src: &str) -> Result<PluginManifest, toml::de::
     manifest.settings = file.settings;
     manifest.widget = file.widget;
     Ok(manifest)
+}
+
+/// The manifest of a plugin that is part of Lumos.
+pub fn builtin_manifest(src: &str) -> PluginManifest {
+    plugin_manifest_from_toml(src).unwrap_or_else(|e| panic!("{e} in the built-in {src}"))
 }

@@ -94,6 +94,14 @@ impl Theme {
         Ok(theme)
     }
 
+    /// The theme with this name, reading `folder` only if it is not built in.
+    pub fn named(name: &str, folder: &Path) -> Option<Self> {
+        let is_wanted = |theme: &Self| theme.name == name;
+        let mut built_in = BUILT_IN.iter().filter_map(|text| Self::parse(text).ok());
+        let own = || Self::all(folder).0.into_iter().find(is_wanted);
+        built_in.find(is_wanted).or_else(own)
+    }
+
     /// The built-in themes, then those in `folder`. A file that cannot be used
     /// is described instead.
     pub fn all(folder: &Path) -> (Vec<Self>, Vec<String>) {

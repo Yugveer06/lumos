@@ -162,16 +162,10 @@ export component LauncherWindow inherits Window {
                 accepted => { Results.activate(Results.selected); }
                 moved(delta, wraps) => {
                     root.notice = "";
-                    let last = max(Results.items.length - 1, 0);
-                    let target = Results.selected + delta;
                     if (Results.is-grid && abs(delta) <= 8) {
                         Results.selected = Results.neighbor(Results.selected, 0, wraps ? delta : Results.page(delta / 8));
-                    } else if (wraps && target < 0) {
-                        Results.selected = last;
-                    } else if (wraps && target > last) {
-                        Results.selected = 0;
                     } else {
-                        Results.selected = clamp(target, 0, last);
+                        Results.move(delta, wraps);
                     }
                 }
                 has-tiles: Results.is-grid && !root.form-open;
@@ -285,7 +279,6 @@ export component LauncherWindow inherits Window {
             }
         }
 
-        // Grab area for moving the window.
         TouchArea {
             y: 0px;
             height: 6px;

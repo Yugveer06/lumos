@@ -136,6 +136,16 @@ fn with_notation(query: &str) -> Vec<String> {
     written
 }
 
+/// What follows a rate, how it changes an amount, and what that is called.
+const RATES: [(&[&str], char, &str); 6] = [
+    (&["off"], '-', "After discount"),
+    (&["discount", "on"], '-', "After discount"),
+    (&["tip", "on"], '+', "Total with tip"),
+    (&["tax", "on"], '+', "Total with tax"),
+    (&["vat", "on"], '+', "Total with tax"),
+    (&["on"], '+', "Total"),
+];
+
 fn percentage(words: &[&str]) -> Option<(String, Option<&'static str>)> {
     let is_rate = |word: &str| word.len() > 1 && word.ends_with('%');
     let share = |part: &[&str], whole: &[&str]| {
@@ -146,15 +156,9 @@ fn percentage(words: &[&str]) -> Option<(String, Option<&'static str>)> {
     if let [rate, rest @ ..] = words
         && is_rate(rate)
     {
-        let (sign, label, amount) = match rest {
-            ["off" | "OFF", amount @ ..] | ["discount", "on", amount @ ..] => {
-                ("-", "After discount", amount)
-            }
-            ["tip", "on", amount @ ..] => ("+", "Total with tip", amount),
-            ["tax" | "vat" | "VAT", "on", amount @ ..] => ("+", "Total with tax", amount),
-            ["on", amount @ ..] => ("+", "Total", amount),
-            _ => return None,
-        };
+        let (amount, sign, label) = RATES
+            .iter()
+            .find_map(|(start, sign, label)| Some((strip_start(rest, start)?, sign, *label)))?;
         if amount.is_empty() {
             return None;
         }

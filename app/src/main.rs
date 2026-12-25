@@ -1,5 +1,3 @@
-//! Lumos application binary main entry point.
-
 // A console program opened from Explorer gets a terminal window of its own.
 #![windows_subsystem = "windows"]
 
@@ -35,11 +33,6 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-// The core lives on the UI thread only: Slint callbacks and the marshalled
-// hotkey/tray/focus closures all run their bodies via
-// `slint::invoke_from_event_loop`, which executes on this thread. Reads of
-// CORE_STATE therefore always happen on the UI thread, never on the
-// notifying threads directly (thread-locals are not shared across threads).
 thread_local! {
     static CORE_STATE: RefCell<Option<Rc<RefCell<LauncherCore>>>> = const { RefCell::new(None) };
     static RUNTIME_STATE: RefCell<Option<Rc<LumosRuntime>>> = const { RefCell::new(None) };
@@ -99,9 +92,6 @@ impl SingleInstanceGuard {
                 Err("Another instance of Lumos is already running.".into())
             }
             _ => {
-                // WAIT_FAILED (or any unknown status): treat as fatal and
-                // release the handle; the debug_assert below documents the
-                // unexpected state in debug builds.
                 debug_assert!(false, "unexpected WaitForSingleObject status: {wait:#x}");
                 // SAFETY: Release the mutex handle we failed to acquire.
                 unsafe {
@@ -170,7 +160,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let storage = Arc::new(FileStorage::open_default());
     let rates = Arc::new(ExchangeRates::default());
     let clipboard_history = Arc::new(ClipboardHistory::open(storage.clone()));
-    let settings: Arc<dyn SettingsApi> = Arc::new(SettingsFile::open_default());
+    let settings: Arc<dyn SettingsApi> =
+        Arc::new(SettingsFile::open(&data_folder().join("settings.toml")));
     let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
         applications: runtime.clone(),
         file_search: runtime.clone(),
@@ -182,6 +173,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clipboard_history: clipboard_history.clone(),
         settings: settings.clone(),
         plugins_folder: plugins::folder(),
+        check_permissions: plugins::check_permissions,
     })));
     let recorder = ClipboardRecorder::new(clipboard_history, settings.clone());
     runtime.watch_clipboard(move |content, source| recorder.copied(content, source));
@@ -199,8 +191,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     rediscover_applications(&runtime, &window);
     refresh_file_index(&runtime, &core.borrow());
 
-    // Single runtime-owned platform instance (plan §3.2, §4 bootstrap
-    // exception: host-level window lifecycle and hotkey concerns).
     let platform = runtime.platform_services().clone();
     let is_visible = Arc::new(AtomicBool::new(false));
 
@@ -411,8 +401,6 @@ fn rediscover_applications(runtime: &LumosRuntime, window: &LauncherWindow) {
 }
 
 fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInfo]) {
-    // Runs on the UI thread (marshalled via invoke_from_event_loop): apply the
-    // discovered apps to the runtime and refresh the visible results.
     RUNTIME_STATE.with(|runtime_cell| {
         if let Some(runtime) = runtime_cell.borrow().as_ref() {
             runtime.apply_discovered(apps);

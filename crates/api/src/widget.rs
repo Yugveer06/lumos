@@ -55,5 +55,5 @@ pub trait WidgetProvider: Send + Sync {
     }
 
     /// Called after the user ran one of the actions offered for `query`.
-    fn action_ran(&self, _query: &str, _action_id: &str) {}
+    fn action_ran(&self, _query: &str, _action: &WidgetAction) {}
 }

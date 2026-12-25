@@ -60,6 +60,7 @@ const ICONS: &[(&str, &[u8])] = &icons![
     "snippet",
     "sort",
     "star",
+    "terminal",
     "text-file",
     "trash",
     "upload",
@@ -108,6 +109,10 @@ mod tests {
                 source.is_some() || *name == "lumos",
                 "plugins cannot ask for {name}"
             );
+        }
+        for icon in api::Icon::ALL {
+            let name = icon.serialized_name();
+            assert!(ICONS.iter().any(|(known, _)| *known == name), "{name}");
         }
     }
 }

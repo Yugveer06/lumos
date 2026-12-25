@@ -1,9 +1,9 @@
 //! `lumos.snippets` built-in plugin: saved texts pasted by name.
 
 use crate::placeholder::{PlaceholderContext, PlaceholderResolver};
-use crate::plugins::plugin_manifest_from_toml;
+use crate::plugins::builtin_manifest;
 use crate::plugins::user_items::{
-    ItemKind, UserItem, UserItems, action, alias_field, field, rejected,
+    ItemKind, NEW_ITEM, UserItem, UserItems, action, alias_field, field, rejected,
 };
 use crate::settings::PluginSettings;
 use api::{
@@ -14,15 +14,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub const MANIFEST_TOML: &str = include_str!("snippets/plugin.toml");
-
 const ID: &str = "lumos.snippets";
-const NEW_ITEM: &str = "new";
 
-/// Manifest parsed from the embedded `plugin.toml` — single source of truth.
 #[must_use]
 pub fn manifest() -> PluginManifest {
-    plugin_manifest_from_toml(MANIFEST_TOML).expect("embedded snippets/plugin.toml is invalid")
+    builtin_manifest(include_str!("snippets/plugin.toml"))
 }
 
 pub struct SnippetsPlugin {
@@ -40,6 +36,8 @@ impl SnippetsPlugin {
         let kind = ItemKind {
             plugin_id: ID,
             storage_key: "snippets",
+            title: "Snippet",
+            icon: "snippet",
             words_token: "argument",
         };
         Self {
@@ -99,10 +97,6 @@ impl CommandProvider for SnippetsPlugin {
             .collect()
     }
 
-    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
-        Err(ApiError::ItemNotFound(command_id.to_string()))
-    }
-
     fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
         let (snippet, words) = self.items.parse_id(command_id)?;
         Ok(AfterAction::PasteText(self.resolve(&snippet, words)))
@@ -114,8 +108,7 @@ impl CommandProvider for SnippetsPlugin {
     }
 
     fn takes_query(&self, command_id: &str) -> bool {
-        let snippet = self.items.find(command_id);
-        snippet.is_some_and(|snippet| self.items.takes_words(&snippet))
+        self.items.takes_query(command_id)
     }
 
     fn view_items(
@@ -125,24 +118,10 @@ impl CommandProvider for SnippetsPlugin {
         _filter: usize,
         max_results: usize,
     ) -> Vec<Command> {
-        if self.items.all().is_empty() {
-            return vec![Command {
-                id: NEW_ITEM.to_string(),
-                title: "Create Snippet".to_string(),
-                subtitle: "You have none yet".to_string(),
-                icon: Some("snippet".to_string()),
-                kind: "Command".to_string(),
-                ..Command::default()
-            }];
-        }
-        let found = self.items.matching(text, max_results);
-        found
-            .iter()
-            .map(|snippet| Command {
-                subtitle: String::new(),
-                ..self.command(snippet)
-            })
-            .collect()
+        self.items.rows(text, max_results, |snippet| Command {
+            subtitle: String::new(),
+            ..self.command(snippet)
+        })
     }
 
     fn view_detail(&self, _command_id: &str, item_id: &str) -> Option<ItemDetail> {
@@ -183,27 +162,18 @@ impl CommandProvider for SnippetsPlugin {
         item_id: &str,
         action_id: &str,
     ) -> Result<AfterAction, ApiError> {
-        if action_id == "create" {
-            return Ok(AfterAction::Create);
-        }
-        let not_found = || ApiError::ItemNotFound(item_id.to_string());
-        let snippet = self.items.find(item_id).ok_or_else(not_found)?;
-        match action_id {
-            "paste" | "copy" if self.items.takes_words(&snippet) => {
-                Ok(AfterAction::Search(format!("{} ", snippet.name)))
-            }
-            "paste" => Ok(AfterAction::PasteText(self.resolve(&snippet, ""))),
-            "copy" => {
-                self.clipboard.set_text(&self.resolve(&snippet, ""))?;
-                Ok(AfterAction::Close)
-            }
-            "edit" => Ok(AfterAction::Edit),
-            "delete" => {
-                self.items.remove(&snippet)?;
-                Ok(AfterAction::Reload)
-            }
-            _ => Err(ApiError::ItemNotFound(action_id.to_string())),
-        }
+        self.items
+            .run_action(item_id, action_id, |snippet| match action_id {
+                "paste" | "copy" if self.items.takes_words(snippet) => {
+                    Ok(AfterAction::Search(format!("{} ", snippet.name)))
+                }
+                "paste" => Ok(AfterAction::PasteText(self.resolve(snippet, ""))),
+                "copy" => {
+                    self.clipboard.set_text(&self.resolve(snippet, ""))?;
+                    Ok(AfterAction::Close)
+                }
+                _ => Err(ApiError::ItemNotFound(action_id.to_string())),
+            })
     }
 
     fn form(&self, _command_id: &str, item_id: Option<&str>) -> Option<Form> {

@@ -1,6 +1,6 @@
 //! Currency conversion with rates supplied by the host.
 
-use super::{Answer, Deadline, format_number};
+use super::{Answer, calculate, format_number, in_engine_notation, tokenize};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
@@ -81,18 +81,8 @@ pub fn evaluate(query: &str, rates: &ExchangeRates, limit: Duration) -> Option<A
     if source == target {
         return None;
     }
-    let result = fend_core::evaluate_with_interrupt(
-        amount,
-        &mut fend_core::Context::new(),
-        &Deadline::after(limit),
-    )
-    .ok()?;
-    let output = result.get_main_result();
-    let amount: f64 = output
-        .strip_prefix("approx. ")
-        .unwrap_or(output)
-        .parse()
-        .ok()?;
+    let amount = in_engine_notation(&mut tokenize(amount));
+    let amount: f64 = calculate(&amount, limit)?.0.parse().ok()?;
 
     let converted = amount / from_rate * to_rate;
     let code = target.to_uppercase();
@@ -157,6 +147,9 @@ mod tests {
             ("5 usd to $", ""),
             ("(20 + 5) * 2 dollars to yen", "8,000.00 JPY"),
             ("100usd to eur", "80.00 EUR"),
+            ("2,5 eur to usd", "3.12 USD"),
+            ("€2,500 to usd", "3,125.00 USD"),
+            ("$100 + 10% to eur", "88.00 EUR"),
             ("1 usd to btc", "0.000020 BTC"),
             ("₹905 as usd", "10.00 USD"),
             ("usd to eur", "0.8000 EUR"),

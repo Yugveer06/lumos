@@ -1,7 +1,7 @@
 """Draws app/assets/icons: a Lucide symbol on a gradient tile for every name.
 
-Run it after changing ICONS, and add new names to KindIcon in Icons.slint and
-to `Icon` in crates/api/src/icon.rs.
+Run it after changing ICONS, and add new names to app/src/icons.rs and to
+`Icon` in crates/api/src/icon.rs.
 """
 
 import re
@@ -68,6 +68,7 @@ ICONS = {
     "snippet": ("TextQuote", PINK),
     "sort": ("ArrowDownAZ", INDIGO),
     "star": ("Star", AMBER),
+    "terminal": ("SquareTerminal", INDIGO),
     "text-file": ("FileText", BLUE),
     "trash": ("Trash", RED),
     "upload": ("Upload", BLUE),

@@ -111,6 +111,50 @@ export component Keys inherits HorizontalLayout {
     }
 }
 
+// What a key does, which clicking the text does as well.
+export component Hint inherits HorizontalLayout {
+    in property <string> text;
+    in property <[string]> keys;
+    callback clicked();
+    spacing: 7px;
+    Text {
+        text: root.text;
+        font-size: LumosTheme.small;
+        color: LumosTheme.text-secondary;
+        vertical-alignment: center;
+        TouchArea { clicked => { root.clicked(); } }
+    }
+    Keys { keys: root.keys; }
+}
+
+// Floats above everything else, and appears gently.
+export component MenuSurface inherits Rectangle {
+    in property <duration> appears-in: LumosTheme.calm;
+    // How far it still is from its place.
+    out property <length> lift: (1 - root.shown) * 8px;
+
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown {
+        duration: root.appears-in;
+        easing: ease-out;
+    }
+    opacity: root.shown;
+
+    border-radius: LumosTheme.radius + 2px;
+    border-width: 1px;
+    border-color: LumosTheme.line;
+    background: LumosTheme.menu;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #00000080;
+
+    // Keeps clicks beside the rows from closing it.
+    TouchArea { }
+
+    @children
+}
+
 export component Button inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;

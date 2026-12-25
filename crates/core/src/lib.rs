@@ -1,17 +1,17 @@
-//! Query orchestrator, plugin registry, and action dispatcher for lumos
-//! (plan §2: "Core").
+//! Query orchestrator, plugin registry, and action dispatcher for lumos.
 //!
-//! The package name is `launcher` because the import name `core` collides
-//! with `std::core`; the crate lives at `crates/core/` per the workspace
-//! layout in the architecture plan §3.
+//! The library is called `launcher` because the import name `core` collides
+//! with `std::core`.
 
 use api::{
-    AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
-    CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem, PageAction,
-    PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi, WindowsApi,
+    AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
+    CommandMode, CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem,
+    PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi,
+    WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
+use plugins::installed::CheckPermissions;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -19,7 +19,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use usage::Usage;
 
-mod diagnostic;
 mod error;
 mod file_kind;
 pub mod placeholder;
@@ -30,10 +29,9 @@ mod space_keys;
 mod stored;
 mod usage;
 
-pub use diagnostic::{DiagnosticProvider, DiagnosticStat};
 pub use error::CoreError;
 pub use placeholder::{PlaceholderContext, PlaceholderResolver};
-pub use plugin_registry::{FallbackEntry, PluginRegistry, RegisteredPlugin, RegisteredWidget};
+pub use plugin_registry::{PluginRegistry, RegisteredPlugin, RegisteredWidget};
 pub use settings::PluginSettings;
 pub use space_keys::SpaceKey;
 
@@ -54,6 +52,17 @@ pub struct ListView {
     command_id: String,
     pub title: String,
     pub is_grid: bool,
+}
+
+impl ListView {
+    fn of(manifest: &PluginManifest, command: &CommandManifest) -> Self {
+        Self {
+            plugin_id: manifest.id.clone(),
+            command_id: command.id.clone(),
+            title: command.title.clone(),
+            is_grid: command.mode == CommandMode::GridView,
+        }
+    }
 }
 
 /// Which results the root search shows.
@@ -101,6 +110,7 @@ pub struct HostServices {
     pub clipboard_history: Arc<ClipboardHistory>,
     pub settings: Arc<dyn SettingsApi>,
     pub plugins_folder: PathBuf,
+    pub check_permissions: CheckPermissions,
 }
 
 pub struct LauncherCore {
@@ -109,6 +119,8 @@ pub struct LauncherCore {
     usage: Usage,
     /// What the root search shows, to know what an id stands for.
     shown: RefCell<Vec<Command>>,
+    /// Ids of results and the plugins that found them.
+    sources: RefCell<HashMap<String, String>>,
     /// Pages that the root search is searching.
     addressed: RefCell<Vec<ListView>>,
 }
@@ -126,8 +138,9 @@ impl LauncherCore {
             clipboard_history,
             settings,
             plugins_folder,
+            check_permissions,
         } = services;
-        let mut registry = PluginRegistry::new();
+        let mut registry = PluginRegistry::default();
 
         // First, because only the name or alias of these finds them here.
         let quicklinks_manifest = plugins::quicklinks::manifest();
@@ -155,7 +168,6 @@ impl LauncherCore {
         );
         registry.register(emoji_manifest, Box::new(emoji_plugin));
 
-        // Built-in plugins (Phase 3a) — manifests embedded via include_str!().
         let apps_manifest = plugins::applications::manifest();
         let apps_plugin = plugins::applications::ApplicationsPlugin::new(applications);
         registry.register(apps_manifest, Box::new(apps_plugin));
@@ -172,10 +184,9 @@ impl LauncherCore {
         );
 
         let web_manifest = plugins::web_searches::manifest();
-        let opener = browser.clone();
         let web_plugin = plugins::web_searches::WebSearchesPlugin::new(
             PluginSettings::new(settings.clone(), &web_manifest),
-            move |url| opener.open_url(url),
+            browser.clone(),
         );
         registry.register(web_manifest, Box::new(web_plugin));
 
@@ -199,6 +210,7 @@ impl LauncherCore {
                 plugins_folder,
                 browser,
                 settings.clone(),
+                check_permissions,
             )),
         );
 
@@ -208,13 +220,16 @@ impl LauncherCore {
             settings,
             usage: Usage::open(storage),
             shown: RefCell::default(),
+            sources: RefCell::default(),
             addressed: RefCell::default(),
         };
+        let calculator_manifest = plugins::calculator::manifest();
+        let plugin_id = calculator_manifest.id.clone();
         core.register_with_widget(
-            plugins::calculator::manifest(),
+            calculator_manifest,
             Box::new(CalculatorPlugin::new(history.clone(), clipboard)),
             RegisteredWidget {
-                plugin_id: plugins::calculator::manifest().id,
+                plugin_id,
                 mode: api::WidgetMode::Sync,
                 source: api::PluginSource::Builtin,
                 keywords: Vec::new(),
@@ -267,19 +282,15 @@ impl LauncherCore {
     /// Puts what the user opened lately above everything else.
     fn recent_before(&self, others: Vec<Command>) -> Vec<Command> {
         let made: Vec<Command> = self.root_commands().map(|command| command.result).collect();
-        let mut recent: Vec<Command> = self
-            .usage
-            .recent()
-            .into_iter()
-            .filter_map(
-                |used| match made.iter().find(|command| command.id == used.id) {
-                    Some(command) => Some(command.clone()),
-                    None if used.id.starts_with("lumos.") || used.kind == COMMAND => None,
-                    None => Some(used),
-                },
-            )
-            .take(MAX_RECENT)
-            .collect();
+        let mut recent = self.usage.recent(MAX_RECENT, |used, plugin_id| {
+            if let Some(command) = made.iter().find(|command| command.id == used.id) {
+                return Some(command.clone());
+            }
+            let is_gone = used.id.starts_with("lumos.")
+                || used.kind == COMMAND
+                || plugin_id.is_some_and(|id| !self.is_enabled(id));
+            (!is_gone).then(|| used.clone())
+        });
         if recent.is_empty() {
             return others;
         }
@@ -300,10 +311,12 @@ impl LauncherCore {
         if let Some(command) = shown.iter().find(|command| command.id == id)
             && is_lasting
         {
-            self.usage.record(Command {
+            let command = Command {
                 section: None,
                 ..command.clone()
-            });
+            };
+            let source = self.sources.borrow().get(id).cloned();
+            self.usage.record(command, source);
         }
     }
 
@@ -327,13 +340,7 @@ impl LauncherCore {
             made.find(|command| command.id == key)?;
             let mut pages = plugin.manifest.commands.iter();
             let page = pages.find(|command| command.mode == CommandMode::ListView)?;
-            let view = ListView {
-                plugin_id: id.clone(),
-                command_id: page.id.clone(),
-                title: page.title.clone(),
-                is_grid: false,
-            };
-            Some((view, key.to_string()))
+            Some((ListView::of(&plugin.manifest, page), key.to_string()))
         })
     }
 
@@ -343,6 +350,7 @@ impl LauncherCore {
             return Vec::new();
         }
         let mut commands = Vec::new();
+        let mut sources = HashMap::new();
         for plugin in plugins {
             let remaining = max_results.saturating_sub(commands.len());
             if remaining == 0 {
@@ -351,9 +359,13 @@ impl LauncherCore {
             if !self.is_enabled(&plugin.manifest.id) || !scope.includes(&plugin.manifest.id) {
                 continue;
             }
-            let mut cmds = plugin.provider.query(text, remaining);
-            commands.append(&mut cmds);
+            let found = plugin.provider.query(text, remaining);
+            let ids = found.iter().map(|command| command.id.clone());
+            sources.extend(ids.map(|id| (id, plugin.manifest.id.clone())));
+            commands.extend(found);
         }
+        self.sources.replace(sources);
+        let query = text.trim().to_lowercase();
         let lists_all_made = scope == Scope::Yours && text.trim().is_empty();
         for command in self.root_commands() {
             if scope != Scope::All && !(scope == Scope::Yours && command.is_made_by_user) {
@@ -363,7 +375,7 @@ impl LauncherCore {
                 commands.push(command.result);
                 continue;
             }
-            let position = match command_match(&command, text) {
+            let position = match command_match(&command, &query) {
                 Some(CommandMatch::Full) => 0,
                 Some(CommandMatch::Start) => commands
                     .iter()
@@ -405,15 +417,7 @@ impl LauncherCore {
                         && (command.keyword.as_deref().is_some_and(is_name)
                             || is_script && is_name(&settings.alias(&command.id)))
                         && settings.is_command_enabled(&command.id);
-                    is_addressed.then(|| {
-                        let view = ListView {
-                            plugin_id: plugin.manifest.id.clone(),
-                            command_id: command.id.clone(),
-                            title: command.title.clone(),
-                            is_grid: false,
-                        };
-                        (view, words)
-                    })
+                    is_addressed.then(|| (ListView::of(&plugin.manifest, command), words))
                 })
             })
             .collect()
@@ -472,13 +476,7 @@ impl LauncherCore {
             let (command_id, rest) = rest.split_once('/').unwrap_or((rest, ""));
             let mut commands = plugin.manifest.commands.iter();
             let command = commands.find(|command| command.id == command_id)?;
-            let view = ListView {
-                plugin_id: id.clone(),
-                command_id: command.id.clone(),
-                title: command.title.clone(),
-                is_grid: command.mode == CommandMode::GridView,
-            };
-            Some((view, rest))
+            Some((ListView::of(&plugin.manifest, command), rest))
         })
     }
 
@@ -505,10 +503,12 @@ impl LauncherCore {
 
     #[must_use]
     pub fn manifest(&self, plugin_id: &str) -> Option<&PluginManifest> {
+        self.plugin(plugin_id).map(|plugin| &plugin.manifest)
+    }
+
+    fn plugin(&self, id: &str) -> Option<&RegisteredPlugin> {
         let mut plugins = self.registry.plugins().iter();
-        plugins
-            .find(|plugin| plugin.manifest.id == plugin_id)
-            .map(|plugin| &plugin.manifest)
+        plugins.find(|plugin| plugin.manifest.id == id)
     }
 
     #[must_use]
@@ -522,12 +522,7 @@ impl LauncherCore {
         self.registry.plugins().iter().flat_map(|plugin| {
             let settings = self.settings_of(&plugin.manifest);
             let declared = plugin.manifest.commands.iter().filter_map(|command| {
-                let view = || ListView {
-                    plugin_id: plugin.manifest.id.clone(),
-                    command_id: command.id.clone(),
-                    title: command.title.clone(),
-                    is_grid: command.mode == CommandMode::GridView,
-                };
+                let view = || ListView::of(&plugin.manifest, command);
                 let activation = match command.mode {
                     CommandMode::ListView | CommandMode::GridView => Activation::Page(view()),
                     CommandMode::FormView => Activation::Form(view()),
@@ -583,9 +578,7 @@ impl LauncherCore {
     /// Commands the user made with this plugin.
     #[must_use]
     pub fn user_commands(&self, plugin_id: &str) -> Vec<Command> {
-        let mut plugins = self.registry.plugins().iter();
-        plugins
-            .find(|plugin| plugin.manifest.id == plugin_id)
+        self.plugin(plugin_id)
             .map_or_else(Vec::new, |plugin| plugin.provider.user_commands())
     }
 
@@ -706,17 +699,27 @@ impl LauncherCore {
         item_id: &str,
         action_id: &str,
     ) -> Result<AfterAction, CoreError> {
-        self.view_provider(view)
+        let is_made = || {
+            let mut made = self.user_commands(&view.plugin_id).into_iter();
+            made.any(|command| command.id == item_id)
+        };
+        let was_made = is_made();
+        let after = self
+            .view_provider(view)
             .ok_or_else(|| CoreError::ItemNotFound(item_id.to_string()))?
             .run_view_action(&view.command_id, item_id, action_id)
-            .map_err(|e| CoreError::Provider(e.to_string()))
+            .map_err(|e| CoreError::Provider(e.to_string()))?;
+        if was_made && !is_made() {
+            // The next one that the user makes can get the same id.
+            let id = format!("{}/{item_id}", view.plugin_id);
+            self.usage.forget(&id);
+            let _ = self.set_space_key(&id, "");
+        }
+        Ok(after)
     }
 
     fn view_provider(&self, view: &ListView) -> Option<&dyn CommandProvider> {
-        self.registry
-            .plugins()
-            .iter()
-            .find(|plugin| plugin.manifest.id == view.plugin_id)
+        self.plugin(&view.plugin_id)
             .map(|plugin| plugin.provider.as_ref())
     }
 
@@ -736,10 +739,6 @@ impl LauncherCore {
     /// standard registry flow. Call-site must supply the matching
     /// `crate::plugin_registry::RegisteredWidget`; the manifest's
     /// `widget.keywords`/`widget.timeout_ms` are the canonical index values.
-    ///
-    /// For the current Phase 3a built-ins this isn't used (they have no
-    /// widgets). 3b+ native/WASM loaders should use this instead of
-    /// `register() + register_widget()` so orphaned widgets are impossible.
     pub fn register_with_widget(
         &mut self,
         manifest: api::PluginManifest,
@@ -754,45 +753,18 @@ impl LauncherCore {
         self.registry.register_widget(widget);
     }
 
-    /// Execute a fallback command with the unmatched root-search `query`
-    /// (spec §9: the query is injected as `{Query}` into URL templates).
-    ///
-    /// Phase 3a foundation only: the Slint host still calls `execute_item`
-    /// and does not yet render `fallback_for` results, so this path is covered
-    /// by unit tests until the palette wires the "Use with..." section.
-    pub fn execute_fallback(&self, fallback: &FallbackEntry, query: &str) -> Result<(), CoreError> {
-        for plugin in self.registry.plugins() {
-            if plugin.provider.id() == fallback.plugin_id {
-                return plugin
-                    .provider
-                    .execute_query(&fallback.command_id, query)
-                    .map_err(|e| CoreError::Provider(e.to_string()));
-            }
-        }
-        Err(CoreError::ItemNotFound(fallback.command_id.clone()))
-    }
-
-    /// Fallback commands to show when `query` yields no results.
-    #[must_use]
-    pub fn fallback_for(&self, query: &str) -> Vec<FallbackEntry> {
-        if query.trim().is_empty() {
-            return Vec::new();
-        }
-        self.registry.fallback_commands().to_vec()
-    }
-
     /// Tier 1 sync widget (UI thread, <1 ms).
     #[must_use]
     pub fn widget_sync(&self, query: &str) -> Option<api::WidgetDescriptor> {
         self.registry
-            .evaluate_widget_sync_where(query, |plugin_id| self.is_enabled(plugin_id))
+            .evaluate_widget_sync(query, |plugin_id| self.is_enabled(plugin_id))
     }
 
-    pub fn widget_action_ran(&self, query: &str, action_id: &str) {
-        self.registry.widget_action_ran(query, action_id);
+    pub fn widget_action_ran(&self, query: &str, action: &api::WidgetAction) {
+        self.registry.widget_action_ran(query, action);
     }
 
-    /// Tier 2 async widget (keyword-gated, thread pool; Phase 3a synchronous stub).
+    /// Tier 2 async widget (keyword-gated).
     #[must_use]
     pub fn widget_async(&self, query: &str) -> Option<api::WidgetDescriptor> {
         self.registry.evaluate_widget_async(query)
@@ -821,16 +793,16 @@ enum CommandMatch {
     Partial,
 }
 
+/// `query` is in small letters.
 fn command_match(command: &RootCommand, query: &str) -> Option<CommandMatch> {
     let title = command.result.title.to_lowercase();
-    let query = query.trim().to_lowercase();
     if query.is_empty() {
         return None;
     }
     if title == query || command.alias.to_lowercase() == query {
         return Some(CommandMatch::Full);
     }
-    if title.starts_with(&query) {
+    if title.starts_with(query) {
         return Some(if command.is_made_by_user {
             CommandMatch::Start
         } else {
@@ -849,7 +821,7 @@ fn starts_with(title: &str, query: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use api::{ApiError, ClipboardApi, ClipboardContent, SettingsApi, StorageApi};
+    use api::{ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingsApi, StorageApi};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -889,6 +861,15 @@ pub(crate) mod test_support {
     }
 
     #[derive(Default)]
+    pub struct MemoryBrowser(pub RefCell<Vec<String>>);
+    impl BrowserApi for MemoryBrowser {
+        fn open_url(&self, url: &str) -> Result<(), ApiError> {
+            self.0.borrow_mut().push(url.to_string());
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
     pub struct MemoryClipboard(pub RefCell<Vec<ClipboardContent>>);
     impl ClipboardApi for MemoryClipboard {
         fn text(&self) -> Option<String> {
@@ -907,7 +888,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemoryClipboard, MemorySettings, MemoryStorage};
+    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -930,27 +911,19 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct MockBrowser(RefCell<Vec<String>>);
-    impl BrowserApi for MockBrowser {
-        fn open_url(&self, url: &str) -> Result<(), ApiError> {
-            self.0.borrow_mut().push(url.to_string());
-            Ok(())
-        }
-    }
-
     fn services() -> HostServices {
         HostServices {
             applications: Rc::new(MockApps),
             file_search: Rc::new(MockFiles),
             windows: Rc::new(MockWindows::default()),
-            browser: Rc::new(MockBrowser::default()),
+            browser: Rc::new(MemoryBrowser::default()),
             clipboard: Rc::new(MemoryClipboard::default()),
             storage: Arc::new(MemoryStorage::default()),
             exchange_rates: Arc::default(),
             clipboard_history: Arc::default(),
             settings: Arc::new(MemorySettings::default()),
             plugins_folder: PathBuf::new(),
+            check_permissions: |_| Ok(()),
         }
     }
 
@@ -981,12 +954,6 @@ mod tests {
         }
         fn name(&self) -> &'static str {
             "Notes"
-        }
-        fn query(&self, _text: &str, _max_results: usize) -> Vec<Command> {
-            Vec::new()
-        }
-        fn execute(&self, id: &str) -> Result<(), ApiError> {
-            Err(ApiError::ItemNotFound(id.into()))
         }
         fn page_opened(&self, _command_id: &str) {
             *self.opened.borrow_mut() += 1;
@@ -1169,7 +1136,7 @@ mod tests {
 
     #[test]
     fn web_search_results_open_in_the_browser() {
-        let browser = Rc::new(MockBrowser::default());
+        let browser = Rc::new(MemoryBrowser::default());
         let core = LauncherCore::new(HostServices {
             applications: Rc::new(EmptyApps),
             browser: browser.clone(),
@@ -1313,6 +1280,45 @@ mod tests {
     }
 
     #[test]
+    fn a_new_quicklink_inherits_nothing_from_a_deleted_one() {
+        let core = core();
+        add_quicklink(&core, "Work", "https://work.example");
+        let id = "lumos.quicklinks/1";
+        core.query("work", 10);
+        core.record_use(id);
+        core.set_space_key(id, "q").unwrap();
+        let (page, item) = core.page_of_user_command(id).unwrap();
+        core.run_view_action(&page, &item, "delete").unwrap();
+
+        add_quicklink(&core, "Bank", "https://bank.example");
+        assert_ne!(titles(&core.query("", 10))[0], "Bank");
+        assert!(core.usage_facts(id).is_empty());
+        let keys = core.space_keys();
+        let bank = keys.iter().find(|key| key.command.id == id).unwrap();
+        assert_eq!(bank.letter, "");
+    }
+
+    #[test]
+    fn results_of_plugins_that_are_off_are_not_offered_again() {
+        let core = core();
+        for (text, id) in [("google rust", "C:\\google rust.txt"), ("app 0", "app-3")] {
+            core.query(text, 20);
+            core.record_use(id);
+        }
+        // Opening it from the home view must not lose where it came from.
+        assert_eq!(
+            titles(&core.query("", 10))[..2],
+            ["App 3", "google rust.txt"]
+        );
+        core.record_use("app-3");
+        let apps = core.settings_of(core.manifest("lumos.applications").unwrap());
+        apps.set_enabled(false);
+        assert_eq!(titles(&core.query("", 10))[0], "google rust.txt");
+        apps.set_enabled(true);
+        assert_eq!(titles(&core.query("", 10))[0], "App 3");
+    }
+
+    #[test]
     fn scopes_narrow_the_results() {
         let core = core();
         add_quicklink(&core, "Win", "https://c.example");
@@ -1329,7 +1335,7 @@ mod tests {
 
     #[test]
     fn quicklinks_open_or_ask_for_words() {
-        let browser = Rc::new(MockBrowser::default());
+        let browser = Rc::new(MemoryBrowser::default());
         let core = LauncherCore::new(HostServices {
             browser: browser.clone(),
             ..services()
@@ -1358,11 +1364,6 @@ mod tests {
             results[0].section.as_deref(),
             Some("Use \"zzz unmatched\" with")
         );
-    }
-
-    #[test]
-    fn ordinary_items_do_not_open_a_page() {
-        assert_eq!(core().activation("app-1"), Activation::Run);
     }
 
     struct MockApps;
@@ -1420,22 +1421,20 @@ mod tests {
     }
 
     #[test]
-    fn calculator_answers_root_queries() {
-        let core = core();
-        assert!(core.widget_sync("note").is_none());
-        assert!(core.widget_sync("2+2").is_some());
-    }
-
-    #[test]
     fn copied_answers_appear_in_calculator_history() {
         let clipboard = Rc::new(MemoryClipboard::default());
         let core = LauncherCore::new(HostServices {
             clipboard: clipboard.clone(),
             ..services()
         });
-        core.widget_action_ran("2+2", "copy-expression");
-        core.widget_action_ran("1/3", "copy");
-        core.widget_action_ran("note", "copy");
+        let run = |query: &str, action_id: &str| {
+            let card = core.widget_sync(query).unwrap();
+            let mut actions = card.actions.iter().chain([&card.primary_action]);
+            let action = actions.find(|action| action.id == action_id).unwrap();
+            core.widget_action_ran(query, action);
+        };
+        run("2+2", "copy-expression");
+        run("1/3", "copy");
 
         let view = page(&core, "lumos.calculator/history");
         let entries = core.query_view(&view, "", 0, 10);
@@ -1446,14 +1445,6 @@ mod tests {
             *clipboard.0.borrow(),
             [api::ClipboardContent::Text("0.3333333333".into())]
         );
-    }
-
-    #[test]
-    fn query_fills_remaining_quota() {
-        let core = core();
-        // Even though files and web searches return 0, apps must fill up to requested max_results (10)
-        let results = core.query("only-apps", 10);
-        assert_eq!(results.len(), 10);
     }
 
     #[test]

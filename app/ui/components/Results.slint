@@ -2,7 +2,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
 import { KindIcon } from "Icons.slint";
-import { Heading, Caption, Line, Selectable, Keys, Button, Entrance } from "Controls.slint";
+import { Heading, Caption, Line, Selectable, Keys, Button, Entrance, Hint } from "Controls.slint";
 
 export struct ResultItem {
     id: string,
@@ -91,23 +91,32 @@ export global Results {
     pure callback neighbor(int, int, int) -> int;
     // Rows in a page, up or down.
     pure callback page(int) -> int;
+
+    public function move(delta: int, wraps: bool) {
+        let last = max(self.items.length - 1, 0);
+        let target = self.selected + delta;
+        self.selected = wraps && target < 0 ? last : wraps && target > last ? 0 : clamp(target, 0, last);
+    }
 }
 
+// The icon of a program or file, or a drawing until there is one.
 component ItemIcon inherits Rectangle {
-    in property <ResultItem> item;
+    in property <bool> has-image;
+    in property <image> image;
+    in property <string> name;
     in property <length> size: 20px;
     width: root.size;
     height: root.size;
 
-    if root.item.has-icon: Image {
+    if root.has-image: Image {
         width: 100%;
         height: 100%;
-        source: root.item.icon;
+        source: root.image;
         image-fit: contain;
     }
 
-    if !root.item.has-icon: KindIcon {
-        name: root.item.icon-name;
+    if !root.has-image: KindIcon {
+        name: root.name;
         size: root.size;
     }
 }
@@ -172,7 +181,11 @@ component ResultRow inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            ItemIcon { item: root.item; }
+            ItemIcon {
+                has-image: root.item.has-icon;
+                image: root.item.icon;
+                name: root.item.icon-name;
+            }
         }
 
         Title {
@@ -356,13 +369,9 @@ component Hero inherits Rectangle {
 
         HorizontalLayout {
             alignment: center;
-            if root.detail.has-image: Image {
-                width: 54px;
-                height: 54px;
-                source: root.detail.image;
-                image-fit: contain;
-            }
-            if !root.detail.has-image: KindIcon {
+            ItemIcon {
+                has-image: root.detail.has-image;
+                image: root.detail.image;
                 name: root.detail.icon-name;
                 size: 54px;
             }
@@ -525,17 +534,11 @@ component ActionBar inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        for action[index] in Results.actions: HorizontalLayout {
+        for action in Results.actions: Hint {
             horizontal-stretch: 0;
-            spacing: 7px;
-            Text {
-                text: action.title;
-                font-size: LumosTheme.small;
-                color: LumosTheme.text-secondary;
-                vertical-alignment: center;
-                TouchArea { clicked => { Results.run-action(action.id); } }
-            }
-            Keys { keys: action.keys; }
+            text: action.title;
+            keys: action.keys;
+            clicked => { Results.run-action(action.id); }
         }
         if root.title == "": Rectangle { }
     }
@@ -692,14 +695,11 @@ export component BestMatch inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                if Results.selected == 0 && Results.detail.has-image: Image {
-                    width: 38px;
-                    height: 38px;
-                    source: Results.detail.image;
-                    image-fit: contain;
-                }
-                if !(Results.selected == 0 && Results.detail.has-image): ItemIcon {
-                    item: root.best;
+                ItemIcon {
+                    property <bool> is-detailed: Results.selected == 0 && Results.detail.has-image;
+                    has-image: self.is-detailed || root.best.has-icon;
+                    image: self.is-detailed ? Results.detail.image : root.best.icon;
+                    name: root.best.icon-name;
                     size: 38px;
                 }
             }
@@ -789,13 +789,9 @@ export component Columns inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                if Results.detail.has-image: Image {
-                    width: 38px;
-                    height: 38px;
-                    source: Results.detail.image;
-                    image-fit: contain;
-                }
-                if !Results.detail.has-image: KindIcon {
+                ItemIcon {
+                    has-image: Results.detail.has-image;
+                    image: Results.detail.image;
                     name: Results.detail.icon-name;
                     size: 38px;
                 }
