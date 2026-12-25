@@ -744,7 +744,7 @@ export component SettingsWindow inherits Window {
         }
     }
 
-    forward-focus: background-focus;
+    forward-focus: search;
 
     keys := FocusScope {
         focus-on-click: false;
@@ -853,6 +853,17 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center;
                                 single-line: true;
                                 edited => { root.search-changed(self.text); }
+                                accepted => { root.page-moved(0); }
+                                key-pressed(event) => {
+                                    if (event.text == Key.DownArrow) {
+                                        root.page-moved(1);
+                                        return accept;
+                                    } else if (event.text == Key.UpArrow) {
+                                        root.page-moved(-1);
+                                        return accept;
+                                    }
+                                    reject
+                                }
                             }
                         }
                     }
