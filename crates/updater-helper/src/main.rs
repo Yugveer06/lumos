@@ -273,6 +273,8 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
         }
     }
 
+    // This program runs from the backup by now, so Windows keeps that one file.
+    let _ = fs::remove_file(&lumos_old);
     let _ = fs::remove_dir_all(&old_dir);
     let _ = fs::remove_dir_all(staged_dir);
 
