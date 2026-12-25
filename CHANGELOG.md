@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.2.1 - 2026-12-25
+
+- Added plugins for GitHub, browser bookmarks, recent projects, packages and Steam games, to copy from the `plugins` folder
+- Added a password setting for plugins, hidden while you type and encrypted by Windows
+- Fixed the emoji picker showing the wrong pictures after a search
+- Fixed the selected emoji being hidden in light themes and in Slate, and centered all of them
+- Fixed long settings pages that did not scroll with the mouse wheel, and descriptions that were cut off
+- Fixed the last result being selected instead of the first when a plugin takes a moment to answer
+- Fixed the previous version staying on the disk after an update
+
 ## 0.2.0 - 2026-12-25
 
 - Added a calculator for math, units, currencies, dates and time zones, right in the search box
