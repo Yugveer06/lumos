@@ -1,5 +1,3 @@
-//! Widget descriptor types and provider trait per `docs/plugin-system.md §6`.
-
 use serde::{Deserialize, Serialize};
 
 use crate::icon::IconSource;

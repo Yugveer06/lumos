@@ -1,13 +1,13 @@
 //! Lumos Runtime: the bridge between the raw OS layer (`platform`) and the
 //! semantic API surface that core and (future) plugins consume.
 //!
-//! Ownership per plan §3.2: the runtime owns `PlatformServices`, the search
+//! The runtime owns `PlatformServices`, the search
 //! engine, and the persistent app cache. Nothing below or above reaches past
 //! it — core calls the API trait methods, the runtime translates between
 //! platform DTOs (`DiscoveredApp` with `PathBuf`) and wasm-safe DTOs
 //! (`api::AppInfo` with `String`), and persists the index via `indexer`.
 //!
-//! Phase 1 is single-threaded (UI thread), so `RefCell` interior mutability
+//! It is used from the UI thread only, so `RefCell` interior mutability
 //! is acceptable; the api traits are `Send`-only for that reason.
 
 use api::{
@@ -212,8 +212,8 @@ impl LumosRuntime {
 
     /// Host-level access to the single platform-services instance.
     ///
-    /// Plan §4 exempts host-level concerns (hotkey registration, window
-    /// lifecycle, Slint integration) from the API-passing rule. The app uses
+    /// Host-level concerns (hotkey registration, window lifecycle, Slint
+    /// integration) do not go through the API traits. The app uses
     /// this accessor instead of constructing a second platform instance, so
     /// all OS access flows through the one runtime-owned instance.
     pub fn platform_services(&self) -> &Arc<dyn PlatformServices> {
@@ -403,9 +403,9 @@ impl WindowsApi for LumosRuntime {
 }
 
 impl LauncherSystemApi for LumosRuntime {
-    /// Phase 1 no-op; window lifecycle lives in the app (bootstrap exception).
+    /// Does nothing: the app owns the window.
     fn hide_palette(&self) {}
-    /// Phase 1 no-op; toast surface is reserved for later phases.
+    /// Does nothing yet.
     fn show_toast(&self, _message: &str) {}
 }
 

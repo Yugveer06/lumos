@@ -1,5 +1,4 @@
 //! Placeholder substitution for web searches, quicklinks, snippets.
-//! Single resolver per `docs/plugin-system.md §9`.
 
 use jiff::ZonedDateTime;
 use std::collections::hash_map::RandomState;

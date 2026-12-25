@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn test_search_performance_100k_items() {
         // 60 runs give a stable P95: with 5 samples a single scheduling
-        // outlier on a busy runner flips the gate (plan §11: fail if > 5 ms).
+        // outlier on a busy runner flips the gate.
         const RUNS: usize = 60;
 
         let mut engine = SearchEngine::new();
@@ -411,7 +411,7 @@ mod tests {
         #[cfg(debug_assertions)]
         let max_allowed_ms = 500;
         #[cfg(not(debug_assertions))]
-        // Plan §11: target < 2 ms, fail > 5 ms. On shared CI runners the
+        // The target is < 2 ms. On shared CI runners the
         // wall-clock P95 for the full search() path (nucleo tick + re-rank)
         // lands at 5-7 ms under noise, so the hard gate uses a regression
         // budget (10x target) that catches real regressions without flaking

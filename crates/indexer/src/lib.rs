@@ -5,8 +5,7 @@
 //!   save.
 //! * `FileIndexer` stores file metadata (name, path, size, mtime) crawled
 //!   from user folders, and runs the crawl on a background worker thread so
-//!   startup and the hotkey path never block on the filesystem (plan §9
-//!   async discovery, §11 cold-start target).
+//!   startup and the hotkey path never block on the filesystem.
 
 use api::AppInfo;
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
@@ -27,7 +26,7 @@ const FILE_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("fil
 
 /// A file discovered by the indexer crawler. Paths are `String` so the DTO
 /// stays wasm-safe, mirroring `api::AppInfo`. Usage fields feed the central
-/// ranker (plan Phase 2 "usage frequency ranking").
+/// ranker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexedFile {
     pub path: String,

@@ -1,5 +1,3 @@
-//! Navigation stack types per `docs/plugin-system.md §6`.
-
 use serde::{Deserialize, Serialize};
 
 /// What an action does when invoked.

@@ -1,5 +1,3 @@
-//! Settings schema types per `docs/plugin-system.md §6, §10`.
-
 use serde::{Deserialize, Serialize};
 
 /// Whole schema rendered by host; plugins never paint settings UI.
@@ -13,12 +11,12 @@ pub struct SettingsSchema {
 
 /// One configurable field.
 ///
-/// Wire form is the flattened spec §2 shape
+/// Wire form is the flattened shape
 /// (`{"key":..,"type":"Select","options":[...]}`), shared with `plugin.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsField {
     pub key: String,
-    /// `type` on the wire (spec §2); named `field_type` because `type` is reserved.
+    /// `type` on the wire; named `field_type` because `type` is reserved.
     #[serde(flatten)]
     pub field_type: SettingsFieldType,
     pub label: String,

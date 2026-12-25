@@ -1,6 +1,6 @@
 //! `plugin.toml` on-disk layout → `PluginManifest`.
 //!
-//! The file format (spec §2) nests administrative metadata under `[plugin]`
+//! The file format nests administrative metadata under `[plugin]`
 //! and keeps `[capabilities]`, `[[commands]]`, `[[tools]]`, `[settings]` and
 //! `[widget]` at top level, whereas `PluginManifest` is the flattened wire
 //! form. Parsing the embedded toml through this type makes the manifest

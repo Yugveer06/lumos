@@ -1,5 +1,3 @@
-//! Accessory model per `docs/plugin-system.md §6`.
-
 use serde::{Deserialize, Serialize};
 
 /// Decorative metadata rendered right-aligned on root list rows.

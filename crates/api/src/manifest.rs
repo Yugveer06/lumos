@@ -1,4 +1,3 @@
-//! Manifest types per `docs/plugin-system.md §6`.
 //! All paths are `String` for `wasm32-wasip1` compatibility.
 
 use serde::{Deserialize, Serialize};
@@ -121,7 +120,7 @@ impl PluginManifest {
     }
 }
 
-/// AI-only tool (never in root search, Phase 6+).
+/// AI-only tool (never in root search).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolManifest {
     pub id: String,

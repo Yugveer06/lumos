@@ -36,7 +36,7 @@ pub fn fetch_github_releases(repo: &str) -> Result<Vec<GitHubRelease>, UpdaterEr
 }
 
 /// Windows archive asset name published by the release workflow
-/// (see `docs/auto-update-design.md` and `.github/workflows/release.yml`).
+/// (see `.github/workflows/release.yml`).
 const WINDOWS_ARCHIVE: &str = "lumos-windows-x86_64.zip";
 
 /// Find the Windows archive asset and its name-correlated `.sha256` sidecar.

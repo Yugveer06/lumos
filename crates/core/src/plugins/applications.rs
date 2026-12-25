@@ -1,6 +1,6 @@
 //! `lumos.applications` built-in plugin.
 //! Wraps the runtime `ApplicationsApi` as a `CommandProvider` registered via
-//! `PluginRegistry`. Manifest embedded via `include_str!()` per spec §1.
+//! `PluginRegistry`.
 
 use std::rc::Rc;
 

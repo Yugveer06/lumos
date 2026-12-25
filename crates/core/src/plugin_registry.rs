@@ -1,5 +1,3 @@
-//! `PluginRegistry` per `docs/plugin-system.md §7`.
-
 use std::collections::HashMap;
 
 use api::{

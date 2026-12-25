@@ -1,5 +1,3 @@
-//! Icon system types (plan §8.4.4, plugin-system §6).
-//!
 //! Wire-safety: no `PathBuf`, no handles — plain `String`/`Vec<u8>` so the
 //! crate stays `wasm32-wasip1`-compatible.
 
@@ -124,12 +122,12 @@ impl<'de> Deserialize<'de> for Icon {
 
 /// What a plugin puts in a result item's icon field.
 ///
-/// Host renders the icon; plugins only describe it (plan §8.4.1).
+/// Host renders the icon; plugins only describe it.
 ///
 /// Serializes as the tagged wire form (`{"type":"builtin","value":"package"}`).
 /// Deserialization also accepts the `plugin.toml` shorthand `icon = "package"`
 /// (a bare Lucide name, or a path relative to the plugin root for bundled
-/// files), per spec §2.
+/// files).
 ///
 /// Bare-string heuristic: a value containing `/`, `\`, or a known image
 /// extension (`png`/`svg`/`ico`/`jpg`/`jpeg`) is treated as a bundled-file

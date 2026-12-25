@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 /// A discovered application, returned from the runtime API.
 /// All paths are UTF-8 `String` (never `PathBuf`) so this type stays
-/// `wasm32-wasip1`-compatible per the WASM-readiness rules (plan §7).
+/// `wasm32-wasip1`-compatible.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInfo {
     pub id: String,
@@ -56,7 +56,7 @@ pub struct Command {
 }
 
 /// The semantic application API. Both Lumos core and plugins call this —
-/// one surface, no bypassing (plan §4).
+/// one surface, no bypassing.
 pub trait ApplicationsApi: Send {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError>;
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError>;
@@ -114,7 +114,7 @@ pub struct WindowInfo {
 }
 
 /// A source of commands. Lumos merges results from all providers and ranks
-/// them centrally (plan §5).
+/// them centrally.
 pub trait CommandProvider {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
@@ -225,8 +225,7 @@ pub trait CommandProvider {
     }
 }
 
-/// Host-level system actions. No-op in Phase 1; defined here so the surface
-/// exists for future built-in commands (plan §4).
+/// Host-level system actions.
 pub trait LauncherSystemApi: Send {
     fn hide_palette(&self);
     fn show_toast(&self, message: &str);
