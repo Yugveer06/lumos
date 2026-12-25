@@ -25,6 +25,7 @@ jobs:
           New-Item -ItemType Directory -Path dist\staging -Force | Out-Null
           Copy-Item "target\release\lumos.exe" "dist\staging\lumos.exe"
           Copy-Item "target\release\auto-update-helper.exe" "dist\staging\auto-update-helper.exe"
+          Copy-Item "LICENSE", "CREDITS.md" "dist\staging"
           Compress-Archive -Path "dist\staging\*" -DestinationPath "dist\lumos-windows-x86_64.zip" -Force
           (Get-FileHash "dist\lumos-windows-x86_64.zip" -Algorithm SHA256).Hash | Set-Content "dist\lumos-windows-x86_64.zip.sha256"
       - name: Upload Windows artifacts

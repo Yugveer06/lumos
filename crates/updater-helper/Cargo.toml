@@ -2,6 +2,8 @@
 name = "lumos-updater-helper"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 # The swap protocol (app exit hook, updater crate, and release assets) all
 # speak `auto-update-helper.exe`; emit that name so local cargo builds match
