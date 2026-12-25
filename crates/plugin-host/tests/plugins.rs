@@ -361,3 +361,21 @@ fn only_the_last_search_counts() {
     assert_eq!(bench.search("abc").unwrap(), ["abc"]);
     assert_eq!(bench.search("").unwrap(), [""]);
 }
+
+#[test]
+fn results_of_an_earlier_search_do_nothing() {
+    let bench = Bench::new(
+        "return { search = function(query) return { { title = query, copy = query } } end }",
+        &[],
+    );
+    bench.search("Berlin").unwrap();
+    let shown = bench.plugin.view_items("search", "Paris", 0, 9);
+    let act = |id: &str| bench.plugin.run_view_action("search", id, "0").unwrap();
+    assert_eq!(act(&shown[0].id), AfterAction::Wait);
+    assert!(bench.did.borrow().is_empty());
+
+    bench.search("Paris").unwrap();
+    let shown = bench.plugin.view_items("search", "Paris", 0, 9);
+    assert_eq!(act(&shown[0].id), AfterAction::Close);
+    assert_eq!(*bench.did.borrow(), ["copy Paris"]);
+}

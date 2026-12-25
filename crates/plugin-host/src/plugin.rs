@@ -148,7 +148,9 @@ impl ScriptPlugin {
                     state.process = None;
                     let message = "it stopped unexpectedly";
                     for page in state.pages.values_mut() {
-                        if page.asked.take().is_some() {
+                        if let Some(asked) = page.asked.take() {
+                            page.items.clear();
+                            page.shown = Some(asked);
                             page.failure = Some(message.to_string());
                         }
                     }
@@ -358,6 +360,7 @@ impl CommandProvider for ScriptPlugin {
             match sent {
                 Ok(id) => page.asked = Some((id, wanted)),
                 Err(e) => {
+                    page.items.clear();
                     page.shown = Some((0, wanted));
                     page.failure = Some(e.to_string());
                 }
@@ -430,6 +433,17 @@ impl CommandProvider for ScriptPlugin {
         action_id: &str,
     ) -> Result<AfterAction, ApiError> {
         let not_found = || ApiError::ItemNotFound(action_id.to_string());
+        // Until the answer comes, the items are still those of an earlier search.
+        let is_outdated = |page: &Page| page.asked.is_some();
+        if self
+            .state
+            .borrow()
+            .pages
+            .get(command_id)
+            .is_some_and(is_outdated)
+        {
+            return Ok(AfterAction::Wait);
+        }
         let effect = self
             .with_item(command_id, item_id, |item| {
                 if action_id == "copy-title" {
