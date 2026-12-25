@@ -16,7 +16,8 @@ use api::{
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
 pub use config::{SettingsFile, theme};
-use indexer::{AppCache, CrawlScope, FileIndexer};
+pub use indexer::CrawlScope;
+use indexer::{AppCache, FileIndexer};
 use platform::image::RgbaImage;
 use platform::{
     ClipboardData, DiscoveredApp, KnownFolder, PlatformServices, create_platform_services,
@@ -74,7 +75,7 @@ struct Files {
 impl Apps {
     fn load() -> Self {
         let apps = Self {
-            cache: AppCache::open_default().ok(),
+            cache: AppCache::open(&data_folder().join("app_cache.redb")).ok(),
             table: RefCell::default(),
             search: RefCell::new(SearchEngine::with_workers(1)),
         };
@@ -92,7 +93,6 @@ impl Apps {
         }
     }
 
-    /// Rebuild the in-memory app table and the search index.
     fn replace(&self, apps: &[AppInfo]) {
         self.search.borrow_mut().set_items(apps.iter().map(|app| {
             (
@@ -113,7 +113,7 @@ impl Apps {
 impl Files {
     fn load() -> Self {
         let files = Self {
-            index: FileIndexer::open_default().ok(),
+            index: FileIndexer::open(&data_folder().join("file_index.redb")).ok(),
             search: RefCell::new(SearchEngine::new()),
         };
         files.reload();
@@ -128,8 +128,7 @@ impl Files {
             .borrow_mut()
             .set_items(files.into_iter().map(|file| {
                 let match_text = format!("{} {}", file.name, file.path);
-                let item = SearchItem::new(file.path, file.name)
-                    .with_usage(file.usage_count, file.last_used_timestamp);
+                let item = SearchItem::new(file.path, file.name).with_usage(file.usage_count);
                 (item, match_text)
             }));
     }
@@ -139,6 +138,7 @@ impl LumosRuntime {
     /// Construct the runtime: create platform services, and start to load the
     /// known apps and files.
     pub fn new() -> Self {
+        let _ = std::fs::create_dir_all(data_folder());
         Self {
             platform: Arc::from(create_platform_services()),
             apps: load_in_background(Apps::load),
@@ -146,28 +146,8 @@ impl LumosRuntime {
         }
     }
 
-    /// Full re-discovery: ask the platform for apps, translate to wasm-safe
-    /// DTOs, persist to cache, and swap the search index. On platform error
-    /// the previous table is left untouched.
-    pub fn refresh(&self) {
-        let Ok(discovered) = self.platform.discover_applications() else {
-            return;
-        };
-        let apps: Vec<AppInfo> = discovered.iter().map(Self::to_app_info).collect();
-        self.apps.save(&apps);
-        self.apps.replace(&apps);
-    }
-
-    /// Re-discover applications on a worker thread, then marshal the result
-    /// back to the UI thread via `invoke_from_event_loop`. The heavy OS work
-    /// (Start Menu crawl, COM `.lnk` resolution) must not block startup or the
-    /// hotkey path (plan §9 async discovery, §11 cold-start target).
-    ///
-    /// The runtime is UI-thread-bound (`RefCell` interior mutability), so the
-    /// worker only collects results and hands them back; the caller (UI
-    /// thread) applies them via [`Self::apply_discovered`].
-    ///
-    /// Returns the receiver for the discovered apps.
+    /// Looks for applications on a thread of its own, because that takes long.
+    /// The UI thread hands the result to [`Self::apply_discovered`].
     pub fn refresh_async(&self) -> std::sync::mpsc::Receiver<Vec<AppInfo>> {
         let platform = self.platform.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -194,22 +174,19 @@ impl LumosRuntime {
         self.apps.replace(apps);
     }
 
-    /// Bring the file index in line with `selection` on a background thread.
+    /// Bring the file index in line with `scope` on a background thread.
     ///
-    /// Returns a receiver yielding whether each step changed the index. The
+    /// Returns a receiver saying whether the index changed. The
     /// caller drains it off-thread and marshals [`Self::warm_file_search`]
     /// back onto the UI thread if anything did. Returns `None` when the index
     /// is unavailable.
     pub fn crawl_files_async(
         &self,
-        selection: FileSelection,
+        mut scope: CrawlScope,
     ) -> Option<std::sync::mpsc::Receiver<bool>> {
         let indexer = self.files.index.as_ref()?;
-        Some(indexer.crawl_async(CrawlScope {
-            roots: self.searched_folders(selection.folders),
-            ignored_names: selection.ignored_names,
-            include_hidden: selection.include_hidden,
-        }))
+        scope.roots = self.searched_folders(scope.roots);
+        Some(indexer.crawl_async(scope))
     }
 
     /// The chosen folders, or the usual ones as long as none are chosen.
@@ -265,11 +242,9 @@ impl LumosRuntime {
 
 /// The cache returns applications in another order than Windows lists them.
 fn has_same_apps(known: &[AppInfo], found: &[AppInfo]) -> bool {
-    let by_id = |apps: &[AppInfo]| -> HashMap<String, AppInfo> {
-        apps.iter()
-            .map(|app| (app.id.clone(), app.clone()))
-            .collect()
-    };
+    fn by_id(apps: &[AppInfo]) -> HashMap<&str, &AppInfo> {
+        apps.iter().map(|app| (app.id.as_str(), app)).collect()
+    }
     by_id(known) == by_id(found)
 }
 
@@ -278,8 +253,6 @@ impl ApplicationsApi for LumosRuntime {
         Ok(self.apps.table.borrow().clone())
     }
 
-    /// Query the search engine; results keep relevance order and are mapped
-    /// back to `AppInfo` by id.
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
         let results = self.apps.search.borrow_mut().search(query, max_results);
         Ok(results
@@ -303,7 +276,6 @@ impl ApplicationsApi for LumosRuntime {
 
 impl FileSearchApi for LumosRuntime {
     fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
-        // Fuzzy match through nucleo, boosted by usage (plan Phase 2).
         let results = self.files.search.borrow_mut().search(query, max_results);
         Ok(results
             .into_iter()
@@ -427,14 +399,6 @@ impl WindowsApi for LumosRuntime {
             .activate_window(id)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
-}
-
-/// Files the user wants to find.
-#[derive(Debug, Clone, Default)]
-pub struct FileSelection {
-    pub folders: Vec<PathBuf>,
-    pub ignored_names: Vec<String>,
-    pub include_hidden: bool,
 }
 
 impl LauncherSystemApi for LumosRuntime {

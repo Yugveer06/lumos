@@ -2681,7 +2681,6 @@ dependencies = [
  "redb",
  "rmp-serde",
  "serde",
- "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -2755,7 +2754,6 @@ name = "lumos-search"
 version = "0.1.4"
 dependencies = [
  "nucleo",
- "nucleo-matcher",
 ]
 
 [[package]]

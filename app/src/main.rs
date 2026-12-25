@@ -23,7 +23,7 @@ use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
 use launcher::{HostServices, LauncherCore, PluginSettings};
 use palette::{Palette, update_results};
 use raw_window_handle::HasWindowHandle;
-use runtime::{FileSelection, FileStorage, LumosRuntime, SettingsFile, data_folder};
+use runtime::{CrawlScope, FileStorage, LumosRuntime, SettingsFile, data_folder};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -242,16 +242,16 @@ fn refresh_file_index(runtime: &LumosRuntime, core: &LauncherCore) {
     if !settings.is_enabled() {
         return;
     }
-    let selection = FileSelection {
-        folders: settings.list("folders").iter().map(PathBuf::from).collect(),
+    let scope = CrawlScope {
+        roots: settings.list("folders").iter().map(PathBuf::from).collect(),
         ignored_names: settings.list("ignored_names"),
         include_hidden: settings.boolean("include_hidden"),
     };
-    let Some(changes) = runtime.crawl_files_async(selection) else {
+    let Some(changes) = runtime.crawl_files_async(scope) else {
         return;
     };
     std::thread::spawn(move || {
-        if !changes.iter().fold(false, |any, changed| any | changed) {
+        if changes.recv() != Ok(true) {
             return;
         }
         let _ = slint::invoke_from_event_loop(move || {

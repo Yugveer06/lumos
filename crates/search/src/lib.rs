@@ -1,9 +1,6 @@
 //! High-performance multi-threaded SIMD search engine backed by `nucleo`.
 //!
-//! `nucleo` runs fuzzy matching on a background worker-thread pool, matching
-//! against each item's title and subtitle combined column. Scoring happens off
-//! the caller thread, so the UI thread never blocks on the 100k-item case
-//! (plan §8.3 multi-threaded SIMD, §11 sub-2 ms P95).
+//! Matching runs on a pool of worker threads; `search` waits for it.
 
 use nucleo::pattern::{Atom, AtomKind, CaseMatching, Normalization};
 use nucleo::{Config, Matcher, Nucleo, Utf32Str};
@@ -21,7 +18,6 @@ pub struct SearchItem {
     pub id: String,
     pub title: String,
     pub usage_count: u32,
-    pub last_used_timestamp: u64,
 }
 
 impl SearchItem {
@@ -30,14 +26,12 @@ impl SearchItem {
             id,
             title,
             usage_count: 0,
-            last_used_timestamp: 0,
         }
     }
 
     #[must_use]
-    pub fn with_usage(mut self, usage_count: u32, last_used_timestamp: u64) -> Self {
+    pub fn with_usage(mut self, usage_count: u32) -> Self {
         self.usage_count = usage_count;
-        self.last_used_timestamp = last_used_timestamp;
         self
     }
 }
@@ -95,12 +89,8 @@ impl SearchEngine {
     }
 
     pub fn record_item_usage(&mut self, item_id: &str) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
         if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
             item.usage_count += 1;
-            item.last_used_timestamp = now;
         }
     }
 
@@ -146,40 +136,34 @@ impl SearchEngine {
             .collect();
         let snapshot = self.matcher.snapshot();
         let examined = snapshot.matched_item_count().min(MAX_EXAMINED);
-        let take = examined.min(max_results as u32);
-        let (items, closeness) = (&self.items, &mut self.closeness);
-
-        let mut results: Vec<SearchResult> = snapshot
-            .matched_items(0..examined)
-            .filter(|matched| {
-                let text = matched.matcher_columns[0].slice(..);
-                let title = items[*matched.data as usize].title.chars().count();
-                words
-                    .iter()
-                    .all(|word| word.is_close_match(text, title, closeness))
-            })
-            .take(take as usize)
-            .enumerate()
-            .map(|(rank, matched)| {
-                let current = &items[*matched.data as usize];
-                let base_score = take - rank as u32;
-                let frequency_boost = current.usage_count.saturating_mul(15);
-                let recency_boost = if current.last_used_timestamp > 0 {
-                    20
-                } else {
-                    0
-                };
-                let final_score = base_score
-                    .saturating_add(frequency_boost)
-                    .saturating_add(recency_boost);
-                SearchResult {
-                    item: current.clone(),
-                    score: final_score,
-                }
-            })
-            .collect();
-
+        let mut results: Vec<SearchResult> = Vec::new();
+        let mut positions = Vec::new();
+        for matched in snapshot.matched_items(0..examined) {
+            let item = &self.items[*matched.data as usize];
+            // Usage can still lift an item that the matcher ranks below the limit.
+            if results.len() >= max_results && item.usage_count == 0 {
+                continue;
+            }
+            let text = matched.matcher_columns[0].slice(..);
+            let title = item.title.chars().count();
+            let is_close = words
+                .iter()
+                .all(|word| word.is_close_match(text, title, &mut self.closeness, &mut positions));
+            if !is_close {
+                continue;
+            }
+            let base_score = max_results.saturating_sub(results.len()) as u32;
+            let usage_boost = match item.usage_count {
+                0 => 0,
+                count => count.saturating_mul(15).saturating_add(20),
+            };
+            results.push(SearchResult {
+                item: item.clone(),
+                score: base_score.saturating_add(usage_boost),
+            });
+        }
         results.sort_by_key(|r| std::cmp::Reverse(r.score));
+        results.truncate(max_results);
         results
     }
 }
@@ -222,13 +206,19 @@ impl Word {
 
     /// Either the word as typed, or its letters near each other in the title
     /// or at the start of the title's words.
-    fn is_close_match(&self, text: Utf32Str, title_length: usize, matcher: &mut Matcher) -> bool {
+    fn is_close_match(
+        &self,
+        text: Utf32Str,
+        title_length: usize,
+        matcher: &mut Matcher,
+        positions: &mut Vec<u32>,
+    ) -> bool {
         if self.exact.score(text, matcher).is_some() {
             return true;
         }
         let title = text.slice(..title_length.min(text.len()));
-        let mut positions = Vec::with_capacity(self.length);
-        if self.fuzzy.indices(title, matcher, &mut positions).is_none() {
+        positions.clear();
+        if self.fuzzy.indices(title, matcher, positions).is_none() {
             return false;
         }
         let (Some(first), Some(last)) = (positions.first(), positions.last()) else {
@@ -374,6 +364,18 @@ mod tests {
         assert_eq!(results[0].item.id, last);
         assert_eq!(results[0].item.usage_count, 1);
         assert_eq!(results[1].item.usage_count, 0);
+    }
+
+    #[test]
+    fn usage_lifts_an_item_from_below_the_limit() {
+        let mut engine = SearchEngine::new();
+        let others = (0..200).map(|i| entry(&i.to_string(), &format!("report{i}"), ""));
+        let (worst, text) = entry("used", "a much longer name than the others report", "");
+        engine.set_items(others.chain([(worst.with_usage(1), text), entry("off", "Other", "")]));
+        let found = engine.search("report", 50);
+        assert_eq!(found.len(), 50);
+        let position = found.iter().position(|result| result.item.id == "used");
+        assert_eq!(position, Some(16));
     }
 
     #[test]

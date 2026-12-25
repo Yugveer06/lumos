@@ -8,7 +8,6 @@ name = "search"
 
 [dependencies]
 nucleo = "0.3"
-nucleo-matcher.workspace = true
 
 [lints]
 workspace = true
