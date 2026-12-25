@@ -1,0 +1,28 @@
+[plugin]
+id = "yugveer.packages"
+name = "Package Search"
+description = "Find packages on crates.io, npm and PyPI"
+author = "Yugveer Singh"
+version = "1.0.0"
+icon = "package"
+
+[capabilities]
+required = [
+  "network:crates.io",
+  "network:registry.npmjs.org",
+  "network:pypi.org",
+]
+
+[[commands]]
+id = "search"
+title = "Search Packages"
+keyword = "pkg"
+description = "Open documentation or copy the install command of a package"
+mode = "ListView"
+icon = "package"
+remembers_filter = true
+filters = [
+  { id = "crates", title = "Crates", icon = "🦀" },
+  { id = "npm", title = "npm", icon = "📦" },
+  { id = "pypi", title = "PyPI", icon = "🐍" },
+]

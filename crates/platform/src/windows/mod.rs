@@ -6,6 +6,7 @@ mod desktop;
 pub mod hotkey;
 pub mod icon_extractor;
 mod open_windows;
+mod secret;
 pub mod tray;
 pub mod vibrancy;
 pub mod window;
@@ -128,6 +129,14 @@ impl PlatformServices for WindowsPlatformServices {
 
     fn set_launch_at_login(&self, enabled: bool) -> Result<(), PlatformError> {
         desktop::set_launch_at_login(enabled)
+    }
+
+    fn encrypt(&self, text: &str) -> Option<String> {
+        secret::encrypt(text)
+    }
+
+    fn decrypt(&self, encrypted: &str) -> Option<String> {
+        secret::decrypt(encrypted)
     }
 
     fn pick_folder(&self, title: &str) -> Option<PathBuf> {

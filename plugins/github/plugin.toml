@@ -1,0 +1,49 @@
+[plugin]
+id = "yugveer.github"
+name = "GitHub"
+description = "Your pull requests, reviews and issues, and a search for all of GitHub"
+author = "Yugveer Singh"
+version = "1.0.0"
+icon = "github"
+
+[capabilities]
+required = ["network:api.github.com"]
+
+[[commands]]
+id = "my-work"
+title = "My Work"
+keyword = "work"
+description = "Reviews waiting for you, your open pull requests and your issues"
+mode = "ListView"
+icon = "github"
+filters = [
+  { id = "all", title = "Everything", icon = "github" },
+  { id = "reviews", title = "Waiting for Your Review", icon = "eye" },
+  { id = "pulls", title = "Your Pull Requests", icon = "code" },
+  { id = "issues", title = "Assigned Issues", icon = "bell" },
+]
+
+[[commands]]
+id = "search"
+title = "Search GitHub"
+keyword = "gh"
+description = "Find repositories, pull requests and issues"
+mode = "ListView"
+icon = "github"
+remembers_filter = true
+filters = [
+  { id = "all", title = "Everything", icon = "github" },
+  { id = "repositories", title = "Repositories", icon = "folder" },
+  { id = "pulls", title = "Pull Requests", icon = "code" },
+  { id = "issues", title = "Issues", icon = "bell" },
+]
+
+[settings]
+has_reset = false
+
+[[settings.fields]]
+key = "token"
+type = "Password"
+label = "Access Token"
+description = "Needed for My Work and private repositories. A classic token with only the scope \"repo\" is enough; without any scope it finds public things only. Create one at github.com/settings/tokens"
+default = ""

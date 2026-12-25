@@ -1,0 +1,32 @@
+[plugin]
+id = "yugveer.bookmarks"
+name = "Browser Bookmarks"
+description = "Search bookmarks from Chrome, Edge and Brave"
+author = "Yugveer Singh"
+version = "1.0.0"
+icon = "star"
+
+[capabilities]
+required = [
+  "files.read:{localAppData}/Google/Chrome/User Data/Local State",
+  "files.read:{localAppData}/Google/Chrome/User Data/*/Bookmarks",
+  "files.read:{localAppData}/Microsoft/Edge/User Data/Local State",
+  "files.read:{localAppData}/Microsoft/Edge/User Data/*/Bookmarks",
+  "files.read:{localAppData}/BraveSoftware/Brave-Browser/User Data/Local State",
+  "files.read:{localAppData}/BraveSoftware/Brave-Browser/User Data/*/Bookmarks",
+]
+
+[[commands]]
+id = "search"
+title = "Search Bookmarks"
+keyword = "bm"
+description = "Search bookmarks across Chrome, Edge and Brave profiles"
+mode = "ListView"
+icon = "star"
+remembers_filter = true
+filters = [
+  { id = "all", title = "All Browsers", icon = "star" },
+  { id = "chrome", title = "Chrome", icon = "globe" },
+  { id = "edge", title = "Edge", icon = "globe" },
+  { id = "brave", title = "Brave", icon = "globe" },
+]

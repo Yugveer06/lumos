@@ -171,6 +171,9 @@ pub trait PlatformServices: Send + Sync {
     fn watch_clipboard(&self, on_change: Box<dyn Fn(ClipboardCapture) + Send>);
     fn launches_at_login(&self) -> bool;
     fn set_launch_at_login(&self, enabled: bool) -> Result<(), PlatformError>;
+    /// Text that only this user of this computer can turn back with [`Self::decrypt`].
+    fn encrypt(&self, text: &str) -> Option<String>;
+    fn decrypt(&self, encrypted: &str) -> Option<String>;
     /// Shows the system dialog; blocks until the user is done.
     fn pick_folder(&self, title: &str) -> Option<PathBuf>;
 
@@ -254,6 +257,12 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             }
             fn set_launch_at_login(&self, _enabled: bool) -> Result<(), PlatformError> {
                 Ok(())
+            }
+            fn encrypt(&self, _text: &str) -> Option<String> {
+                None
+            }
+            fn decrypt(&self, _encrypted: &str) -> Option<String> {
+                None
             }
             fn pick_folder(&self, _title: &str) -> Option<PathBuf> {
                 None

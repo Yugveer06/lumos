@@ -966,6 +966,7 @@ impl i_slint_core::renderer::RendererSealed for SkiaRenderer {
     ) -> Result<(), i_slint_core::platform::PlatformError> {
         self.image_cache.component_destroyed(component);
         self.path_cache.component_destroyed(component);
+        self.layer_cache.component_destroyed(component);
         self.text_layout_cache.component_destroyed(component);
 
         if let Some(partial_rendering_state) = self.partial_rendering_state() {

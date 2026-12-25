@@ -14,8 +14,9 @@ doing anything for it.
 To use a plugin from someone else, put its folder there too. It stays off until you turn it on in
 Settings, where you see what it is allowed to do.
 
-This folder holds two complete ones: `zed-projects` reads a database and starts a program, and
-`github-issues` asks a website.
+The plugins in this folder are good to learn from: `steam` is the smallest and reads files, `packages`
+asks websites, `recent-projects` reads databases and starts programs, `bookmarks` remembers what it read,
+and `github` uses an access token and several files.
 
 ## plugin.toml
 
@@ -57,7 +58,8 @@ Plugins never add results to the main search by themselves. With a `keyword`, pe
 name: `zed notes` shows the first results of that one plugin right in the main search. The alias that
 people can set themselves in Settings works the same way.
 
-Settings can be `Boolean`, `String`, `Integer`, `Float`, `Select`, `StringList` or `PathList`.
+Settings can be `Boolean`, `String`, `Password`, `Integer`, `Float`, `Select`, `StringList` or `PathList`.
+Use `Password` for access tokens: it is hidden, and encrypted where it is stored.
 
 ## main.luau
 
@@ -142,6 +144,7 @@ Plugins, commands, items and filters use the same names; filters also take an em
 | `lumos.getJson(url, options?)` | The decoded answer; an error if the website reports one |
 | `lumos.fetch(options)` | `{ status, text }` |
 | `lumos.filter(items, query)` | The items that contain every word |
+| `lumos.lower(text)` | In small letters, also for letters such as `Ü`, which `string.lower` leaves alone |
 | `lumos.settings` | The plugin's settings |
 | `lumos.storage.get(key)`, `.set(key, value)` | Remembers values between runs |
 | `lumos.readFile(path)` | The content, or `nil` if there is no such file; an error if it cannot be read |
@@ -170,6 +173,18 @@ off until the user agrees again.
 
 A plugin that may start a program can do whatever that program can. Ask for as little as you need:
 people see the list before they turn the plugin on.
+
+## Trying it without Lumos
+
+From a copy of this repository, this prints what a plugin shows, and only says what an action would do:
+
+```sh
+cargo run -p app --example try-plugin -- plugins/github search "some words"
+cargo run -p app --example try-plugin -- plugins/github search "some words" filter-id --run 1 2
+```
+
+The second one runs the second action of the first item. Set a variable such as `LUMOS_SETTING_token` to
+change a setting, or `LOCALAPPDATA` to read made-up files instead of your own.
 
 ## Limits
 

@@ -30,10 +30,10 @@ end
 
 -- The items whose title or subtitle contains every word of the query.
 function lumos.filter(items, query)
-	local words = string.split(string.lower(query), " ")
+	local words = string.split(lumos.lower(query), " ")
 	local found = {}
 	for _, item in items do
-		local text = string.lower(`{item.title} {item.subtitle or ""}`)
+		local text = lumos.lower(`{item.title} {item.subtitle or ""}`)
 		local matches = true
 		for _, word in words do
 			if not string.find(text, word, 1, true) then

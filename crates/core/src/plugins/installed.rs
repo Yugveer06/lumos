@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_examples_are_valid() {
-        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
         let found = scan(&examples, check);
         assert!(found.len() >= 2);
         for installed in found {
