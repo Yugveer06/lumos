@@ -598,7 +598,6 @@ component RowView inherits VerticalLayout {
 
             HorizontalLayout {
                 spacing: 10px;
-                min-height: (root.data.description != "" ? 36px : 26px) + (root.data.error != "" ? 17px : 0px);
 
                 if root.data.icon-name != "": VerticalLayout {
                     alignment: center;
@@ -635,6 +634,8 @@ component RowView inherits VerticalLayout {
 
                 VerticalLayout {
                     horizontal-stretch: 0;
+                    // Set here because on the row it would replace what wrapped text needs.
+                    min-height: root.data.description != "" ? 36px : 26px;
                     alignment: center;
                     HorizontalLayout {
                         spacing: 8px;

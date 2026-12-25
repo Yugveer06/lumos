@@ -999,7 +999,12 @@ impl Palette {
         }
         let is_awaited = current_page().is_some() || self.core.borrow().is_searching_pages();
         if is_awaited && !page::is_form_open() {
-            update_in_place(window, &self.core);
+            if window.global::<Results>().get_selected() == 0 {
+                // Nobody chose the first row, which so far only said that a search is on.
+                update_results(window, &self.core, &window.get_search_text());
+            } else {
+                update_in_place(window, &self.core);
+            }
         }
     }
 
