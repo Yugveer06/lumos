@@ -354,6 +354,18 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     refresh_selected(window, core);
 }
 
+/// Updates the results and keeps the same one selected, or its place if it is gone.
+fn update_in_place(window: &LauncherWindow, core: &Core) {
+    let results = window.global::<Results>();
+    let selected = results.get_selected();
+    let id = selected_item(window).map(|item| item.id);
+    update_results(window, core, &window.get_search_text());
+    let items = results.get_items();
+    let last = items.row_count() as i32 - 1;
+    let same = items.iter().position(|item| Some(&item.id) == id.as_ref());
+    results.set_selected(same.map_or(selected.min(last).max(0), |row| row as i32));
+}
+
 fn is_grid_open() -> bool {
     current_page().is_some_and(|view| view.is_grid)
 }
@@ -880,11 +892,7 @@ impl Palette {
         let outcome = self.core.borrow().run_view_action(view, item, id);
         match outcome {
             Ok(AfterAction::Reload) => {
-                let results = window.global::<Results>();
-                let selected = results.get_selected();
-                update_results(window, &self.core, &window.get_search_text());
-                let last = results.get_items().row_count() as i32 - 1;
-                results.set_selected(selected.min(last).max(0));
+                update_in_place(window, &self.core);
                 page::user_commands_changed();
             }
             Ok(AfterAction::Edit) => {
@@ -991,11 +999,7 @@ impl Palette {
         }
         let is_awaited = current_page().is_some() || self.core.borrow().is_searching_pages();
         if is_awaited && !page::is_form_open() {
-            let results = window.global::<Results>();
-            let selected = results.get_selected();
-            update_results(window, &self.core, &window.get_search_text());
-            let last = results.get_items().row_count() as i32 - 1;
-            results.set_selected(selected.min(last).max(0));
+            update_in_place(window, &self.core);
         }
     }
 
