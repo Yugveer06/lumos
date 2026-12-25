@@ -34,8 +34,6 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'release-plz.toml'
-              - 'commitlint.config.mjs'
-              - 'skills-lock.json'
             search:
               - 'crates/search/**'
               - 'Cargo.toml'
@@ -65,16 +63,6 @@ jobs:
         run: cargo fmt --check
       - name: cargo clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      # Clippy on Linux never compiles #[cfg(target_os = "windows")] code, so
-      # lint the Windows-only surface via the windows-gnu target (check-only,
-      # no linker needed). `app` is excluded: its Windows call-sites need
-      # skia, which cannot cross-build for windows-gnu from linux.
-      - name: cargo clippy (windows)
-        run: |
-          rustup target add x86_64-pc-windows-gnu
-          cargo clippy --locked --target x86_64-pc-windows-gnu \
-            -p lumos-updater -p lumos-platform -p lumos-updater-helper \
-            -- -D warnings
 
   wasm:
     name: WASM
@@ -100,14 +88,19 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' || github.event_name == 'push'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
       - name: cargo test
         run: cargo test --locked
+      # Clippy on Linux never sees the code that only Windows compiles.
+      - name: cargo clippy (windows)
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   search-perf:
     name: Search perf
@@ -129,9 +122,10 @@ jobs:
   check:
     # Aggregator: branch protection requires exactly one status context named
     # "check". Skipped jobs (path-filtered search-perf) yield result
-    # 'skipped', which does not fail the aggregate.
+    # 'skipped', which does not fail the aggregate, so it must also need
+    # 'changes': when that fails, all others are skipped.
     if: always()
-    needs: [lint, wasm, test, search-perf]
+    needs: [changes, lint, wasm, test, search-perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

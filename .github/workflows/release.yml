@@ -19,12 +19,9 @@ jobs:
         run: |
           cargo build --release -p app
           cargo build --release -p lumos-updater-helper
-        env:
-          RUSTFLAGS: "-C strip=symbols"
       - name: Package Windows artifacts
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
           New-Item -ItemType Directory -Path dist\staging -Force | Out-Null
           Copy-Item "target\release\lumos.exe" "dist\staging\lumos.exe"
           Copy-Item "target\release\auto-update-helper.exe" "dist\staging\auto-update-helper.exe"

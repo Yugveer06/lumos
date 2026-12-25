@@ -15,11 +15,8 @@ changelog_update = false
 [[package]]
 name = "app"
 release = true
-publish = false
-git_only = true
 git_tag_name = "lumos-v{{ version }}"
 git_release_name = "Lumos v{{ version }}"
-git_release_draft = true
 changelog_update = true
 changelog_path = "CHANGELOG.md"
 changelog_include = [
