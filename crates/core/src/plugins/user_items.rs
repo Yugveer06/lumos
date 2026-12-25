@@ -71,8 +71,9 @@ impl UserItems {
         self.items.borrow().clone()
     }
 
+    /// `key` can carry words after a slash.
     pub fn find(&self, key: &str) -> Option<UserItem> {
-        let id: u64 = key.parse().ok()?;
+        let id: u64 = split_words(key).0.parse().ok()?;
         self.items
             .borrow()
             .iter()
@@ -113,12 +114,13 @@ impl UserItems {
         self.matching(text, max_results).iter().map(row).collect()
     }
 
-    /// Runs what every kind of item can do, and `other` for the rest.
+    /// Runs what every kind of item can do, and `other`, which also gets the
+    /// words of the key, for the rest.
     pub fn run_action(
         &self,
         key: &str,
         action_id: &str,
-        other: impl FnOnce(&UserItem) -> Result<AfterAction, ApiError>,
+        other: impl FnOnce(&UserItem, &str) -> Result<AfterAction, ApiError>,
     ) -> Result<AfterAction, ApiError> {
         if action_id == "create" {
             return Ok(AfterAction::Create);
@@ -131,7 +133,7 @@ impl UserItems {
                 self.remove(&item)?;
                 Ok(AfterAction::Reload)
             }
-            _ => other(&item),
+            _ => other(&item, split_words(key).1),
         }
     }
 
@@ -181,7 +183,7 @@ impl UserItems {
         command_id
             .strip_prefix(self.kind.plugin_id)
             .and_then(|rest| rest.strip_prefix('/'))
-            .map(|item| item.split_once('/').unwrap_or((item, "")))
+            .map(split_words)
             .and_then(|(key, words)| Some((self.find(key)?, words)))
             .ok_or_else(|| ApiError::ItemNotFound(command_id.to_string()))
     }
@@ -243,6 +245,10 @@ impl UserItems {
         self.items.replace(items);
         Ok(())
     }
+}
+
+fn split_words(key: &str) -> (&str, &str) {
+    key.split_once('/').unwrap_or((key, ""))
 }
 
 pub fn rejected(field: &str, message: &str) -> FormError {

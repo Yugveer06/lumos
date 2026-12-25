@@ -163,13 +163,13 @@ impl CommandProvider for SnippetsPlugin {
         action_id: &str,
     ) -> Result<AfterAction, ApiError> {
         self.items
-            .run_action(item_id, action_id, |snippet| match action_id {
-                "paste" | "copy" if self.items.takes_words(snippet) => {
+            .run_action(item_id, action_id, |snippet, words| match action_id {
+                "paste" | "copy" if words.is_empty() && self.items.takes_words(snippet) => {
                     Ok(AfterAction::Search(format!("{} ", snippet.name)))
                 }
-                "paste" => Ok(AfterAction::PasteText(self.resolve(snippet, ""))),
+                "paste" => Ok(AfterAction::PasteText(self.resolve(snippet, words))),
                 "copy" => {
-                    self.clipboard.set_text(&self.resolve(snippet, ""))?;
+                    self.clipboard.set_text(&self.resolve(snippet, words))?;
                     Ok(AfterAction::Close)
                 }
                 _ => Err(ApiError::ItemNotFound(action_id.to_string())),
@@ -285,6 +285,11 @@ mod tests {
         save(&plugin, "Address", "Street 1", "adr").unwrap();
         let run = |id: &str, action: &str| plugin.run_view_action("search", id, action).unwrap();
         assert_eq!(run("1", "paste"), AfterAction::Search("Greeting ".into()));
+        assert_eq!(run("1/Sam", "copy"), AfterAction::Close);
+        assert_eq!(
+            clipboard.0.take(),
+            [ClipboardContent::Text("Hi Sam".into())]
+        );
         assert_eq!(run("2", "paste"), pasted("Street 1"));
         assert_eq!(run("2", "copy"), AfterAction::Close);
         assert_eq!(

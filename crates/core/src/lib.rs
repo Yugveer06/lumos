@@ -329,18 +329,19 @@ impl LauncherCore {
         self.usage.facts(id)
     }
 
-    /// The page of the plugin that made a user command, and its id there.
+    /// The page of the plugin that made a user command, and its id there,
+    /// with the words typed after its name.
     #[must_use]
     pub fn page_of_user_command(&self, item_id: &str) -> Option<(ListView, String)> {
         self.registry.plugins().iter().find_map(|plugin| {
             let id = &plugin.manifest.id;
-            let key = item_id.strip_prefix(id.as_str())?.strip_prefix('/')?;
-            let key = key.split('/').next()?;
+            let item = item_id.strip_prefix(id.as_str())?.strip_prefix('/')?;
+            let key = item.split('/').next()?;
             let mut made = plugin.provider.user_commands().into_iter();
             made.find(|command| command.id == key)?;
             let mut pages = plugin.manifest.commands.iter();
             let page = pages.find(|command| command.mode == CommandMode::ListView)?;
-            Some((ListView::of(&plugin.manifest, page), key.to_string()))
+            Some((ListView::of(&plugin.manifest, page), item.to_string()))
         })
     }
 
@@ -699,9 +700,10 @@ impl LauncherCore {
         item_id: &str,
         action_id: &str,
     ) -> Result<AfterAction, CoreError> {
+        let key = item_id.split('/').next().unwrap_or_default();
         let is_made = || {
             let mut made = self.user_commands(&view.plugin_id).into_iter();
-            made.any(|command| command.id == item_id)
+            made.any(|command| command.id == key)
         };
         let was_made = is_made();
         let after = self
@@ -711,7 +713,7 @@ impl LauncherCore {
             .map_err(|e| CoreError::Provider(e.to_string()))?;
         if was_made && !is_made() {
             // The next one that the user makes can get the same id.
-            let id = format!("{}/{item_id}", view.plugin_id);
+            let id = format!("{}/{key}", view.plugin_id);
             self.usage.forget(&id);
             let _ = self.set_space_key(&id, "");
         }

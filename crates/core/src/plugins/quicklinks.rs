@@ -52,7 +52,7 @@ impl QuicklinksPlugin {
         }
     }
 
-    fn open(&self, quicklink: &UserItem, query: &str) -> Result<(), ApiError> {
+    fn resolve(&self, quicklink: &UserItem, query: &str) -> String {
         let copied = quicklink.has_token("clipboard");
         let copied = copied.then(|| self.clipboard.text()).flatten();
         let value = |text: &str| {
@@ -67,8 +67,11 @@ impl QuicklinksPlugin {
             clipboard: copied.as_deref().map(value),
             ..PlaceholderContext::default()
         };
-        self.browser
-            .open_url(&PlaceholderResolver::resolve(&quicklink.text, &context))
+        PlaceholderResolver::resolve(&quicklink.text, &context)
+    }
+
+    fn open(&self, quicklink: &UserItem, query: &str) -> Result<(), ApiError> {
+        self.browser.open_url(&self.resolve(quicklink, query))
     }
 
     fn command(&self, quicklink: &UserItem) -> Command {
@@ -159,16 +162,21 @@ impl CommandProvider for QuicklinksPlugin {
         action_id: &str,
     ) -> Result<AfterAction, ApiError> {
         self.items
-            .run_action(item_id, action_id, |quicklink| match action_id {
-                "open" if self.items.takes_words(quicklink) => {
+            .run_action(item_id, action_id, |quicklink, words| match action_id {
+                "open" if words.is_empty() && self.items.takes_words(quicklink) => {
                     Ok(AfterAction::Search(format!("{} ", quicklink.name)))
                 }
                 "open" => {
-                    self.open(quicklink, "")?;
+                    self.open(quicklink, words)?;
                     Ok(AfterAction::Close)
                 }
                 "copy" => {
-                    self.clipboard.set_text(&quicklink.text)?;
+                    let link = if words.is_empty() {
+                        quicklink.text.clone()
+                    } else {
+                        self.resolve(quicklink, words)
+                    };
+                    self.clipboard.set_text(&link)?;
                     Ok(AfterAction::Close)
                 }
                 _ => Err(ApiError::ItemNotFound(action_id.to_string())),
@@ -386,6 +394,8 @@ mod tests {
         assert_eq!(settings.hotkey("1"), "Ctrl+Alt+D");
 
         assert_eq!(f.run("2", "open"), AfterAction::Search("Wiki ".into()));
+        let link = f.plugin.resolve(&f.plugin.items.find("2").unwrap(), "a b");
+        assert_eq!(link, "https://wiki.example/a%20b");
         assert_eq!(f.run("1", "delete"), AfterAction::Reload);
         assert_eq!(f.run("2", "delete"), AfterAction::Reload);
         assert!(f.settings.is_empty());

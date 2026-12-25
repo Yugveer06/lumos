@@ -89,7 +89,10 @@ impl api::CommandProvider for WebSearchesPlugin {
                 let alias = self.settings.alias(entry.id);
                 let terms = search_terms(entry.title, &alias, text)?;
                 let (id, action) = if terms.is_empty() {
-                    (format!("{}:{}", self.id(), entry.id), String::new())
+                    (
+                        format!("{}:{}", self.id(), entry.id),
+                        entry.homepage.to_string(),
+                    )
                 } else {
                     let url = Self::resolve(entry.template, terms);
                     (format!("{}:{url}", self.id()), url)
@@ -149,14 +152,18 @@ fn search_terms<'a>(title: &str, alias: &str, text: &'a str) -> Option<&'a str> 
     let text = text.trim();
     let title = title.to_ascii_lowercase();
     let is_alias = !alias.is_empty() && text.eq_ignore_ascii_case(alias);
-    if is_alias || title.starts_with(&text.to_ascii_lowercase()) {
+    if is_alias || text.eq_ignore_ascii_case(&title) {
         return Some("");
     }
-    let (first, terms) = text.split_once(char::is_whitespace)?;
     let engine = title.split_whitespace().next()?;
-    let addresses = first.eq_ignore_ascii_case(engine)
-        || (!alias.is_empty() && first.eq_ignore_ascii_case(alias));
-    addresses.then(|| terms.trim_start())
+    let addressed = text.split_once(char::is_whitespace).filter(|(first, _)| {
+        first.eq_ignore_ascii_case(engine)
+            || (!alias.is_empty() && first.eq_ignore_ascii_case(alias))
+    });
+    if let Some((_, terms)) = addressed {
+        return Some(terms.trim_start());
+    }
+    title.starts_with(&text.to_ascii_lowercase()).then_some("")
 }
 
 #[cfg(test)]
@@ -235,7 +242,13 @@ mod tests {
             ["https://www.google.com/search?q=rust%20books"]
         );
         assert_eq!(actions("bing cats"), ["https://www.bing.com/search?q=cats"]);
-        assert_eq!(actions("goo"), [""]);
+        assert_eq!(
+            actions("google sea"),
+            ["https://www.google.com/search?q=sea"]
+        );
+        for text in ["goo", "google search"] {
+            assert_eq!(actions(text), ["https://www.google.com"], "{text}");
+        }
         assert!(actions("search").is_empty());
         assert!(actions("rust google").is_empty());
         assert!(actions("goo cats").is_empty());
