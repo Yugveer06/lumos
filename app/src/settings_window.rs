@@ -1191,6 +1191,12 @@ impl State {
                 row.view.picks_folders = field.field_type == SettingsFieldType::PathList;
                 row
             }
+            SettingsFieldType::Password => {
+                let is_stored = !settings.text(&field.key).is_empty();
+                let mut row = row(SettingKind::Text).value(if is_stored { "Saved" } else { "" });
+                row.view.is_secret = true;
+                row
+            }
             _ => {
                 let value = match settings.value(&field.key) {
                     Value::String(text) => text,
@@ -1346,6 +1352,13 @@ impl State {
         };
         match self.target(row) {
             Target::Command(id) | Target::CommandAlias(id) => settings.set_alias(&id, text),
+            Target::Field(field) if field.field_type == SettingsFieldType::Password => {
+                let Some(encrypted) = self.platform().encrypt(text.trim()) else {
+                    self.fail(row, "It could not be stored safely".to_string());
+                    return;
+                };
+                settings.set(&field.key, json!(encrypted));
+            }
             Target::Field(field) => match parse(&field.field_type, text) {
                 Ok(value) => settings.set(&field.key, value),
                 Err(message) => {

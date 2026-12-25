@@ -35,6 +35,8 @@ export struct SettingRow {
     // Position of the chosen one.
     option: int,
     entries: [string],
+    // Typed text is hidden, and `value` only says that there is one.
+    is-secret: bool,
     // Lists add either typed text or a picked folder.
     picks-folders: bool,
     alias: string,
@@ -189,6 +191,7 @@ component Field inherits Rectangle {
     in property <bool> clears-on-commit: false;
     // Holds a single letter.
     in property <bool> is-letter: false;
+    in property <bool> is-secret: false;
     callback committed(string);
 
     height: 26px;
@@ -225,6 +228,7 @@ component Field inherits Rectangle {
         color: LumosTheme.text;
         vertical-alignment: center;
         single-line: true;
+        input-type: root.is-secret ? InputType.password : InputType.text;
         accepted => { root.commit(); }
         edited => {
             if (root.is-letter && self.text != "") {
@@ -679,7 +683,11 @@ component RowView inherits VerticalLayout {
 
                         if root.data.kind == SettingKind.text: Field {
                             width: 190px;
-                            text: root.data.value;
+                            is-secret: root.data.is-secret;
+                            // What was typed must not stay where it can be selected.
+                            clears-on-commit: root.data.is-secret;
+                            placeholder: root.data.is-secret ? root.data.value : "";
+                            text: root.data.is-secret ? "" : root.data.value;
                             committed(text) => { root.committed(text); }
                         }
 

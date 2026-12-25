@@ -2,12 +2,13 @@
 
 use crate::palette::Palette;
 use crate::{CORE_STATE, HOTKEYS, LauncherWindow, RUNTIME_STATE, SETTINGS, settings_window};
-use api::{BrowserApi, ClipboardApi, PluginManifest, SettingsApi};
+use api::{BrowserApi, ClipboardApi, PluginManifest, SettingsApi, SettingsFieldType};
 use launcher::PluginSettings;
 use launcher::plugin_registry::RegisteredPlugin;
 use launcher::plugins::installed::scan;
 use platform::PlatformServices;
 use plugin_host::{HostActions, Permissions, ScriptPlugin};
+use serde_json::json;
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -112,13 +113,15 @@ pub fn rescan() {
         return;
     }
     KNOWN.set(Some(stamp));
-    let (Some(core), Some(settings), Some(host)) = (
+    let (Some(core), Some(settings), Some(host), Some(runtime)) = (
         CORE_STATE.with_borrow(Clone::clone),
         SETTINGS.with_borrow(Clone::clone),
         HOST.with_borrow(Clone::clone),
+        RUNTIME_STATE.with_borrow(Clone::clone),
     ) else {
         return;
     };
+    let platform = runtime.platform_services();
     let found = scan(&folder(), check_permissions);
     let plugins = found
         .into_iter()
@@ -132,7 +135,7 @@ pub fn rescan() {
                 manifest.clone(),
                 installed.folder,
                 runtime::data_folder().join("storage").join(storage),
-                Box::new(values(&settings, &manifest)),
+                Box::new(values(&settings, platform.clone(), &manifest)),
                 host.clone(),
             );
             let provider = provider
@@ -154,13 +157,26 @@ pub fn rescan() {
 /// The plugin's settings as they are at the time of asking.
 fn values(
     settings: &Arc<dyn SettingsApi>,
+    platform: Arc<dyn PlatformServices>,
     manifest: &PluginManifest,
 ) -> impl Fn() -> serde_json::Map<String, serde_json::Value> + use<> {
     let fields = manifest.settings.iter().flat_map(|schema| &schema.fields);
-    let keys: Vec<String> = fields.map(|field| field.key.clone()).collect();
+    let fields: Vec<_> = fields
+        .map(|field| {
+            let is_secret = field.field_type == SettingsFieldType::Password;
+            (field.key.clone(), is_secret)
+        })
+        .collect();
     let settings = PluginSettings::new(settings.clone(), manifest);
     move || {
-        let entries = keys.iter().map(|key| (key.clone(), settings.value(key)));
+        let entries = fields.iter().map(|(key, is_secret)| {
+            let value = if *is_secret {
+                json!(platform.decrypt(&settings.text(key)).unwrap_or_default())
+            } else {
+                settings.value(key)
+            };
+            (key.clone(), value)
+        });
         entries.collect()
     }
 }
