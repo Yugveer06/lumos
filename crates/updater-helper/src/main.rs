@@ -14,6 +14,10 @@ use std::time::Duration;
 
 const MOVE_RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+/// Holds the replaced programs until the update is complete.
+const BACKUP_FOLDER: &str = ".lumos-update-backup";
+/// Come with the programs, but Lumos runs without them.
+const NOTICES: [&str; 2] = ["lumos-license.txt", "lumos-credits.md"];
 #[cfg(target_os = "windows")]
 const PARENT_WAIT_TIMEOUT_MS: u32 = 10_000;
 
@@ -155,13 +159,22 @@ fn rollback_moves(target_dir: &Path, moves: &[(&PathBuf, &PathBuf)]) {
                 target_dir,
                 &format!("Rollback: {} -> {}", to.display(), from.display()),
             );
-            if let Err(e) = fs::rename(to, from) {
-                let _ = fs::copy(to, from);
-                let _ = fs::remove_file(to);
-                log_message(
+            let Err(e) = move_with_retry(to, from) else {
+                continue;
+            };
+            log_message(target_dir, &e);
+            match fs::copy(to, from) {
+                Ok(_) => {
+                    let _ = fs::remove_file(to);
+                }
+                Err(e) => log_message(
                     target_dir,
-                    &format!("Rollback error restoring {}: {e}", from.display()),
-                );
+                    &format!(
+                        "Could not restore {}: {e}. It is kept as {}",
+                        from.display(),
+                        to.display()
+                    ),
+                ),
             }
         }
     }
@@ -181,6 +194,12 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
         ));
     }
 
+    // After a failed rollback the backup can be the only working copy.
+    let lumos_target = target_dir.join("lumos.exe");
+    if !lumos_target.is_file() {
+        return Err(format!("{} is missing", lumos_target.display()));
+    }
+
     // Fail loudly up front when the install dir cannot be written (e.g. an
     // unelevated install under Program Files), instead of discovering it
     // half-way through when the old binaries are already moved aside.
@@ -197,13 +216,12 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
         }
     }
 
-    let old_dir = target_dir.join("old");
+    let old_dir = target_dir.join(BACKUP_FOLDER);
     if old_dir.exists() {
         let _ = fs::remove_dir_all(&old_dir);
     }
     fs::create_dir_all(&old_dir).map_err(|e| format!("Failed to create old dir: {e}"))?;
 
-    let lumos_target = target_dir.join("lumos.exe");
     let lumos_old = old_dir.join("lumos.exe");
     let helper_target = target_dir.join("auto-update-helper.exe");
     let helper_old = old_dir.join("auto-update-helper.exe");
@@ -235,9 +253,20 @@ fn execute_swap_transaction(target_dir: &Path, staged_dir: &Path) -> Result<(), 
             );
             log_message(target_dir, &err_msg);
             rollback_moves(target_dir, &steps[..index]);
+            // Stays if something in it could not be restored.
+            let _ = fs::remove_dir(&old_dir);
             return Err(err_msg);
         }
         let _ = fs::remove_file(from);
+    }
+
+    for notice in NOTICES {
+        let staged = staged_dir.join(notice);
+        if staged.is_file()
+            && let Err(e) = fs::copy(&staged, target_dir.join(notice))
+        {
+            log_message(target_dir, &format!("Could not update {notice}: {e}"));
+        }
     }
 
     let _ = fs::remove_dir_all(&old_dir);
@@ -320,10 +349,16 @@ mod tests {
     #[test]
     fn a_complete_update_replaces_both_programs() {
         let (target, staged) = installation("complete");
+        fs::create_dir(target.join("old")).unwrap();
+        fs::write(target.join("old/mine.txt"), "mine").unwrap();
+        fs::write(target.join(NOTICES[0]), "old").unwrap();
+        fs::write(staged.join(NOTICES[0]), "new").unwrap();
         execute_swap_transaction(&target, &staged).unwrap();
+        assert_eq!(content(&target, "old/mine.txt"), "mine");
+        assert_eq!(content(&target, NOTICES[0]), "new");
         assert_eq!(content(&target, "lumos.exe"), "new");
         assert_eq!(content(&target, "auto-update-helper.exe"), "new");
-        assert!(!target.join("old").exists() && !staged.exists());
+        assert!(!target.join(BACKUP_FOLDER).exists() && !staged.exists());
     }
 
     #[test]
@@ -333,5 +368,28 @@ mod tests {
         assert!(execute_swap_transaction(&target, &staged).is_err());
         assert_eq!(content(&target, "lumos.exe"), "old");
         assert_eq!(content(&staged, "lumos.exe"), "new");
+        assert!(!target.join(BACKUP_FOLDER).exists());
+    }
+
+    #[test]
+    fn a_backup_that_cannot_be_restored_is_kept() {
+        let (target, _) = installation("blocked");
+        let (program, backup) = (target.join("lumos.exe"), target.join("backup.exe"));
+        fs::rename(&program, &backup).unwrap();
+        // Neither a move nor a copy can replace a folder.
+        fs::create_dir(&program).unwrap();
+        fs::write(program.join("file"), "").unwrap();
+        rollback_moves(&target, &[(&program, &backup)]);
+        assert_eq!(content(&target, "backup.exe"), "old");
+    }
+
+    #[test]
+    fn a_backup_is_not_discarded_while_the_program_is_missing() {
+        let (target, staged) = installation("missing");
+        fs::create_dir(target.join(BACKUP_FOLDER)).unwrap();
+        let backup = target.join(BACKUP_FOLDER).join("lumos.exe");
+        fs::rename(target.join("lumos.exe"), &backup).unwrap();
+        assert!(execute_swap_transaction(&target, &staged).is_err());
+        assert!(backup.is_file());
     }
 }

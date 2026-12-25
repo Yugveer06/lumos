@@ -95,7 +95,7 @@ impl UpdateChecker {
         let staged_install_dir = base_updates_dir.join("install");
         let staging_tmp_dir = base_updates_dir.join("install.tmp");
 
-        if staged_ready(&staged_install_dir, &release.version) {
+        if staged_ready(&staged_install_dir, &release.version, self.channel) {
             return Ok(staged_install_dir);
         }
 
@@ -189,22 +189,24 @@ fn staged_version(staged_install_dir: &Path) -> Option<Version> {
 }
 
 /// Whether a staged update directory is complete enough to reuse: it must
-/// record a version at or above `version` and contain the two binaries the
+/// record a version of this channel at or above `version` and contain the two binaries the
 /// exit-time swap needs. A stage missing either binary (deleted by the user
 /// or quarantined by antivirus) must not short-circuit a fresh download.
-fn staged_ready(staged_install_dir: &Path, version: &Version) -> bool {
-    staged_version(staged_install_dir).is_some_and(|staged| staged >= *version)
-        && staged_install_dir.join("lumos.exe").is_file()
+fn staged_ready(staged_install_dir: &Path, version: &Version, channel: Channel) -> bool {
+    staged_version(staged_install_dir).is_some_and(|staged| {
+        staged >= *version && channel.is_release_allowed(!staged.pre.is_empty())
+    }) && staged_install_dir.join("lumos.exe").is_file()
         && staged_install_dir.join("auto-update-helper.exe").is_file()
 }
 
 /// Whether a complete update beyond the version `current` waits to be installed.
 pub fn has_newer_stage(staged_install_dir: &Path, current: &str) -> bool {
+    let channel = Channel::for_version(current);
     let (Some(staged), Ok(current)) = (staged_version(staged_install_dir), Version::parse(current))
     else {
         return false;
     };
-    staged > current && staged_ready(staged_install_dir, &staged)
+    staged > current && staged_ready(staged_install_dir, &staged, channel)
 }
 
 #[cfg(test)]
@@ -241,16 +243,33 @@ mod tests {
         let version = Version::new(0, 2, 0);
 
         fs::write(dir.join("version.txt"), "0.2.0\n").unwrap();
-        assert!(!staged_ready(&dir, &version));
+        assert!(!staged_ready(&dir, &version, Channel::Stable));
 
         fs::write(dir.join("lumos.exe"), b"").unwrap();
-        assert!(!staged_ready(&dir, &version));
+        assert!(!staged_ready(&dir, &version, Channel::Stable));
 
         fs::write(dir.join("auto-update-helper.exe"), b"").unwrap();
-        assert!(staged_ready(&dir, &version));
+        assert!(staged_ready(&dir, &version, Channel::Stable));
         assert!(has_newer_stage(&dir, "0.1.9"));
         assert!(!has_newer_stage(&dir, "0.2.0"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stable_version_ignores_a_staged_preview() {
+        let dir = std::env::temp_dir().join("lumos-staged-preview-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for (file, content) in [
+            ("version.txt", "2.0.0-pre.1"),
+            ("lumos.exe", ""),
+            ("auto-update-helper.exe", ""),
+        ] {
+            fs::write(dir.join(file), content).unwrap();
+        }
+        assert!(!has_newer_stage(&dir, "1.0.0"));
+        assert!(has_newer_stage(&dir, "1.0.0-pre.1"));
         let _ = fs::remove_dir_all(&dir);
     }
 
