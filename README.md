@@ -48,7 +48,7 @@ rates, which you can turn off. Plugins reach only the websites you allow.
 ## Plugins
 
 A plugin is a folder with two files. [Writing Plugins](plugins/README.md) explains how to
-make one, next to two complete examples.
+make one, next to plugins for GitHub, Steam, bookmarks, packages and recent projects.
 
 ## Build
 

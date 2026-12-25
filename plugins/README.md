@@ -14,8 +14,9 @@ doing anything for it.
 To use a plugin from someone else, put its folder there too. It stays off until you turn it on in
 Settings, where you see what it is allowed to do.
 
-This folder holds two complete ones: `zed-projects` reads a database and starts a program, and
-`github-issues` asks a website.
+The plugins in this folder are good to learn from: `steam` is the smallest and reads files, `packages`
+asks websites, `recent-projects` reads databases and starts programs, `bookmarks` remembers what it read,
+and `github` uses an access token and several files.
 
 ## plugin.toml
 
