@@ -2,8 +2,16 @@
 
 # Lumos
 
-A fast command palette for Windows. Press a shortcut, type a few letters, and open an app, a file or
+A fast keyboard launcher for Windows. Press a shortcut, type a few letters, and open an app, a file or
 a command without touching the mouse. Written in Rust, without a browser inside.
+
+## Install
+
+1. Download `lumos-windows-x86_64.zip` from the [latest release](https://github.com/Yugveer06/lumos/releases/latest).
+2. Unzip it into a folder that you can write to.
+3. Run `lumos.exe` and press `Alt Space`, or `Ctrl Space` if another program uses that.
+
+Lumos updates itself. It is not signed, so Windows may warn you the first time.
 
 ## What it does
 
@@ -13,19 +21,17 @@ a command without touching the mouse. Written in Rust, without a browser inside.
 - **Snippets and quicklinks**, and web searches
 - **Emoji and symbols**
 - **Plugins** written in Luau, which can only do what you allow
-- **Themes and three layouts**
+- **Themes and three layouts**, and every key within reach of the home row
 
-![Searching apps and files in Lumos](.github/images/search.webp)
-
-![Asking the calculator for the days in February 2028](.github/images/calculator.webp)
-
-## Install
-
-1. Download `lumos-windows-x86_64.zip` from the [latest release](https://github.com/Yugveer06/lumos/releases/latest).
-2. Unzip it into a folder that you can write to.
-3. Run `lumos.exe` and press `Alt Space`, or `Ctrl Space` if another program uses that.
-
-The program is not signed, so Windows may warn you the first time.
+<p align="center">
+<a href=".github/images/calculator.webp"><img src=".github/images/calculator.webp" width="49%" alt="Ask in plain words: the calculator knows that February 2028 has 29 days"></a>
+<a href=".github/images/clipboard.webp"><img src=".github/images/clipboard.webp" width="49%" alt="Copy now, paste later: clipboard history with a copied picture"></a>
+<a href=".github/images/keys.webp"><img src=".github/images/keys.webp" width="49%" alt="Hands stay home: Alt with H, J, K and L goes back, down, up and opens"></a>
+<a href=".github/images/emoji.webp"><img src=".github/images/emoji.webp" width="49%" alt="Say it with a sunflower: the emoji grid"></a>
+<a href=".github/images/plugins.webp"><img src=".github/images/plugins.webp" width="49%" alt="Plugins that ask first: what a plugin may do, before it is turned on"></a>
+<a href=".github/images/snippets.webp"><img src=".github/images/snippets.webp" width="49%" alt="Write it once: a snippet with placeholders"></a>
+<a href=".github/images/themes.webp"><img src=".github/images/themes.webp" width="99%" alt="Pick your light: the Slate, Ember and Glass themes"></a>
+</p>
 
 ## Keys
 
@@ -49,8 +55,14 @@ rates, which you can turn off. Plugins reach only the websites you allow.
 
 ## Plugins
 
-A plugin is a folder with two files. [Writing Plugins](plugins/README.md) explains how to
-make one, next to plugins for GitHub, Steam, bookmarks, packages and recent projects.
+[`plugins/`](plugins) holds plugins for GitHub, browser bookmarks, recent projects, packages and Steam games.
+To add one:
+
+1. Run **Open Plugins Folder** in Lumos and copy the plugin's folder there.
+2. Press `Ctrl ,`, find the plugin and read what it is allowed to do.
+3. Press `Ctrl Enter` to turn it on.
+
+[Writing Plugins](plugins/README.md) explains how to make your own. A plugin is a folder with two files.
 
 ## Build
 
