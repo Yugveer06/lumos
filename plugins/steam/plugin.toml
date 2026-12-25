@@ -1,0 +1,28 @@
+[plugin]
+id = "yugveer.steam"
+name = "Steam Games"
+description = "Find and start your installed Steam games"
+author = "Yugveer Singh"
+version = "1.0.0"
+icon = "play"
+
+[capabilities]
+required = [
+  "files.read:*/steamapps/libraryfolders.vdf",
+  "files.read:*/steamapps/appmanifest_*.acf",
+  "run:*/Steam/steam.exe",
+]
+
+[[commands]]
+id = "search"
+title = "Search Steam Games"
+keyword = "steam"
+description = "Start the Steam games installed on this computer"
+mode = "ListView"
+icon = "play"
+
+[[settings.fields]]
+key = "folder"
+type = "String"
+label = "Steam Folder"
+default = 'C:\Program Files (x86)\Steam'
