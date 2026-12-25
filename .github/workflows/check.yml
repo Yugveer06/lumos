@@ -2,9 +2,13 @@ name: Check
 
 on:
   push:
-    branches: [develop, main]
+    branches: [main]
   pull_request:
-    branches: [develop, main]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -34,7 +38,8 @@ jobs:
               - 'rust-toolchain.toml'
               - 'Cargo.toml'
               - 'Cargo.lock'
-              - 'release-plz.toml'
+              - 'scripts/**'
+              - 'about.*'
             search:
               - 'crates/search/**'
               - 'Cargo.toml'
@@ -53,9 +58,13 @@ jobs:
         with:
           components: clippy, rustfmt
       # clippy --all-targets compiles `app` -> slint -> skia, which needs
-      # fontconfig/expat at build-script time on Linux (same as release-plz).
+      # fontconfig/expat at build-script time on Linux.
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libexpat1-dev
+      - name: Scripts
+        run: |
+          shellcheck -x scripts/*.sh scripts/lib/*.sh
+          bash scripts/lib/release-notes.test.sh
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:

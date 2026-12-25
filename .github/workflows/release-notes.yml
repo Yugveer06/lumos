@@ -1,0 +1,27 @@
+name: Release notes
+
+# PRs are squash-merged with their description as the commit message, where
+# scripts/bump-version.sh finds these notes.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The description is untrusted: it is passed as a variable, never put into the script.
+      - env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n' "$BODY" | bash scripts/check-release-notes.sh
