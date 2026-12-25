@@ -175,6 +175,7 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
     window.set_rows(ModelRc::from(rows.clone()));
     connect_frame(&window);
     connect(&window);
+    connect_rows(&window);
     let mut state = State {
         host: host(),
         window,
@@ -320,12 +321,6 @@ fn connect(window: &SettingsWindow) {
         }
     });
     let weak = window.as_weak();
-    window.global::<Controls>().on_left(move || {
-        if let Some(window) = weak.upgrade() {
-            window.invoke_focus_search();
-        }
-    });
-    let weak = window.as_weak();
     window.on_home_row_pressed(move |text| {
         weak.upgrade().is_some_and(|window| {
             let is_menu_open = window.get_are_filters_open();
@@ -334,7 +329,7 @@ fn connect(window: &SettingsWindow) {
                     can_leave: is_menu_open || !window.get_filter_name().is_empty(),
                 }
             } else {
-                HomeRowPlace::Sideways
+                HomeRowPlace::Controls
             };
             home_row::press(&window, &text, place)
         })
@@ -360,6 +355,9 @@ fn connect(window: &SettingsWindow) {
     window.on_filter_left(|| {
         with_state(State::leave_filter);
     });
+}
+
+fn connect_rows(window: &SettingsWindow) {
     window.on_switched(|| {
         with_state(State::switch);
     });

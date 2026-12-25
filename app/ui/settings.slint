@@ -52,7 +52,6 @@ export struct SettingRow {
 global Controls {
     callback moved(int);
     callback used();
-    callback left();
 
     pure public function direction(event: KeyEvent) -> int {
         event.modifiers.control || event.modifiers.shift ? 0
@@ -227,9 +226,6 @@ component Field inherits Rectangle {
                 return accept;
             } else if (event.modifiers.alt && event.text == Key.RightArrow) {
                 Controls.used();
-                return accept;
-            } else if (event.modifiers.alt && event.text == Key.LeftArrow) {
-                Controls.left();
                 return accept;
             } else if (root.is-letter && event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return) {
                 // The next letter takes the place of this one.

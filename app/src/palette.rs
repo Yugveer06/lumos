@@ -176,7 +176,7 @@ fn place(window: &LauncherWindow) -> home_row::Place {
     } else if page::is_form_open() {
         home_row::Place::Form
     } else if window.global::<Results>().get_is_grid() {
-        home_row::Place::Sideways
+        home_row::Place::Tiles
     } else {
         home_row::Place::List {
             can_leave: current_page().is_some(),
