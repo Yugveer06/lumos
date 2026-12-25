@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.0 - 2026-12-25
+
+- Added progress for actions that take a while, with the result or the reason of a failure at the item, and Try Again ([#6](https://github.com/Yugveer06/lumos/pull/6))
+- Added a message at the bottom of the screen for actions that go on after Lumos is closed, and "Happening Now" at the top when it opens again ([#6](https://github.com/Yugveer06/lumos/pull/6))
+- Added four signs for progress: a circle, an outline, rays or a number. Themes choose one, and Settings can override it ([#6](https://github.com/Yugveer06/lumos/pull/6))
+- Added progress, results and questions before risky actions for plugins ([#6](https://github.com/Yugveer06/lumos/pull/6))
+- Fixed a slow plugin action pasting into or closing the wrong window ([#6](https://github.com/Yugveer06/lumos/pull/6))
+
 ## 0.2.1 - 2026-12-25
 
 - Added plugins for GitHub, browser bookmarks, recent projects, packages and Steam games, to copy from the `plugins` folder

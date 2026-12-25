@@ -129,7 +129,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "lucide-slint",
  "lumos-api",
@@ -2656,7 +2656,7 @@ checksum = "eaa1018559ac85146b8d526684e944f62d5ecc5c795422f9799ba3388a05b01b"
 
 [[package]]
 name = "lumos-api"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-config"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "lumos-api",
  "serde",
@@ -2675,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-indexer"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "lumos-api",
  "redb",
@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-launcher"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "fend-core",
  "jiff",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-platform"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "png",
  "raw-window-handle",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-plugin-host"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "lumos-api",
  "lumos-protocol",
@@ -2721,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-plugin-sdk"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "lumos-api",
  "serde",
@@ -2730,7 +2730,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-protocol"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2738,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-runtime"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "lumos-api",
  "lumos-config",
@@ -2749,14 +2749,14 @@ dependencies = [
 
 [[package]]
 name = "lumos-search"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "nucleo",
 ]
 
 [[package]]
 name = "lumos-updater"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "semver",
  "serde",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "lumos-updater-helper"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
