@@ -1,0 +1,48 @@
+[plugin]
+id = "yugveer.recent-projects"
+name = "Recent Projects"
+description = "Open recent projects from Zed, VS Code and Cursor"
+author = "Yugveer Singh"
+version = "1.0.0"
+icon = "folder"
+
+[capabilities]
+required = [
+  "files.see",
+  "files.read:{localAppData}/Zed/db/0-stable/db.sqlite",
+  "files.read:{appData}/Code/User/globalStorage/state.vscdb",
+  "files.read:{appData}/Cursor/User/globalStorage/state.vscdb",
+  "files.read:*/.git",
+  "files.read:*/.git/HEAD",
+  "files.read:*/.git/worktrees/*/HEAD",
+  "run:{localAppData}/Programs/Zed/bin/zed.exe",
+  "run:{localAppData}/Programs/Microsoft VS Code/Code.exe",
+  "run:{programFiles}/Microsoft VS Code/Code.exe",
+  "run:{localAppData}/Programs/cursor/Cursor.exe",
+  "run:{localAppData}/Microsoft/WindowsApps/wt.exe",
+]
+
+[[commands]]
+id = "search"
+title = "Search Recent Projects"
+keyword = "p"
+description = "Folders and workspaces you worked on lately"
+mode = "ListView"
+filters = [
+  { id = "all", title = "All", icon = "folder" },
+  { id = "zed", title = "Zed", icon = "code" },
+  { id = "vscode", title = "VS Code", icon = "code" },
+  { id = "cursor", title = "Cursor", icon = "code" },
+]
+
+[[settings.fields]]
+key = "editor"
+type = "Select"
+label = "Open In"
+default = "last"
+options = [
+  { value = "last", label = "The One It Was Last Opened In" },
+  { value = "zed", label = "Zed" },
+  { value = "vscode", label = "VS Code" },
+  { value = "cursor", label = "Cursor" },
+]
