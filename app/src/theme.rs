@@ -57,7 +57,7 @@ pub fn prepare_folder() -> std::io::Result<PathBuf> {
     let folder = folder();
     std::fs::create_dir_all(&folder)?;
     let help = format!(
-        "Put themes here as .toml files, then open the Appearance page in Lumos again.\n\
+        "Put themes here as .toml files, then open the settings of Lumos again.\n\
          This is the Glass theme, to copy from:\n\n{GLASS}"
     );
     std::fs::write(folder.join("README.txt"), help)?;
@@ -101,6 +101,15 @@ pub fn choose_theme(settings: &dyn SettingsApi, name: &str) {
 
 pub fn choose_layout(settings: &dyn SettingsApi, id: &str) {
     settings.set_value(SECTION, LAYOUT, Some(json!(id)));
+}
+
+/// Goes back to the layout of the theme.
+pub fn reset_layout(settings: &dyn SettingsApi) {
+    settings.set_value(SECTION, LAYOUT, None);
+}
+
+pub fn has_own_layout(settings: &dyn SettingsApi) -> bool {
+    settings.value(SECTION, LAYOUT).is_some()
 }
 
 fn choice(settings: &dyn SettingsApi, key: &str, choices: &[(&str, &str)]) -> usize {

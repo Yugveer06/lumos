@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { LumosTheme, LayoutKind } from "tokens.slint";
 export { LumosTheme, LayoutKind }
-export { SettingsWindow } from "settings.slint";
+export { SettingsWindow, Controls } from "settings.slint";
 import { SearchBar } from "components/Input.slint";
 import { Results, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
 export { Results }
@@ -71,6 +71,8 @@ export component LauncherWindow inherits Window {
     callback letter-pressed(string) -> bool;
     callback space-key-chosen(string);
     callback control-key(string, bool) -> bool;
+    // Alt with a letter of the home row.
+    callback home-row-pressed(string) -> bool;
     callback drag-window();
     callback form-submitted();
     callback open-settings();
@@ -117,6 +119,12 @@ export component LauncherWindow inherits Window {
     forward-focus: search;
 
     FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift && root.home-row-pressed(event.text)) {
+                return accept;
+            }
+            reject
+        }
         key-pressed(event) => {
             if (event.modifiers.control && event.text == ",") {
                 root.open-settings();

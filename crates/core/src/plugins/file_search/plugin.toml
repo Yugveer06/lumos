@@ -37,7 +37,7 @@ default = []
 key = "ignored_names"
 type = "StringList"
 label = "Ignored Folder Names"
-description = "Folders with these names are skipped wherever they are"
+description = "Skipped wherever they are"
 default = ["node_modules", "site-packages", "__pycache__", "Cache", "Code Cache", "GPUCache", "Service Worker", "Local Storage", "IndexedDB", "target"]
 
 [[settings.fields]]

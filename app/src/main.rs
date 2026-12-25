@@ -7,6 +7,7 @@ slint::include_modules!();
 
 mod exchange_rates;
 mod grid;
+mod home_row;
 mod hotkeys;
 mod icons;
 mod page;

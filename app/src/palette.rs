@@ -2,12 +2,13 @@
 //! happens to the selected item.
 
 use crate::grid;
+use crate::home_row;
 use crate::page::{self, FormTarget};
 use crate::plugins;
 use crate::{
     Action, CORE_STATE, Detail, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest, LARGE_ICON_SIZE,
-    LauncherWindow, MenuKind, RUNTIME_STATE, ResultItem, Results, SETTINGS, SMALL_ICON_SIZE,
-    open_settings, rediscover_applications, theme,
+    LauncherWindow, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem, Results, SETTINGS,
+    SMALL_ICON_SIZE, open_settings, rediscover_applications, theme,
 };
 use api::{
     ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageFilter, PageStatus, Preview,
@@ -150,6 +151,11 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
         window.is_some_and(|window| on_key.run_shortcut(&window, &text, shift))
     });
     let weak = window.as_weak();
+    window.on_home_row_pressed(move |text| {
+        weak.upgrade()
+            .is_some_and(|window| home_row::press(&window, &text, place(&window)))
+    });
+    let weak = window.as_weak();
     window.on_menu_search_changed(move |text| {
         if let Some(window) = weak.upgrade() {
             show_menu_matches(&window, &text);
@@ -161,6 +167,21 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
             on_menu.choose_from_menu(&window, &id);
         }
     });
+}
+
+/// What the home row moves in.
+fn place(window: &LauncherWindow) -> home_row::Place {
+    if window.get_menu() != MenuKind::Closed {
+        home_row::Place::List { can_leave: true }
+    } else if page::is_form_open() {
+        home_row::Place::Form
+    } else if window.global::<Results>().get_is_grid() {
+        home_row::Place::Sideways
+    } else {
+        home_row::Place::List {
+            can_leave: current_page().is_some(),
+        }
+    }
 }
 
 pub fn current_page() -> Option<ListView> {
@@ -316,7 +337,7 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
         grid::lay_out(window, &items);
     } else {
         grid::clear(window);
-        lay_out(window, &mut items);
+        lay_out(&window.global(), &results, &mut items);
     }
     results.set_items(ModelRc::new(VecModel::from(items)));
     results.set_selected(0);
@@ -369,7 +390,7 @@ fn result_item(command: Command, query: &str) -> ResultItem {
 }
 
 /// `title` around the first place where it contains `query`, in lower case.
-fn split_at_match<'a>(title: &'a str, query: &str) -> (&'a str, &'a str, &'a str) {
+pub fn split_at_match<'a>(title: &'a str, query: &str) -> (&'a str, &'a str, &'a str) {
     let found = title.char_indices().find_map(|(start, _)| {
         let end = start + query.len();
         let part = title.get(start..end)?;
@@ -450,8 +471,7 @@ pub fn icon_arrived(window: &LauncherWindow, request: &IconRequest, image: &Imag
 
 /// Section names arrive on every row; keep them on the first of each and work
 /// out where rows start, since headings make their heights uneven.
-fn lay_out(window: &LauncherWindow, items: &mut [ResultItem]) {
-    let tokens = window.global::<crate::LumosTheme>();
+pub fn lay_out(tokens: &LumosTheme<'_>, results: &Results<'_>, items: &mut [ResultItem]) {
     let (row_height, section_height) = (tokens.get_row_height(), tokens.get_section_height());
     let mut previous = SharedString::default();
     let mut top = 0.0;
@@ -465,7 +485,7 @@ fn lay_out(window: &LauncherWindow, items: &mut [ResultItem]) {
         }
         top += row_height;
     }
-    window.global::<Results>().set_height(top);
+    results.set_height(top);
 }
 
 fn selected_item(window: &LauncherWindow) -> Option<ResultItem> {
@@ -495,7 +515,7 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
     results.set_actions(ModelRc::new(VecModel::from(actions)));
 }
 
-fn action(id: &str, title: &str, shortcut: &str) -> PageAction {
+pub fn action(id: &str, title: &str, shortcut: &str) -> PageAction {
     PageAction {
         id: id.to_string(),
         title: title.to_string(),
@@ -503,7 +523,7 @@ fn action(id: &str, title: &str, shortcut: &str) -> PageAction {
     }
 }
 
-fn shown_action(action: &PageAction) -> Action {
+pub fn shown_action(action: &PageAction) -> Action {
     let keys: Vec<SharedString> = action
         .shortcut
         .split_whitespace()
@@ -1140,7 +1160,7 @@ impl Palette {
 }
 
 /// Some keyboards, such as French ones, have digits only with Shift.
-fn held_digit(text: &str) -> Option<i32> {
+pub fn held_digit(text: &str) -> Option<i32> {
     #[cfg(target_os = "windows")]
     if !text.starts_with(|c: char| c.is_ascii_alphanumeric() || c.is_control()) {
         let (_, held) = platform::windows::hotkey::held_keys();

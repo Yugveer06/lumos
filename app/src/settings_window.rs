@@ -1,9 +1,14 @@
-//! The settings window. Plugin pages follow from the plugins' manifests.
+//! The settings window: a list of all settings, and the chosen one to change.
+//! Those of plugins follow from their manifests.
 
+use crate::home_row::{self, Place as HomeRowPlace};
 use crate::hotkeys::{self, Hotkeys};
 use crate::icons;
+use crate::palette::{action, held_digit, lay_out, shown_action, split_at_match};
 use crate::theme;
-use crate::{ChoiceCard, SettingKind, SettingRow, SettingsPage, SettingsWindow};
+use crate::{
+    Action, ChoiceCard, Controls, ResultItem, Results, SettingKind, SettingRow, SettingsWindow,
+};
 use api::{
     CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
     SettingsFieldType,
@@ -13,8 +18,9 @@ use platform::PlatformServices;
 use plugin_host::Permissions;
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
-use runtime::theme::{Rgba, Theme};
+use runtime::theme::{DEFAULT_THEME, Rgba, Theme};
 use serde_json::{Value, json};
+use slint::platform::Key;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -24,11 +30,13 @@ use std::time::Duration;
 
 const GENERAL: &str = "general";
 const SPACE_KEYS: &str = "space-keys";
-const ABOUT: &str = "about";
-const APPEARANCE: &str = "appearance";
+/// Page of the settings of Lumos itself.
+const LUMOS: &str = "lumos";
 const TRAY_ICON: &str = "tray_icon";
 const FILE_SEARCH: &str = "lumos.file-search";
 const FOLDERS: &str = "folders";
+/// Longer values would leave no room for the name.
+const MAX_VALUE_CHARS: usize = 22;
 /// Its commands would only hide the way back into this window.
 const SYSTEM: &str = "lumos.system";
 const PLUGINS: &str = "lumos.plugins";
@@ -58,6 +66,8 @@ enum Target {
     TrayIcon,
     Field(SettingsField),
     Command(String),
+    CommandHotkey(String),
+    CommandAlias(String),
     CheckForUpdates,
     OpenDataFolder,
     Themes,
@@ -67,6 +77,26 @@ enum Target {
     OpenThemesFolder,
     UseSpaceKeys,
     SpaceKey(String),
+}
+
+/// What a line of the list opens.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    /// A plugin, or one of the pages of Lumos itself.
+    page: String,
+    /// The whole page if `None`.
+    only: Option<Target>,
+}
+
+struct Item {
+    place: Place,
+    title: String,
+    description: String,
+    value: String,
+    icon: String,
+    /// What the item belongs to, by name.
+    owner: String,
+    is_builtin: bool,
 }
 
 struct Row {
@@ -105,7 +135,14 @@ impl Row {
 struct State {
     host: Host,
     window: SettingsWindow,
-    page_id: String,
+    /// Every setting there is.
+    items: Vec<Item>,
+    /// Places of the listed ones.
+    listed: Vec<Place>,
+    /// The page whose settings are listed, if not all.
+    filter: Option<String>,
+    filters: Vec<Action>,
+    place: Place,
     targets: Vec<Target>,
     rows: Rc<VecModel<SettingRow>>,
     /// Row index and message of the last rejected input.
@@ -136,18 +173,25 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
     let _ = window.window().set_rendering_notifier(|_, _| {});
     let rows = Rc::new(VecModel::default());
     window.set_rows(ModelRc::from(rows.clone()));
+    connect_frame(&window);
     connect(&window);
     let mut state = State {
         host: host(),
         window,
-        page_id: String::new(),
+        items: Vec::new(),
+        listed: Vec::new(),
+        filter: None,
+        filters: Vec::new(),
+        place: Place {
+            page: String::new(),
+            only: None,
+        },
         targets: Vec::new(),
         rows,
         error: None,
         update_status: String::new(),
     };
-    state.show_pages("");
-    state.show_page(GENERAL);
+    state.set_filter(None);
     state.window.show()?;
     let weak = state.window.as_weak();
     OPEN.set(Some(state));
@@ -196,10 +240,8 @@ pub fn refresh() {
 /// The list of plugins is another one than before.
 pub fn plugins_changed() {
     with_state(|state| {
-        let search = state.window.get_search_text();
-        state.show_pages(&search);
-        let page = state.page_id.clone();
-        state.show_page(&page);
+        state.refresh();
+        state.show_items();
     });
 }
 
@@ -212,7 +254,7 @@ fn bring_to_front(window: &SettingsWindow) {
     let _ = window;
 }
 
-fn connect(window: &SettingsWindow) {
+fn connect_frame(window: &SettingsWindow) {
     window.window().on_close_requested(|| {
         // Dropped later: the window is still running this callback.
         let _ = slint::invoke_from_event_loop(|| {
@@ -221,18 +263,6 @@ fn connect(window: &SettingsWindow) {
             }
         });
         CloseRequestResponse::HideWindow
-    });
-    window.on_search_changed(|text| {
-        with_state(|state| state.show_pages(&text));
-    });
-    window.on_page_chosen(|id| {
-        with_state(|state| {
-            state.window.invoke_release_focus();
-            state.show_page(&id);
-        });
-    });
-    window.on_page_moved(|delta| {
-        with_state(|state| state.move_page(delta));
     });
     let weak = window.as_weak();
     window.on_minimize_clicked(move || {
@@ -255,8 +285,83 @@ fn connect(window: &SettingsWindow) {
                 .dispatch_event(slint::platform::WindowEvent::CloseRequested);
         }
     });
-    window.on_page_toggled(|| {
-        with_state(State::toggle_page);
+}
+
+fn connect(window: &SettingsWindow) {
+    window.on_search_changed(|_| {
+        with_state(|state| {
+            state.show_items();
+            state.select_best();
+        });
+    });
+    // Leaving a field stores its text, which must reach the setting that is
+    // still shown.
+    window.on_selection_changed(|| {
+        let _ = slint::invoke_from_event_loop(|| {
+            with_state(State::show_selected);
+        });
+    });
+    window.on_accepted(|| {
+        with_state(State::accept);
+    });
+    window.global::<Results>().on_activate(|_| {
+        with_state(State::accept);
+    });
+    let weak = window.as_weak();
+    window.global::<Controls>().on_moved(move |delta| {
+        if let Some(window) = weak.upgrade() {
+            move_focus(&window, delta);
+        }
+    });
+    let weak = window.as_weak();
+    window.global::<Controls>().on_used(move || {
+        if let Some(window) = weak.upgrade() {
+            home_row::send(&window, Key::Return);
+        }
+    });
+    let weak = window.as_weak();
+    window.global::<Controls>().on_left(move || {
+        if let Some(window) = weak.upgrade() {
+            window.invoke_focus_search();
+        }
+    });
+    let weak = window.as_weak();
+    window.on_home_row_pressed(move |text| {
+        weak.upgrade().is_some_and(|window| {
+            let is_menu_open = window.get_are_filters_open();
+            let place = if is_menu_open || window.get_is_in_list() {
+                HomeRowPlace::List {
+                    can_leave: is_menu_open || !window.get_filter_name().is_empty(),
+                }
+            } else {
+                HomeRowPlace::Sideways
+            };
+            home_row::press(&window, &text, place)
+        })
+    });
+    window.on_control_key(|text, shift| {
+        with_state(|state| state.press_control(&text, shift)).unwrap_or(false)
+    });
+    window.on_reset(|| {
+        with_state(State::reset);
+    });
+    window.on_filters_clicked(|| {
+        with_state(State::open_filters);
+    });
+    window.on_filter_search_changed(|text| {
+        with_state(|state| state.show_filters(&text));
+    });
+    window.on_filter_chosen(|id| {
+        with_state(|state| {
+            state.window.set_are_filters_open(false);
+            state.set_filter((!id.is_empty()).then(|| id.to_string()));
+        });
+    });
+    window.on_filter_left(|| {
+        with_state(State::leave_filter);
+    });
+    window.on_switched(|| {
+        with_state(State::switch);
     });
     window.on_toggled(|row| {
         with_state(|state| state.toggle(index(row)));
@@ -285,9 +390,9 @@ fn connect(window: &SettingsWindow) {
     window.on_key_pressed(|row, text| {
         let (held, character) = held_keys();
         let text = character.map_or(text, |character| character.to_string().into());
-        if let Some(hotkey) = hotkeys::describe(&text, &held) {
-            with_state(|state| state.record_hotkey(index(row), hotkey));
-        }
+        hotkeys::describe(&text, &held)
+            .and_then(|hotkey| with_state(|state| state.record_hotkey(index(row), hotkey)))
+            .unwrap_or(false)
     });
     window.on_hotkey_cleared(|row| {
         with_state(|state| state.store_hotkey(index(row), None));
@@ -308,6 +413,11 @@ fn held_keys() -> (Vec<&'static str>, Option<char>) {
     (Vec::new(), None)
 }
 
+/// Goes to the next or previous control.
+fn move_focus(window: &SettingsWindow, delta: i32) {
+    home_row::send(window, if delta > 0 { Key::Tab } else { Key::Backtab });
+}
+
 fn index(value: i32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
@@ -319,123 +429,441 @@ impl State {
 
     fn plugin(&self) -> Option<(PluginManifest, PluginSettings)> {
         let core = self.host.core.borrow();
-        let manifest = core.manifest(&self.page_id)?;
+        let manifest = core.manifest(&self.place.page)?;
         Some((manifest.clone(), core.settings_of(manifest)))
     }
 
-    fn show_pages(&self, search: &str) {
-        let search = search.trim().to_lowercase();
-        let page = |id: &str, title: &str, icon: &str| SettingsPage {
-            id: id.into(),
-            title: title.into(),
-            icon_name: icon.into(),
-            group: SharedString::default(),
-        };
-        let core = self.host.core.borrow();
-        let plugins = core
-            .registry()
-            .plugins()
-            .iter()
-            .map(|plugin| &plugin.manifest);
-        let mut plugins: Vec<&PluginManifest> = plugins
-            .filter(|manifest| manifest.id != SYSTEM && mentions(manifest, &search))
-            .collect();
-        let is_installed = |manifest: &PluginManifest| manifest.source != PluginSource::Builtin;
-        plugins.sort_by_key(|manifest| (is_installed(manifest), &manifest.name));
-
-        let own = [
-            (
-                page(GENERAL, "General", "settings"),
-                "general open at login tray icon shortcut hotkey",
-            ),
-            (
-                page(APPEARANCE, "Appearance", "color"),
-                "appearance theme layout dark light mode colours design",
-            ),
-            (
-                page(SPACE_KEYS, "Space Keys", "keyboard"),
-                "space keys letters shortcuts keyboard navigation",
-            ),
-            (
-                page(ABOUT, "About", "lumos"),
-                "about version update data folder",
-            ),
-        ];
-        let mut pages: Vec<SettingsPage> = own
-            .into_iter()
-            .filter(|(_, words)| words.contains(&search))
-            .map(|(page, _)| page)
-            .collect();
-        let mut previous = None;
-        for manifest in plugins {
-            let mut page = page(&manifest.id, &manifest.name, manifest.icon_name(None));
-            if previous != Some(is_installed(manifest)) {
-                previous = Some(is_installed(manifest));
-                page.group = if is_installed(manifest) {
-                    "Installed".into()
-                } else {
-                    "Built-in".into()
-                };
-            }
-            pages.push(page);
+    /// Works out every setting anew, with its present value.
+    fn collect_items(&self) -> Vec<Item> {
+        let mut items: Vec<Item> = Vec::new();
+        for row in self.own_rows() {
+            let place = Place {
+                page: LUMOS.to_string(),
+                only: Some(row.target.clone()),
+            };
+            let place = match row.target {
+                // Comes with the themes.
+                Target::OpenThemesFolder => continue,
+                Target::UseSpaceKeys => Place {
+                    page: SPACE_KEYS.to_string(),
+                    only: None,
+                },
+                _ => place,
+            };
+            items.push(Item {
+                icon: own_icon(&row.target).to_string(),
+                ..item(place, &row.view, "Lumos", true)
+            });
         }
-        self.window.set_pages(ModelRc::new(VecModel::from(pages)));
+        let core = self.host.core.borrow();
+        let plugins = core.registry().plugins().iter();
+        let mut plugins: Vec<&PluginManifest> = plugins
+            .map(|plugin| &plugin.manifest)
+            .filter(|manifest| manifest.id != SYSTEM)
+            .collect();
+        let is_builtin = |manifest: &PluginManifest| manifest.source == PluginSource::Builtin;
+        plugins.sort_by_key(|manifest| (!is_builtin(manifest), &manifest.name));
+        for manifest in plugins {
+            let settings = core.settings_of(manifest);
+            let place = |only| Place {
+                page: manifest.id.clone(),
+                only,
+            };
+            items.push(Item {
+                place: place(None),
+                title: manifest.name.clone(),
+                description: manifest.description.clone().unwrap_or_default(),
+                value: on_or_off(settings.is_enabled()),
+                icon: manifest.icon_name(None).to_string(),
+                owner: manifest.name.clone(),
+                is_builtin: is_builtin(manifest),
+            });
+            for row in self.plugin_rows(manifest, &settings) {
+                if row.target == Target::None {
+                    continue;
+                }
+                let command = match &row.target {
+                    Target::Command(id) => Some(id.as_str()),
+                    _ => None,
+                };
+                let icon = manifest.icon_name(command).to_string();
+                let place = place(Some(row.target));
+                items.push(Item {
+                    icon,
+                    ..item(place, &row.view, &manifest.name, is_builtin(manifest))
+                });
+            }
+        }
+        items
     }
 
-    fn show_page(&mut self, id: &str) {
-        self.page_id = id.to_string();
-        self.error = None;
-        let plugin = self.plugin();
-        let (title, description, icon) = match &plugin {
-            Some((manifest, _)) => (
-                manifest.name.clone(),
-                manifest.description.clone().unwrap_or_default(),
-                manifest.icon_name(None),
-            ),
-            None if id == ABOUT => (
-                "Lumos".to_string(),
-                "Command palette for Windows".to_string(),
-                "lumos",
-            ),
-            None => Default::default(),
+    /// Lists what the search and the filter leave, best matches first.
+    fn show_items(&mut self) {
+        let search = self.window.get_search_text().trim().to_lowercase();
+        let is_overview = search.is_empty() && self.filter.is_none();
+        let mut found: Vec<&Item> = self
+            .items
+            .iter()
+            .filter(|item| match &self.filter {
+                Some(page) => belongs_to(item, page),
+                None => !is_overview || item.place.only.is_none() || item.place.page == LUMOS,
+            })
+            .filter(|item| matches(item, &search))
+            .collect();
+        if !search.is_empty() {
+            let owner_rank = |owner: &str| {
+                let of_owner = self.items.iter().filter(|item| item.owner == owner);
+                of_owner
+                    .filter(|item| matches(item, &search))
+                    .map(|item| rank(item, &search))
+                    .min()
+            };
+            found.sort_by_cached_key(|item| (owner_rank(&item.owner), rank(item, &search)));
+        }
+        let mut shown: Vec<ResultItem> = found
+            .iter()
+            .map(|item| {
+                let (before, matching, after) = split_at_match(&item.title, &search);
+                let section = match (is_overview, item.owner == "Lumos", item.is_builtin) {
+                    (false, ..) | (_, true, _) => item.owner.as_str(),
+                    (_, _, true) => "Built-in",
+                    _ => "Installed",
+                };
+                ResultItem {
+                    id: item.title.as_str().into(),
+                    title: item.title.as_str().into(),
+                    before: before.into(),
+                    matching: matching.into(),
+                    after: after.into(),
+                    kind: shortened(&item.value).into(),
+                    icon_name: item.icon.as_str().into(),
+                    section: section.into(),
+                    ..ResultItem::default()
+                }
+            })
+            .collect();
+        let listed: Vec<Place> = found.iter().map(|item| item.place.clone()).collect();
+        let results = self.window.global::<Results>();
+        lay_out(&self.window.global(), &results, &mut shown);
+        let is_same_list = listed == self.listed;
+        self.listed = listed;
+        if is_same_list {
+            // Keeps the list where it was scrolled to.
+            let items = results.get_items();
+            for (position, item) in shown.into_iter().enumerate() {
+                if items.row_data(position).as_ref() != Some(&item) {
+                    items.set_row_data(position, item);
+                }
+            }
+            return;
+        }
+        results.set_items(ModelRc::new(VecModel::from(shown)));
+        let place = self.listed.iter().position(|place| *place == self.place);
+        results.set_selected(place.unwrap_or(0) as i32);
+        self.show_selected();
+    }
+
+    fn select_best(&mut self) {
+        self.window.global::<Results>().set_selected(0);
+        self.show_selected();
+    }
+
+    fn show_selected(&mut self) {
+        let selected = index(self.window.global::<Results>().get_selected());
+        let Some(place) = self.listed.get(selected).cloned() else {
+            return;
         };
-        self.window
-            .set_page_has_header(plugin.is_some() || id == ABOUT);
-        self.window.set_page_id(id.into());
-        self.window.set_page_title(title.into());
-        self.window.set_page_description(description.into());
-        self.window.set_page_icon(icon.into());
-        self.window.set_page_has_switch(plugin.is_some());
+        if place != self.place {
+            self.place = place;
+            self.error = None;
+            self.rows.set_vec(Vec::new());
+            self.refresh();
+        }
+    }
+
+    fn page_filters(&self) -> Vec<(String, Action)> {
+        let page = |id: &str, title: &str, icon: &str| {
+            let shown = Action {
+                icon_name: icon.into(),
+                is_chosen: self.filter.as_deref().unwrap_or_default() == id,
+                ..shown_action(&action(id, title, ""))
+            };
+            (id.to_string(), shown)
+        };
+        let mut pages = vec![
+            page("", "All Settings", "settings"),
+            page(LUMOS, "Lumos", "lumos"),
+        ];
+        let plugins = self.items.iter();
+        let plugins =
+            plugins.filter(|item| item.place.only.is_none() && item.place.page != SPACE_KEYS);
+        pages.extend(plugins.map(|item| page(&item.place.page, &item.title, &item.icon)));
+        pages
+    }
+
+    fn set_filter(&mut self, filter: Option<String>) {
+        self.filter = filter;
+        if self.items.is_empty() {
+            self.items = self.collect_items();
+        }
+        let id = self.filter.clone().unwrap_or_default();
+        let chosen = self
+            .page_filters()
+            .into_iter()
+            .find(|(page, _)| *page == id);
+        let chosen = chosen.map(|(_, action)| action).unwrap_or_default();
+        let name = if self.filter.is_some() {
+            chosen.title.clone()
+        } else {
+            SharedString::default()
+        };
+        self.window.set_filter(chosen);
+        self.window.set_filter_name(name);
+        self.window.set_search_text(SharedString::default());
+        self.show_items();
+    }
+
+    /// Goes back to all settings, at the plugin that was looked at.
+    fn leave_filter(&mut self) {
+        let Some(page) = self.filter.take() else {
+            return;
+        };
+        if page != LUMOS {
+            self.place = Place { page, only: None };
+        }
+        self.set_filter(None);
         self.rows.set_vec(Vec::new());
         self.refresh();
     }
 
-    fn move_page(&mut self, delta: i32) {
-        let pages = self.window.get_pages();
-        let current = pages
-            .iter()
-            .position(|page| page.id == self.page_id.as_str());
-        let target = current.map_or(0, |current| current as i32 + delta);
-        let page = usize::try_from(target)
-            .ok()
-            .and_then(|row| pages.row_data(row));
-        if let Some(page) = page {
-            self.show_page(&page.id);
+    fn open_filters(&mut self) {
+        self.filters = self
+            .page_filters()
+            .into_iter()
+            .map(|(_, action)| action)
+            .collect();
+        let chosen = self.filters.iter().position(|filter| filter.is_chosen);
+        self.window.set_filter_search(SharedString::default());
+        self.show_filters("");
+        self.window.set_filter_selected(chosen.unwrap_or(0) as i32);
+        self.window.set_are_filters_open(true);
+    }
+
+    fn show_filters(&self, search: &str) {
+        let search = search.trim().to_lowercase();
+        let found = self.filters.iter();
+        let found = found.filter(|filter| filter.title.to_lowercase().contains(&search));
+        let found: Vec<Action> = found.cloned().collect();
+        self.window.set_filters(ModelRc::new(VecModel::from(found)));
+        self.window.set_filter_selected(0);
+    }
+
+    /// What Enter does with the chosen setting.
+    fn enter_title(&self) -> &'static str {
+        let is_plugin = self.place.only.is_none() && self.place.page != SPACE_KEYS;
+        if is_plugin && self.filter.is_none() {
+            return "Show Settings";
         }
+        match self.rows.row_data(0) {
+            Some(row) if row.kind == SettingKind::Cards => "Next",
+            Some(row) if row.is_alone && row.kind == SettingKind::Choice => "Next",
+            Some(row) if row.is_alone && row.kind == SettingKind::Button => "Open",
+            Some(row) if row.is_alone && row.kind == SettingKind::Hotkey => "Record",
+            Some(_) => "Edit",
+            None => "",
+        }
+    }
+
+    fn accept(&mut self) {
+        if self.enter_title() == "Show Settings" {
+            self.set_filter(Some(self.place.page.clone()));
+            return;
+        }
+        let Some(row) = self.rows.row_data(0) else {
+            return;
+        };
+        match row.kind {
+            SettingKind::Cards => {
+                let chosen = row.cards.iter().position(|card| card.is_chosen);
+                let next = chosen.map_or(0, |chosen| chosen + 1) % row.cards.row_count().max(1);
+                self.choose_card(0, next);
+            }
+            SettingKind::Choice if row.is_alone => {
+                let count = row.options.row_count().max(1);
+                self.choose(0, (index(row.option) + 1) % count);
+            }
+            SettingKind::Button if row.is_alone => self.press(0),
+            SettingKind::Hotkey if row.is_alone => {
+                move_focus(&self.window, 1);
+                home_row::send(&self.window, Key::Return);
+            }
+            _ => move_focus(&self.window, 1),
+        }
+    }
+
+    fn press_control(&mut self, text: &str, shift: bool) -> bool {
+        if shift {
+            return false;
+        }
+        match text {
+            "r" => self.reset(),
+            "\n" => self.switch(),
+            _ => return self.choose_digit(text),
+        }
+        true
+    }
+
+    fn choose_digit(&mut self, text: &str) -> bool {
+        let (Some(digit @ 1..=9), Some(row)) = (held_digit(text), self.rows.row_data(0)) else {
+            return false;
+        };
+        let position = digit as usize - 1;
+        if row.kind == SettingKind::Cards && position < row.cards.row_count() {
+            self.choose_card(0, position);
+        } else if row.is_alone && position < row.options.row_count() {
+            self.choose(0, position);
+        }
+        true
+    }
+
+    fn can_reset(&self) -> bool {
+        let settings = self.host.settings.as_ref();
+        match &self.place.only {
+            Some(Target::PaletteHotkey) => settings.value(GENERAL, "hotkey").is_some(),
+            Some(Target::TrayIcon) => !shows_tray_icon(settings),
+            Some(Target::Themes) => self.look().theme.name != DEFAULT_THEME,
+            Some(Target::Layouts) => theme::has_own_layout(settings),
+            Some(Target::Mode) => theme::mode(settings) != 0,
+            Some(Target::Motion) => theme::motion(settings) != 0,
+            Some(Target::Field(field)) => self
+                .plugin()
+                .is_some_and(|(_, settings)| settings.value(&field.key) != field.default),
+            _ => false,
+        }
+    }
+
+    fn reset(&mut self) {
+        if !self.can_reset() {
+            return;
+        }
+        let settings = self.host.settings.clone();
+        match self.place.only.clone() {
+            Some(Target::PaletteHotkey) => return self.store_hotkey(0, None),
+            Some(Target::TrayIcon) => return self.toggle(0),
+            Some(Target::Field(field)) => {
+                if let Some((_, settings)) = self.plugin() {
+                    settings.set(&field.key, field.default);
+                    self.plugin_changed();
+                }
+                return;
+            }
+            Some(Target::Themes) => theme::choose_theme(settings.as_ref(), DEFAULT_THEME),
+            Some(Target::Layouts) => theme::reset_layout(settings.as_ref()),
+            Some(Target::Mode) => theme::choose_mode(settings.as_ref(), 0),
+            Some(Target::Motion) => theme::choose_motion(settings.as_ref(), 0),
+            _ => return,
+        }
+        self.apply_theme();
+    }
+
+    /// The rows of the chosen place.
+    fn place_rows(&self) -> Vec<Row> {
+        let plugin = self.plugin();
+        match (&plugin, &self.place.only) {
+            (Some((manifest, settings)), None) => self.plugin_rows(manifest, settings),
+            (Some((manifest, settings)), Some(Target::Command(id))) => {
+                self.command_rows(manifest, settings, id)
+            }
+            (Some((manifest, settings)), Some(only)) => {
+                let mut rows = self.plugin_rows(manifest, settings);
+                rows.retain(|row| row.target == *only);
+                rows
+            }
+            (None, Some(only)) => {
+                let mut rows = self.own_rows();
+                rows.retain(|row| {
+                    let is_part = *only == Target::Themes && row.target == Target::OpenThemesFolder;
+                    row.target == *only || is_part
+                });
+                rows
+            }
+            (None, None) => self.space_key_rows(),
+        }
+    }
+
+    fn own_rows(&self) -> Vec<Row> {
+        let mut rows = self.general_rows();
+        rows.extend(self.appearance_rows());
+        let uses_space_keys = self.host.core.borrow().uses_space_keys();
+        rows.push(space_keys_row(uses_space_keys));
+        rows.extend(self.about_rows());
+        rows
+    }
+
+    /// How to get to one command, a row each.
+    fn command_rows(
+        &self,
+        manifest: &PluginManifest,
+        settings: &PluginSettings,
+        id: &str,
+    ) -> Vec<Row> {
+        let listed = self.plugin_rows(manifest, settings);
+        let has_hotkey = listed
+            .iter()
+            .any(|row| row.target == Target::Command(id.to_string()) && row.view.has_hotkey);
+        let mut rows = Vec::new();
+        if has_hotkey {
+            rows.push(
+                Row::new(
+                    Target::CommandHotkey(id.to_string()),
+                    SettingKind::Hotkey,
+                    "Shortcut",
+                    "Works from anywhere",
+                )
+                .value(shown_hotkey(&settings.hotkey(id))),
+            );
+        }
+        let full_id = format!("{}/{id}", manifest.id);
+        let mut keys = self.host.core.borrow().space_keys().into_iter();
+        if let Some(key) = keys.find(|key| key.command.id == full_id) {
+            rows.push(
+                Row::new(
+                    Target::SpaceKey(full_id),
+                    SettingKind::Letter,
+                    "Space Key",
+                    "Opens it after Space in the empty search box",
+                )
+                .value(key.letter.to_uppercase()),
+            );
+        }
+        rows.push(
+            Row::new(
+                Target::CommandAlias(id.to_string()),
+                SettingKind::Text,
+                "Alias",
+                "A short name to search for",
+            )
+            .value(settings.alias(id)),
+        );
+        rows
     }
 
     /// Updates rows in place, so that the control being used keeps its focus.
     fn refresh(&mut self) {
-        let mut rows = match self.plugin() {
-            Some((manifest, settings)) => {
-                self.window.set_page_enabled(settings.is_enabled());
-                self.plugin_rows(&manifest, &settings)
-            }
-            None if self.page_id == ABOUT => self.about_rows(),
-            None if self.page_id == APPEARANCE => self.appearance_rows(),
-            None if self.page_id == SPACE_KEYS => self.space_key_rows(),
-            None => self.general_rows(),
-        };
+        self.items = self.collect_items();
+        self.show_items();
+        let mut rows = self.place_rows();
+        let is_alone = self.place.only.is_some() && rows.len() == 1;
+        if is_alone && rows[0].view.kind == SettingKind::Toggle {
+            let view = &mut rows[0].view;
+            view.kind = SettingKind::Choice;
+            view.options = strings(&["On", "Off"].map(String::from));
+            view.option = i32::from(!view.checked);
+        }
+        if is_alone {
+            rows[0].view.is_alone = true;
+        }
+        self.show_heading(&mut rows);
         if let Some((row, message)) = &self.error
             && let Some(row) = rows.get_mut(*row)
         {
@@ -454,21 +882,53 @@ impl State {
         self.targets = targets;
         if views.len() != self.rows.row_count() {
             self.rows.set_vec(views);
+            self.show_hints();
             return;
         }
         for (position, mut view) in views.into_iter().enumerate() {
             if let Some(shown) = self.rows.row_data(position) {
                 keep_cards(&shown, &mut view);
+                keep_texts(&shown.options, &mut view.options);
+                keep_texts(&shown.entries, &mut view.entries);
             }
             if self.rows.row_data(position).as_ref() != Some(&view) {
                 self.rows.set_row_data(position, view);
             }
         }
+        self.show_hints();
+    }
+
+    /// Names the chosen setting above its rows, so these need not do it again.
+    fn show_heading(&self, rows: &mut [Row]) {
+        let mut items = self.items.iter();
+        if let Some(item) = items.find(|item| item.place == self.place) {
+            self.window.set_pane_title(item.title.as_str().into());
+            self.window
+                .set_pane_description(item.description.as_str().into());
+            self.window.set_pane_icon(item.icon.as_str().into());
+        }
+        if let Some(row) = rows.iter_mut().find(|row| row.view.is_alone) {
+            row.view.description = SharedString::default();
+            row.view.title = match row.view.kind {
+                SettingKind::Hotkey => "Shortcut",
+                SettingKind::List => "Add",
+                SettingKind::Text => "Value",
+                _ => "",
+            }
+            .into();
+        }
+        let switch = self.switched_on();
+        self.window.set_pane_has_switch(switch.is_some());
+        self.window.set_pane_is_on(switch.unwrap_or_default());
+    }
+
+    fn show_hints(&self) {
+        self.window.set_enter_title(self.enter_title().into());
+        self.window.set_can_reset(self.can_reset());
     }
 
     fn general_rows(&self) -> Vec<Row> {
         vec![
-            Row::heading("Shortcut"),
             Row::new(
                 Target::PaletteHotkey,
                 SettingKind::Hotkey,
@@ -476,7 +936,6 @@ impl State {
                 "Works from anywhere. Click it, then press the new keys",
             )
             .value(shown_hotkey(&self.host.hotkeys.palette_hotkey())),
-            Row::heading("Windows"),
             Row::new(
                 Target::LaunchAtLogin,
                 SettingKind::Toggle,
@@ -497,14 +956,8 @@ impl State {
     fn space_key_rows(&self) -> Vec<Row> {
         let core = self.host.core.borrow();
         let mut rows = vec![
-            Row::heading("Space Keys"),
-            Row::new(
-                Target::UseSpaceKeys,
-                SettingKind::Toggle,
-                "Open Things With Space",
-                "In the empty search box, press Space and then a letter",
-            )
-            .checked(core.uses_space_keys()),
+            Row::new(Target::UseSpaceKeys, SettingKind::Toggle, "Turned On", "")
+                .checked(core.uses_space_keys()),
             Row::heading("Letters"),
         ];
         rows.extend(core.space_keys().into_iter().map(|key| {
@@ -559,8 +1012,8 @@ impl State {
             layout: theme::layout_kind(*layout),
             ..ChoiceCard::default()
         });
-        let cards = |target, cards: Vec<ChoiceCard>| {
-            let mut row = Row::new(target, SettingKind::Cards, "", "");
+        let cards = |target, title, description, cards: Vec<ChoiceCard>| {
+            let mut row = Row::new(target, SettingKind::Cards, title, description);
             row.view.cards = ModelRc::new(VecModel::from(cards));
             row
         };
@@ -580,15 +1033,22 @@ impl State {
         .value("Open Folder");
         own.view.error = problems.join("\n").into();
         vec![
-            Row::heading("Theme"),
-            cards(Target::Themes, theme_cards.collect()),
-            Row::heading("Layout"),
-            cards(Target::Layouts, layout_cards.collect()),
-            Row::heading("More"),
+            cards(
+                Target::Themes,
+                "Theme",
+                "Colors, corners and fonts",
+                theme_cards.collect(),
+            ),
+            cards(
+                Target::Layouts,
+                "Layout",
+                "How the launcher arranges results",
+                layout_cards.collect(),
+            ),
             choice(
                 Target::Mode,
                 "Light or Dark",
-                "",
+                "Which colors of the theme to use",
                 theme::MODES,
                 theme::mode(settings),
             ),
@@ -627,8 +1087,12 @@ impl State {
             Row::new(
                 Target::CheckForUpdates,
                 SettingKind::Button,
-                concat!("Version ", env!("CARGO_PKG_VERSION")),
-                &self.update_status,
+                "Updates",
+                &format!(
+                    "Version {}. {}",
+                    env!("CARGO_PKG_VERSION"),
+                    self.update_status
+                ),
             )
             .value("Check for Updates"),
             Row::new(
@@ -756,7 +1220,7 @@ impl State {
     /// What is in effect, which for folders includes the usual ones.
     fn entries(&self, field: &SettingsField, settings: &PluginSettings) -> Vec<String> {
         let entries = settings.list(&field.key);
-        if self.page_id != FILE_SEARCH || field.key != FOLDERS {
+        if self.place.page != FILE_SEARCH || field.key != FOLDERS {
             return entries;
         }
         let chosen = entries.into_iter().map(PathBuf::from).collect();
@@ -779,18 +1243,32 @@ impl State {
     /// Lets the host act on a change to the open plugin page.
     fn plugin_changed(&mut self) {
         self.error = None;
-        if self.page_id == FILE_SEARCH {
+        if self.place.page == FILE_SEARCH {
             (self.host.refresh_files)();
         }
         self.host.hotkeys.reload();
         self.refresh();
     }
 
-    fn toggle_page(&mut self) {
-        if let Some((_, settings)) = self.plugin() {
-            settings.set_enabled(!settings.is_enabled());
-            self.plugin_changed();
+    /// Whether the chosen plugin or command is on. `None` for other settings.
+    fn switched_on(&self) -> Option<bool> {
+        let (_, settings) = self.plugin()?;
+        match &self.place.only {
+            None => Some(settings.is_enabled()),
+            Some(Target::Command(id)) => Some(settings.is_command_enabled(id)),
+            _ => None,
         }
+    }
+
+    fn switch(&mut self) {
+        let (Some(is_on), Some((_, settings))) = (self.switched_on(), self.plugin()) else {
+            return;
+        };
+        match &self.place.only {
+            Some(Target::Command(id)) => settings.set_command_enabled(id, !is_on),
+            _ => settings.set_enabled(!is_on),
+        }
+        self.plugin_changed();
     }
 
     fn toggle(&mut self, row: usize) {
@@ -834,7 +1312,20 @@ impl State {
 
     fn choose(&mut self, row: usize, option: usize) {
         let settings = self.host.settings.as_ref();
-        match self.target(row) {
+        let target = self.target(row);
+        let is_switch = match &target {
+            Target::LaunchAtLogin | Target::TrayIcon => true,
+            Target::Field(field) => field.field_type == SettingsFieldType::Boolean,
+            _ => false,
+        };
+        if is_switch {
+            let shown = self.rows.row_data(row).map(|row| index(row.option));
+            if shown != Some(option) {
+                self.toggle(row);
+            }
+            return;
+        }
+        match target {
             Target::Mode => theme::choose_mode(settings, option),
             Target::Motion => theme::choose_motion(settings, option),
             target => return self.choose_field(target, option),
@@ -864,7 +1355,7 @@ impl State {
             return;
         };
         match self.target(row) {
-            Target::Command(id) => settings.set_alias(&id, text),
+            Target::Command(id) | Target::CommandAlias(id) => settings.set_alias(&id, text),
             Target::Field(field) => match parse(&field.field_type, text) {
                 Ok(value) => settings.set(&field.key, value),
                 Err(message) => {
@@ -893,6 +1384,8 @@ impl State {
                 entries.remove(position);
             }
         });
+        // Its control went with it. Another may be about to be removed.
+        move_focus(&self.window, 1);
     }
 
     fn change_entries(&mut self, row: usize, change: impl FnOnce(&mut Vec<String>)) {
@@ -911,14 +1404,14 @@ impl State {
 
     fn pick_folder(&self, row: usize) {
         let platform = self.platform().clone();
-        let page_id = self.page_id.clone();
+        let page = self.place.page.clone();
         std::thread::spawn(move || {
             let Some(folder) = platform.pick_folder("Choose a folder to search") else {
                 return;
             };
             let _ = slint::invoke_from_event_loop(move || {
                 with_state(|state| {
-                    if state.page_id == page_id {
+                    if state.place.page == page {
                         state.add_entry(row, &folder.to_string_lossy());
                     }
                 });
@@ -926,9 +1419,11 @@ impl State {
         });
     }
 
-    fn record_hotkey(&mut self, row: usize, hotkey: Result<String, String>) {
+    fn record_hotkey(&mut self, row: usize, hotkey: Result<String, String>) -> bool {
         let owner = match self.target(row) {
-            Target::Command(id) => Some(format!("{}/{id}", self.page_id)),
+            Target::Command(id) | Target::CommandHotkey(id) => {
+                Some(format!("{}/{id}", self.place.page))
+            }
             _ => None,
         };
         let hotkey = hotkey.and_then(|hotkey| {
@@ -936,8 +1431,14 @@ impl State {
             available.map(|()| hotkey)
         });
         match hotkey {
-            Ok(hotkey) => self.store_hotkey(row, Some(&hotkey)),
-            Err(message) => self.fail(row, message),
+            Ok(hotkey) => {
+                self.store_hotkey(row, Some(&hotkey));
+                true
+            }
+            Err(message) => {
+                self.fail(row, message);
+                false
+            }
         }
     }
 
@@ -945,7 +1446,7 @@ impl State {
     fn store_hotkey(&mut self, row: usize, hotkey: Option<&str>) {
         match self.target(row) {
             Target::PaletteHotkey => self.host.hotkeys.set_palette_hotkey(hotkey),
-            Target::Command(id) => {
+            Target::Command(id) | Target::CommandHotkey(id) => {
                 if let Some((_, settings)) = self.plugin() {
                     settings.set_hotkey(&id, hotkey.unwrap_or_default());
                 }
@@ -955,7 +1456,6 @@ impl State {
         self.error = None;
         self.host.hotkeys.set_paused(false);
         self.host.hotkeys.reload();
-        self.window.invoke_release_focus();
         self.refresh();
     }
 
@@ -967,9 +1467,7 @@ impl State {
                 crate::check_for_updates(|status| {
                     with_state(|state| {
                         state.update_status = status;
-                        if state.page_id == ABOUT {
-                            state.refresh();
-                        }
+                        state.refresh();
                     });
                 });
             }
@@ -1052,17 +1550,96 @@ fn shown_hotkey(hotkey: &str) -> String {
     hotkey.replace('+', " + ")
 }
 
-fn mentions(manifest: &PluginManifest, search: &str) -> bool {
-    let fields = manifest.settings.iter().flat_map(|schema| &schema.fields);
-    let labels = fields.map(|field| field.label.as_str());
-    let commands = manifest
-        .commands
-        .iter()
-        .map(|command| command.title.as_str());
-    std::iter::once(manifest.name.as_str())
-        .chain(labels)
-        .chain(commands)
-        .any(|text| text.to_lowercase().contains(search))
+fn on_or_off(is_on: bool) -> String {
+    if is_on { "On" } else { "Off" }.to_string()
+}
+
+fn space_keys_row(is_on: bool) -> Row {
+    Row::new(
+        Target::UseSpaceKeys,
+        SettingKind::Toggle,
+        "Space Keys",
+        "In the empty search box, press Space and then a letter",
+    )
+    .checked(is_on)
+}
+
+fn item(place: Place, view: &SettingRow, owner: &str, is_builtin: bool) -> Item {
+    Item {
+        place,
+        title: view.title.to_string(),
+        description: view.description.to_string(),
+        value: value_of(view),
+        icon: String::new(),
+        owner: owner.to_string(),
+        is_builtin,
+    }
+}
+
+/// The present value in a word or two.
+fn value_of(view: &SettingRow) -> String {
+    let or_none = |text: &str| if text.is_empty() { "None" } else { text }.to_string();
+    match view.kind {
+        SettingKind::Command if view.checked && !view.value.is_empty() => view.value.to_string(),
+        SettingKind::Command if view.checked && !view.alias.is_empty() => view.alias.to_string(),
+        SettingKind::Toggle | SettingKind::Command => on_or_off(view.checked),
+        SettingKind::Choice | SettingKind::Hotkey | SettingKind::Text => or_none(&view.value),
+        SettingKind::Cards => {
+            let mut cards = view.cards.iter();
+            let chosen = cards.find(|card| card.is_chosen);
+            chosen.map_or_else(String::new, |card| card.title.to_string())
+        }
+        SettingKind::List => match view.entries.row_count() {
+            0 => "None".to_string(),
+            count => count.to_string(),
+        },
+        _ => String::new(),
+    }
+}
+
+fn own_icon(target: &Target) -> &'static str {
+    match target {
+        Target::PaletteHotkey => "keyboard",
+        Target::LaunchAtLogin => "play",
+        Target::TrayIcon => "monitor",
+        Target::Themes => "color",
+        Target::Layouts => "window",
+        Target::Mode => "eye",
+        Target::Motion => "video",
+        Target::UseSpaceKeys => "zap",
+        Target::CheckForUpdates => "download",
+        Target::OpenDataFolder => "folder",
+        _ => "settings",
+    }
+}
+
+fn belongs_to(item: &Item, page: &str) -> bool {
+    item.place.page == page || (page == LUMOS && item.place.page == SPACE_KEYS)
+}
+
+fn matches(item: &Item, search: &str) -> bool {
+    let text = format!("{} {} {}", item.title, item.owner, item.description).to_lowercase();
+    search.split_whitespace().all(|word| text.contains(word))
+}
+
+/// Names count more than what is said about a setting.
+fn rank(item: &Item, search: &str) -> usize {
+    let title = item.title.to_lowercase();
+    if title.starts_with(search) {
+        0
+    } else if title.contains(search) {
+        1
+    } else {
+        2
+    }
+}
+
+fn shortened(value: &str) -> String {
+    if value.chars().count() <= MAX_VALUE_CHARS {
+        return value.to_string();
+    }
+    let start: String = value.chars().take(MAX_VALUE_CHARS - 1).collect();
+    format!("{start}…")
 }
 
 /// Changes the cards that are shown instead of replacing them, which would take
@@ -1076,6 +1653,13 @@ fn keep_cards(shown: &SettingRow, view: &mut SettingRow) {
         shown.cards.set_row_data(position, card);
     }
     view.cards = shown.cards.clone();
+}
+
+/// Texts that stay the same keep their model, and so the focus stays too.
+fn keep_texts(shown: &ModelRc<SharedString>, new: &mut ModelRc<SharedString>) {
+    if shown.iter().eq(new.iter()) {
+        *new = shown.clone();
+    }
 }
 
 fn strings<'a>(items: impl IntoIterator<Item = &'a String>) -> ModelRc<SharedString> {
@@ -1101,11 +1685,32 @@ mod tests {
     }
 
     #[test]
-    fn search_finds_plugins_by_their_settings_and_commands() {
-        let clipboard = launcher::plugins::clipboard::manifest();
-        for search in ["", "clip", "ignored", "history size"] {
-            assert!(mentions(&clipboard, search), "{search}");
+    fn search_prefers_names_and_needs_every_word() {
+        let setting = |title: &str, description: &str| Item {
+            place: Place {
+                page: "lumos.clipboard".into(),
+                only: None,
+            },
+            title: title.into(),
+            description: description.into(),
+            value: String::new(),
+            icon: String::new(),
+            owner: "Clipboard".into(),
+            is_builtin: true,
+        };
+        let size = setting("History Size", "The oldest entries are removed first");
+        for search in ["", "history", "clip size", "oldest clip"] {
+            assert!(matches(&size, search), "{search}");
         }
-        assert!(!mentions(&clipboard, "folders"));
+        assert!(!matches(&size, "size folders"));
+        let ranks = ["history", "size", "oldest"].map(|search| rank(&size, search));
+        assert_eq!(ranks, [0, 1, 2]);
+    }
+
+    #[test]
+    fn long_values_are_cut() {
+        assert_eq!(shortened("Match Windows"), "Match Windows");
+        let cut = shortened("https://example.org/ä/very/long");
+        assert_eq!(cut.chars().count(), MAX_VALUE_CHARS);
     }
 }

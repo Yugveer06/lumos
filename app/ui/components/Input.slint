@@ -56,6 +56,9 @@ export component SearchBar inherits Rectangle {
     in property <bool> has-filters;
     in property <Action> filter;
     in property <bool> are-filters-open;
+    out property <bool> is-focused: input.has-focus;
+    // Tab goes on to what is below instead of nowhere.
+    in property <bool> leaves-with-tab: false;
     // Space was pressed, and the next letter opens something.
     in property <bool> awaits-letter;
 
@@ -174,7 +177,7 @@ export component SearchBar inherits Rectangle {
                     } else if (event.text == Key.Backspace && self.text == "") {
                         root.backspace-on-empty();
                         return accept;
-                    } else if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    } else if ((event.text == Key.Tab || event.text == Key.Backtab) && !root.leaves-with-tab) {
                         return accept;
                     }
                     reject
