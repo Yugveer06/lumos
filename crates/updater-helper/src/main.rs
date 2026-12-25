@@ -17,7 +17,11 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// Holds the replaced programs until the update is complete.
 const BACKUP_FOLDER: &str = ".lumos-update-backup";
 /// Come with the programs, but Lumos runs without them.
-const NOTICES: [&str; 2] = ["lumos-license.txt", "lumos-credits.md"];
+const NOTICES: [&str; 3] = [
+    "lumos-license.txt",
+    "lumos-credits.md",
+    "lumos-library-licenses.txt",
+];
 #[cfg(target_os = "windows")]
 const PARENT_WAIT_TIMEOUT_MS: u32 = 10_000;
 

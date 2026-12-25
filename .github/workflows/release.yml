@@ -1,38 +1,101 @@
-name: Release Lumos
+name: Release
 
+# Builds a draft release for the version on main, until that version is published.
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+    paths: [Cargo.toml, CHANGELOG.md]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-windows:
-    if: startsWith(github.event.release.tag_name, 'lumos-v')
-    runs-on: windows-latest
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.find.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build Windows binaries
+        with:
+          persist-credentials: false
+      - id: find
         run: |
-          cargo build --release -p app
-          cargo build --release -p lumos-updater-helper
-      - name: Package Windows artifacts
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path dist\staging -Force | Out-Null
-          Copy-Item "target\release\lumos.exe" "dist\staging\lumos.exe"
-          Copy-Item "target\release\auto-update-helper.exe" "dist\staging\auto-update-helper.exe"
-          Copy-Item "LICENSE" "dist\staging\lumos-license.txt"
-          Copy-Item "CREDITS.md" "dist\staging\lumos-credits.md"
-          Compress-Archive -Path "dist\staging\*" -DestinationPath "dist\lumos-windows-x86_64.zip" -Force
-          (Get-FileHash "dist\lumos-windows-x86_64.zip" -Algorithm SHA256).Hash | Set-Content "dist\lumos-windows-x86_64.zip.sha256"
-      - name: Upload Windows artifacts
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release upload "${{ github.event.release.tag_name }}" dist/lumos-windows-x86_64.zip dist/*.sha256 --clobber
+          source scripts/lib/manifest.sh
+          source scripts/lib/release-notes.sh
+          version=$(manifest_value version < Cargo.toml)
+          # GitHub makes the tag when the release is published.
+          if ! changelog_has_version "$version"; then
+            echo "CHANGELOG.md has no section for $version"
+          elif [[ -n $(git ls-remote --tags origin "refs/tags/lumos-v$version") ]]; then
+            echo "$version is already published"
+          else
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
 
+  build:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - run: cargo test --locked
+      - run: cargo build --release --locked -p app -p lumos-updater-helper
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory dist\staging | Out-Null
+          Copy-Item target\release\lumos.exe, target\release\auto-update-helper.exe dist\staging
+          Copy-Item LICENSE dist\staging\lumos-license.txt
+          Copy-Item CREDITS.md dist\staging\lumos-credits.md
+          cargo about generate --locked --fail -m app/Cargo.toml -o dist\staging\lumos-library-licenses.txt about.hbs
+          Compress-Archive dist\staging\* dist\lumos-windows-x86_64.zip
+          (Get-FileHash dist\lumos-windows-x86_64.zip -Algorithm SHA256).Hash | Set-Content dist\lumos-windows-x86_64.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/lumos-windows-*
+          if-no-files-found: error
+
+  # The only job that may change the repository runs nothing that was built.
+  draft:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          source scripts/lib/release-notes.sh
+          tag="lumos-v$VERSION"
+          changelog_section "$VERSION" > notes.md
+          state=$(gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null || echo none)
+          case $state in
+            true) gh release delete "$tag" --yes ;;
+            false) echo "$tag was published meanwhile"; exit 1 ;;
+          esac
+          gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" --title "Lumos v$VERSION" --notes-file notes.md
