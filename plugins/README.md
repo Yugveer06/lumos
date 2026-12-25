@@ -57,7 +57,8 @@ Plugins never add results to the main search by themselves. With a `keyword`, pe
 name: `zed notes` shows the first results of that one plugin right in the main search. The alias that
 people can set themselves in Settings works the same way.
 
-Settings can be `Boolean`, `String`, `Integer`, `Float`, `Select`, `StringList` or `PathList`.
+Settings can be `Boolean`, `String`, `Password`, `Integer`, `Float`, `Select`, `StringList` or `PathList`.
+Use `Password` for access tokens: it is hidden, and encrypted where it is stored.
 
 ## main.luau
 
@@ -170,6 +171,18 @@ off until the user agrees again.
 
 A plugin that may start a program can do whatever that program can. Ask for as little as you need:
 people see the list before they turn the plugin on.
+
+## Trying it without Lumos
+
+From a copy of this repository, this prints what a plugin shows, and only says what an action would do:
+
+```sh
+cargo run -p app --example try-plugin -- plugins/github search "some words"
+cargo run -p app --example try-plugin -- plugins/github search "some words" filter-id --run 1 2
+```
+
+The second one runs the second action of the first item. Set a variable such as `LUMOS_SETTING_token` to
+change a setting, or `LOCALAPPDATA` to read made-up files instead of your own.
 
 ## Limits
 

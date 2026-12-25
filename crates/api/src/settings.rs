@@ -32,6 +32,8 @@ pub struct SettingsField {
 pub enum SettingsFieldType {
     Boolean,
     String,
+    /// Hidden while it is typed, and encrypted where it is stored.
+    Password,
     Integer {
         min: Option<i64>,
         max: Option<i64>,

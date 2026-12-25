@@ -47,7 +47,7 @@ rates, which you can turn off. Plugins reach only the websites you allow.
 
 ## Plugins
 
-A plugin is a folder with two files. [Writing Plugins](examples/plugins/README.md) explains how to
+A plugin is a folder with two files. [Writing Plugins](plugins/README.md) explains how to
 make one, next to two complete examples.
 
 ## Build
