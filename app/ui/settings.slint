@@ -249,7 +249,9 @@ component Field inherits Rectangle {
             reject
         }
         changed has-focus => {
-            if (!self.has-focus) {
+            if (self.has-focus) {
+                FocusKeeper.focused(root.absolute-position.y, root.height);
+            } else {
                 root.commit();
             }
         }
@@ -986,14 +988,19 @@ export component SettingsWindow inherits Window {
                 Rectangle {
                     horizontal-stretch: 1;
                     background: LumosTheme.layer;
+                    clip: true;
 
                     pane := ScrollView {
                         width: 100%;
                         height: 100%;
                         enabled: Results.interactive;
                         viewport-width: self.visible-width;
+                        viewport-height: max(self.visible-height, content.preferred-height);
 
-                        if Results.items.length > 0: VerticalLayout {
+                        content := VerticalLayout {
+                            width: pane.visible-width;
+                            height: self.preferred-height;
+                            visible: Results.items.length > 0;
                             alignment: start;
                             opacity: 0.3 + 0.7 * entrance.progress;
 
@@ -1059,7 +1066,7 @@ export component SettingsWindow inherits Window {
                     // Last, so that Tab reaches what it applies to first.
                     if root.pane-has-switch && Results.items.length > 0: Toggle {
                         x: parent.width - self.width - 14px;
-                        y: 14px;
+                        y: 14px + pane.viewport-y;
                         checked: root.pane-is-on;
                         clicked => { root.switched(); }
                     }
