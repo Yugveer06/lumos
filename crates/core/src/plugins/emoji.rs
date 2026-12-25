@@ -5,8 +5,8 @@ use crate::plugins::user_items::action;
 use crate::settings::PluginSettings;
 use crate::stored;
 use api::{
-    AfterAction, ApiError, ClipboardApi, Command, CommandProvider, PageAction, PluginManifest,
-    StorageApi,
+    AfterAction, ApiError, ClipboardApi, Command, CommandProvider, PageAction, PageFilter,
+    PluginManifest, StorageApi,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -31,7 +31,7 @@ const MAX_FREQUENT: usize = 20;
 
 /// Stands for each group on its tab, in the order of the data.
 const TABS: [&str; 11] = [
-    "All", "😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "✅", "🏁", "→",
+    "emoji", "😀", "👋", "🐻", "🍔", "🚗", "⚽", "💡", "✅", "🏁", "→",
 ];
 
 /// Manifest parsed from the embedded `plugin.toml` — single source of truth.
@@ -233,8 +233,13 @@ impl CommandProvider for EmojiPlugin {
         Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
-    fn page_filters(&self, _command_id: &str) -> Vec<String> {
-        TABS.map(String::from).into()
+    fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
+        let groups = self.catalog().groups.iter().copied();
+        let titles = std::iter::once("Everything").chain(groups);
+        titles
+            .zip(TABS)
+            .map(|(title, icon)| PageFilter::new(title, icon))
+            .collect()
     }
 
     fn view_items(

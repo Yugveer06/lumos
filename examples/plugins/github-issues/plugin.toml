@@ -4,7 +4,7 @@ name = "GitHub Issues"
 description = "Search issues and pull requests on GitHub"
 author = "Lumos"
 version = "1.0.0"
-icon = "globe"
+icon = "github"
 
 [capabilities]
 required = ["network:api.github.com"]
@@ -15,7 +15,15 @@ title = "Search GitHub Issues"
 keyword = "gh"
 description = "Find issues and pull requests in public repositories"
 mode = "ListView"
-icon = "globe"
+remembers_filter = true
+filters = [
+  { id = "", title = "Everything", icon = "github" },
+  { id = "is:open", title = "Open", icon = "play" },
+  { id = "is:closed", title = "Closed", icon = "check" },
+  { id = "is:issue", title = "Issues", icon = "bell" },
+  { id = "is:pr", title = "Pull Requests", icon = "code" },
+]
+icon = "github"
 
 [settings]
 has_reset = false

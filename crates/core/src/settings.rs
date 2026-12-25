@@ -8,6 +8,8 @@ const ENABLED: &str = "enabled";
 const DISABLED_COMMANDS: &str = "disabled_commands";
 const ALIASES: &str = "aliases";
 const HOTKEYS: &str = "hotkeys";
+/// The filter chosen last on each page that remembers it.
+const FILTERS: &str = "filters";
 /// What the user let a plugin do when turning it on.
 const ALLOWED: &str = "allowed";
 
@@ -124,6 +126,14 @@ impl PluginSettings {
 
     pub fn set_hotkey(&self, command_id: &str, hotkey: &str) {
         self.set_command_entry(HOTKEYS, command_id, hotkey);
+    }
+
+    pub fn filter(&self, command_id: &str) -> String {
+        self.command_entry(FILTERS, command_id)
+    }
+
+    pub fn set_filter(&self, command_id: &str, filter_id: &str) {
+        self.set_command_entry(FILTERS, command_id, filter_id);
     }
 
     /// Restores the defaults of a command that no longer exists.

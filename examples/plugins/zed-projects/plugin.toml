@@ -4,7 +4,7 @@ name = "Zed Projects"
 description = "Open the projects you worked on in Zed"
 author = "Lumos"
 version = "1.0.0"
-icon = "folder"
+icon = "code"
 
 [capabilities]
 required = [
@@ -23,7 +23,14 @@ title = "Search Zed Projects"
 keyword = "zed"
 description = "Open, pin and find the projects Zed remembers"
 mode = "ListView"
-icon = "folder"
+icon = "code"
+remembers_filter = true
+filters = [
+  { id = "recent", title = "Recently Opened", icon = "clock" },
+  { id = "name", title = "Name (A to Z)", icon = "sort" },
+  { id = "local", title = "On This Computer", icon = "monitor" },
+  { id = "remote", title = "Remote", icon = "web" },
+]
 
 [[commands]]
 id = "new-window"

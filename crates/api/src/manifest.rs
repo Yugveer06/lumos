@@ -77,9 +77,50 @@ pub struct CommandManifest {
     /// the root search.
     #[serde(default)]
     pub keyword: Option<String>,
+    /// Choices beside the search box that narrow or sort the page.
+    #[serde(default)]
+    pub filters: Vec<PageFilter>,
+    /// The page opens with the choice made last instead of the first one.
+    #[serde(default)]
+    pub remembers_filter: bool,
     #[serde(default)]
     pub accepts_fallback_query: bool,
     pub settings: Option<SettingsSchema>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageFilter {
+    pub id: String,
+    pub title: String,
+    /// Name of an icon, or an emoji.
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+impl PageFilter {
+    #[must_use]
+    pub fn new(title: &str, icon: &str) -> Self {
+        Self {
+            id: title.to_string(),
+            title: title.to_string(),
+            icon: Some(icon.to_string()),
+        }
+    }
+}
+
+impl PluginManifest {
+    /// Name of the icon for this plugin or one of its commands.
+    #[must_use]
+    pub fn icon_name(&self, command_id: Option<&str>) -> &'static str {
+        let command = self
+            .commands
+            .iter()
+            .find(|command| Some(command.id.as_str()) == command_id);
+        command
+            .and_then(|command| command.icon.as_ref()?.name())
+            .or_else(|| self.icon.as_ref()?.name())
+            .unwrap_or("puzzle")
+    }
 }
 
 /// AI-only tool (never in root search, Phase 6+).

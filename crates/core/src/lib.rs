@@ -8,7 +8,7 @@
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandMode,
     CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem, PageAction,
-    PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi, WindowsApi,
+    PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -26,6 +26,7 @@ pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
 mod settings;
+mod space_keys;
 mod stored;
 mod usage;
 
@@ -34,6 +35,7 @@ pub use error::CoreError;
 pub use placeholder::{PlaceholderContext, PlaceholderResolver};
 pub use plugin_registry::{FallbackEntry, PluginRegistry, RegisteredPlugin, RegisteredWidget};
 pub use settings::PluginSettings;
+pub use space_keys::SpaceKey;
 
 /// What kind of result a command is.
 const COMMAND: &str = "Command";
@@ -431,7 +433,8 @@ impl LauncherCore {
             if !before.contains(&view) {
                 self.page_opened(&view);
             }
-            let mut items = self.query_view(&view, words, 0, MAX_ADDRESSED + 1);
+            let filter = self.first_filter(&view);
+            let mut items = self.query_view(&view, words, filter, MAX_ADDRESSED + 1);
             let has_more = items.len() > MAX_ADDRESSED;
             items.truncate(MAX_ADDRESSED);
             let hint = match self.page_status(&view) {
@@ -452,7 +455,7 @@ impl LauncherCore {
                 title: hint,
                 subtitle: view.title.clone(),
                 kind: COMMAND.to_string(),
-                icon: Some("command".to_string()),
+                icon: Some(self.icon_of(&view)),
                 ..Command::default()
             }));
             in_section(&view.title, commands).collect::<Vec<_>>()
@@ -485,6 +488,14 @@ impl LauncherCore {
         let (view, rest) = self.command_of(item_id)?;
         let is_item = !rest.is_empty() && !rest.starts_with(WORDS);
         is_item.then(|| (view, rest.to_string()))
+    }
+
+    fn icon_of(&self, view: &ListView) -> String {
+        self.manifest(&view.plugin_id)
+            .map_or("command", |manifest| {
+                manifest.icon_name(Some(&view.command_id))
+            })
+            .to_string()
     }
 
     fn is_enabled(&self, plugin_id: &str) -> bool {
@@ -527,7 +538,7 @@ impl LauncherCore {
                     id: command.id.clone(),
                     title: command.title.clone(),
                     kind: COMMAND.to_string(),
-                    icon: Some("command".to_string()),
+                    icon: Some(plugin.manifest.icon_name(Some(&command.id)).to_string()),
                     ..Command::default()
                 };
                 Some((result, activation, false))
@@ -643,9 +654,37 @@ impl LauncherCore {
     }
 
     #[must_use]
-    pub fn page_filters(&self, view: &ListView) -> Vec<String> {
+    pub fn page_filters(&self, view: &ListView) -> Vec<PageFilter> {
         self.view_provider(view)
             .map_or_else(Vec::new, |provider| provider.page_filters(&view.command_id))
+    }
+
+    /// Settings of a page that opens with the choice made last.
+    fn remembering(&self, view: &ListView) -> Option<PluginSettings> {
+        let manifest = self.manifest(&view.plugin_id)?;
+        let mut commands = manifest.commands.iter();
+        let command = commands.find(|command| command.id == view.command_id)?;
+        command.remembers_filter.then(|| self.settings_of(manifest))
+    }
+
+    /// Position of the filter a page opens with.
+    #[must_use]
+    pub fn first_filter(&self, view: &ListView) -> usize {
+        self.remembering(view)
+            .and_then(|settings| {
+                let chosen = settings.filter(&view.command_id);
+                let filters = self.page_filters(view);
+                filters.iter().position(|filter| filter.id == chosen)
+            })
+            .unwrap_or(0)
+    }
+
+    pub fn remember_filter(&self, view: &ListView, filter: usize) {
+        if let Some(settings) = self.remembering(view)
+            && let Some(filter) = self.page_filters(view).get(filter)
+        {
+            settings.set_filter(&view.command_id, &filter.id);
+        }
     }
 
     #[must_use]
@@ -1046,6 +1085,44 @@ mod tests {
         status.replace(None);
         let nothing = core.query("note none", 50);
         assert!(!nothing.iter().any(|c| c.id.starts_with("me.notes")));
+    }
+
+    #[test]
+    fn commands_show_the_icon_of_their_plugin() {
+        let found = core().query("switch windows", 10);
+        assert_eq!(found[0].icon.as_deref(), Some("window"));
+    }
+
+    #[test]
+    fn a_letter_belongs_to_one_command() {
+        let core = core();
+        let letter = |id: &str| {
+            let mut keys = core.space_keys().into_iter();
+            keys.find(|key| key.command.id == id).unwrap().letter
+        };
+        let (windows, reindex) = (
+            "lumos.windows/switch-windows",
+            "lumos.applications/reindex-applications",
+        );
+        assert_eq!(
+            (letter(windows), letter(reindex)),
+            ("w".into(), String::new())
+        );
+        core.set_space_key(reindex, "W").unwrap();
+        assert_eq!(
+            (letter(windows), letter(reindex)),
+            (String::new(), "w".into())
+        );
+        core.set_space_key(windows, "w").unwrap();
+        assert_eq!(
+            (letter(windows), letter(reindex)),
+            ("w".into(), String::new())
+        );
+        assert!(core.set_space_key(windows, "ab").is_err());
+        assert!(core.set_space_key(windows, "/").is_err());
+        assert!(core.uses_space_keys());
+        core.use_space_keys(false);
+        assert!(!core.uses_space_keys());
     }
 
     #[test]

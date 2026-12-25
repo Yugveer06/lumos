@@ -10,8 +10,8 @@ use crate::{
     open_settings, rediscover_applications, theme,
 };
 use api::{
-    ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageStatus, Preview, WidgetAction,
-    WidgetDescriptor, WidgetLayout,
+    ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageFilter, PageStatus, Preview,
+    WidgetAction, WidgetDescriptor, WidgetLayout,
 };
 use launcher::{Activation, LauncherCore, ListView, Scope};
 use platform::PlatformServices;
@@ -34,11 +34,11 @@ const MAX_PAGE_ITEMS: usize = 200;
 const ANSWER: &str = "answer";
 /// Prefix of actions carried out by the page an item comes from.
 const ON_PAGE: &str = "page:";
-const SCOPES: [(&str, Scope); 4] = [
-    ("All", Scope::All),
-    ("Apps", Scope::Apps),
-    ("Files", Scope::Files),
-    ("Yours", Scope::Yours),
+const SCOPES: [(&str, &str, Scope); 4] = [
+    ("Everything", "search", Scope::All),
+    ("Apps", "app", Scope::Apps),
+    ("Files", "file", Scope::Files),
+    ("Links & Snippets", "link", Scope::Yours),
 ];
 
 pub struct OpenPage {
@@ -53,7 +53,7 @@ thread_local! {
     static WIDGET: RefCell<Option<WidgetDescriptor>> = const { RefCell::new(None) };
     static SCOPE: Cell<usize> = const { Cell::new(0) };
     /// What the open menu offers, before searching in it.
-    static MENU: RefCell<Vec<PageAction>> = const { RefCell::new(Vec::new()) };
+    static MENU: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
 }
 
 pub type Core = Rc<RefCell<LauncherCore>>;
@@ -127,10 +127,21 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
         #[cfg(not(target_os = "windows"))]
         let _ = window;
     }));
-    let on_tab = palette.clone();
-    window.on_tab_chosen(move |index| {
-        if let Some(window) = on_tab.window.upgrade() {
-            choose_tab(&window, &on_tab.core, index as usize);
+    window.on_open_filters(on(|palette, window| open_filters(window, &palette.core)));
+    let on_space = palette.clone();
+    window.on_space_pressed(move || {
+        let window = on_space.window.upgrade();
+        window.is_some_and(|window| on_space.await_letter(&window))
+    });
+    let on_letter = palette.clone();
+    window.on_letter_pressed(move |text| {
+        let window = on_letter.window.upgrade();
+        window.is_some_and(|window| on_letter.follow_letter(&window, &text))
+    });
+    let on_space_key = palette.clone();
+    window.on_space_key_chosen(move |id| {
+        if let Some(window) = on_space_key.window.upgrade() {
+            on_space_key.open_space_key(&window, &id);
         }
     });
     let on_key = palette.clone();
@@ -160,7 +171,51 @@ fn current_filter() -> usize {
     OPEN_PAGES.with_borrow(|pages| pages.last().map_or_else(|| SCOPE.get(), |page| page.filter))
 }
 
-fn choose_tab(window: &LauncherWindow, core: &Core, index: usize) {
+fn filters(core: &LauncherCore) -> Vec<PageFilter> {
+    current_page().map_or_else(
+        || {
+            SCOPES
+                .map(|(title, icon, _)| PageFilter::new(title, icon))
+                .into()
+        },
+        |view| core.page_filters(&view),
+    )
+}
+
+fn shown_filter((index, filter): (usize, &PageFilter)) -> Action {
+    let icon = filter.icon.as_deref().unwrap_or_default();
+    let (icon, glyph) = if icon.is_ascii() {
+        (icon, "")
+    } else {
+        ("", icon)
+    };
+    Action {
+        id: slint::format!("{index}"),
+        title: filter.title.as_str().into(),
+        icon_name: icon.into(),
+        glyph: glyph.into(),
+        ..Action::default()
+    }
+}
+
+fn open_filters(window: &LauncherWindow, core: &Core) {
+    let mut filters: Vec<Action> = filters(&core.borrow())
+        .iter()
+        .enumerate()
+        .map(shown_filter)
+        .collect();
+    let chosen = current_filter();
+    if let Some(filter) = filters.get_mut(chosen) {
+        filter.is_chosen = true;
+    }
+    open_menu(window, MenuKind::Filters, filters);
+    window.set_menu_selected(chosen as i32);
+}
+
+fn choose_filter(window: &LauncherWindow, core: &Core, index: usize) {
+    if let Some(view) = current_page() {
+        core.borrow().remember_filter(&view, index);
+    }
     OPEN_PAGES.with_borrow_mut(|pages| match pages.last_mut() {
         Some(page) => page.filter = index,
         None => SCOPE.set(index),
@@ -171,11 +226,12 @@ fn choose_tab(window: &LauncherWindow, core: &Core, index: usize) {
 fn open_page(window: &LauncherWindow, core: &Core, view: ListView, text: &str) {
     window.set_page_title(view.title.as_str().into());
     core.borrow().page_opened(&view);
+    let filter = core.borrow().first_filter(&view);
     OPEN_PAGES.with_borrow_mut(|pages| {
         pages.push(OpenPage {
             view,
             parent_query: window.get_search_text(),
-            filter: 0,
+            filter,
             form: None,
         });
     });
@@ -217,7 +273,7 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
         return;
     }
     let filter = current_filter();
-    let (commands, tabs) = {
+    let (commands, filters) = {
         let core = core.borrow();
         if let Some(view) = current_page() {
             let max_items = if view.is_grid {
@@ -227,9 +283,9 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
             };
             let commands = core.query_view(&view, query, filter, max_items);
             WIDGET.set(None);
-            (commands, core.page_filters(&view))
+            (commands, filters(&core))
         } else {
-            let (_, scope) = SCOPES[filter];
+            let (_, _, scope) = SCOPES[filter];
             let widget = (scope == Scope::All)
                 .then(|| core.widget_sync(query))
                 .flatten();
@@ -240,12 +296,13 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
             } else {
                 WIDGET.set(None);
             }
-            (commands, SCOPES.map(|(name, _)| name.to_string()).into())
+            (commands, filters(&core))
         }
     };
-    let tabs: Vec<SharedString> = tabs.into_iter().map(SharedString::from).collect();
-    window.set_tabs(ModelRc::new(VecModel::from(tabs)));
-    window.set_tab(filter as i32);
+    window.set_has_filters(!filters.is_empty());
+    if let Some(chosen) = filters.get(filter) {
+        window.set_filter(shown_filter((filter, chosen)));
+    }
     show_empty_hint(window, core, query);
 
     let query = query.trim().to_lowercase();
@@ -284,7 +341,7 @@ fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
         let hint = "Clear the search to see everything";
         (format!("Nothing matches “{query}”"), hint)
     } else {
-        let hint = "Press Tab to look somewhere else";
+        let hint = "Press Ctrl P to look somewhere else";
         (format!("Nothing here matches “{query}”"), hint)
     };
     results.set_empty_title(title.into());
@@ -456,6 +513,7 @@ fn shown_action(action: &PageAction) -> Action {
         id: action.id.as_str().into(),
         title: action.title.as_str().into(),
         keys: ModelRc::new(VecModel::from(keys)),
+        ..Action::default()
     }
 }
 
@@ -915,7 +973,8 @@ impl Palette {
     /// Runs what this combination stands for, if anything.
     fn run_shortcut(&self, window: &LauncherWindow, text: &str, shift: bool) -> bool {
         let results = window.global::<Results>();
-        if let Ok(number @ 1..=9) = text.parse::<i32>() {
+        let digit = if shift { None } else { held_digit(text) };
+        if let Some(number @ 1..=9) = digit {
             if number as usize <= results.get_items().row_count() {
                 results.invoke_activate(number - 1);
             }
@@ -940,6 +999,7 @@ impl Palette {
     fn open_actions_menu(&self, window: &LauncherWindow) {
         if let Some(item) = selected_item(window) {
             let actions = actions(&self.core.borrow(), &item);
+            let actions = actions.iter().map(shown_action).collect();
             open_menu(window, MenuKind::Actions, actions);
         }
     }
@@ -949,6 +1009,10 @@ impl Palette {
         window.set_menu(MenuKind::Closed);
         if menu == MenuKind::Actions {
             self.run_action(window, id);
+            return;
+        }
+        if menu == MenuKind::Filters {
+            choose_filter(window, &self.core, id.parse().unwrap_or(0));
             return;
         }
         match id {
@@ -968,8 +1032,73 @@ impl Palette {
         }
     }
 
+    /// Space in the empty search box: a letter may follow.
+    fn await_letter(&self, window: &LauncherWindow) -> bool {
+        let core = self.core.borrow();
+        if current_page().is_some() || !core.uses_space_keys() {
+            return false;
+        }
+        let mut keys = core.space_keys();
+        keys.retain(|key| !key.letter.is_empty());
+        if keys.is_empty() {
+            return false;
+        }
+        keys.sort_by(|a, b| a.letter.cmp(&b.letter));
+        let targets: Vec<Action> = keys
+            .into_iter()
+            .map(|key| Action {
+                icon_name: key.command.icon.unwrap_or_default().into(),
+                ..shown_action(&action(
+                    &key.command.id,
+                    &key.command.title,
+                    &key.letter.to_uppercase(),
+                ))
+            })
+            .collect();
+        window.set_space_keys(ModelRc::new(VecModel::from(targets)));
+        window.set_awaits_letter(true);
+        true
+    }
+
+    /// Whether the key was for the list of letters. Others go on as usual, so
+    /// that a search which starts with a space still works.
+    fn follow_letter(&self, window: &LauncherWindow, text: &str) -> bool {
+        use slint::platform::Key;
+        let is = |key: Key| text == SharedString::from(key).as_str();
+        if [Key::Shift, Key::ShiftR, Key::Control, Key::ControlR]
+            .into_iter()
+            .any(is)
+        {
+            return true;
+        }
+        window.set_awaits_letter(false);
+        if text == " " || is(Key::Escape) || is(Key::Backspace) {
+            return true;
+        }
+        let pressed = text.to_uppercase();
+        let target = window
+            .get_space_keys()
+            .iter()
+            .find(|target| target.keys.row_data(0).is_some_and(|key| key == pressed));
+        if let Some(target) = &target {
+            self.open_space_key(window, &target.id);
+        }
+        target.is_some()
+    }
+
+    fn open_space_key(&self, window: &LauncherWindow, id: &str) {
+        window.set_awaits_letter(false);
+        let keys = window.get_space_keys();
+        let title = keys
+            .iter()
+            .find(|key| key.id == id)
+            .map_or_else(SharedString::default, |key| key.title);
+        self.activate(window, id, &title);
+    }
+
     pub fn hide(&self, window: &LauncherWindow) {
         window.set_menu(MenuKind::Closed);
+        window.set_awaits_letter(false);
         window.set_notice(SharedString::default());
         #[cfg(target_os = "windows")]
         if let Ok(handle) = window.window().window_handle().window_handle() {
@@ -1010,16 +1139,27 @@ impl Palette {
     }
 }
 
+/// Some keyboards, such as French ones, have digits only with Shift.
+fn held_digit(text: &str) -> Option<i32> {
+    #[cfg(target_os = "windows")]
+    if !text.starts_with(|c: char| c.is_ascii_alphanumeric() || c.is_control()) {
+        let (_, held) = platform::windows::hotkey::held_keys();
+        return held?.to_digit(10).map(|digit| digit as i32);
+    }
+    text.parse().ok()
+}
+
 fn open_lumos_menu(window: &LauncherWindow) {
-    let actions = vec![
+    let actions = [
         action("settings", "Settings", "Ctrl ,"),
         action("copy-version", "Copy Version", ""),
         action("quit", "Quit Lumos", ""),
     ];
+    let actions = actions.iter().map(shown_action).collect();
     open_menu(window, MenuKind::Lumos, actions);
 }
 
-fn open_menu(window: &LauncherWindow, kind: MenuKind, actions: Vec<PageAction>) {
+fn open_menu(window: &LauncherWindow, kind: MenuKind, actions: Vec<Action>) {
     MENU.set(actions);
     window.set_menu_search(SharedString::default());
     show_menu_matches(window, "");
@@ -1032,7 +1172,7 @@ fn show_menu_matches(window: &LauncherWindow, text: &str) {
         let matching = actions
             .iter()
             .filter(|a| a.title.to_lowercase().contains(&text));
-        matching.map(shown_action).collect()
+        matching.cloned().collect()
     });
     window.set_menu_actions(ModelRc::new(VecModel::from(matches)));
     window.set_menu_selected(0);

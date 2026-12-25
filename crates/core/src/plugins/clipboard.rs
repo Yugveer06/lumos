@@ -10,7 +10,7 @@ use crate::plugins::plugin_manifest_from_toml;
 use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, BrowserApi, ClipboardApi, ClipboardContent, Command, CommandProvider,
-    ItemDetail, MetadataItem, PageAction, PluginManifest, Preview, SettingsApi,
+    ItemDetail, MetadataItem, PageAction, PageFilter, PluginManifest, Preview, SettingsApi,
 };
 pub use history::ClipboardHistory;
 use history::{Entry, Kind};
@@ -19,7 +19,14 @@ use jiff::civil::Date;
 
 pub const MANIFEST_TOML: &str = include_str!("clipboard/plugin.toml");
 
-const FILTERS: [&str; 6] = ["All", "Text", "Links", "Images", "Files", "Colors"];
+const FILTERS: [(&str, &str); 6] = [
+    ("Everything", "clipboard"),
+    ("Text", "text-file"),
+    ("Links", "link"),
+    ("Images", "image"),
+    ("Files", "file"),
+    ("Colors", "color"),
+];
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_PREVIEW_CHARS: usize = 5000;
 
@@ -111,8 +118,10 @@ impl CommandProvider for ClipboardPlugin {
         Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
-    fn page_filters(&self, _command_id: &str) -> Vec<String> {
-        FILTERS.map(String::from).into()
+    fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
+        FILTERS
+            .map(|(title, icon)| PageFilter::new(title, icon))
+            .into()
     }
 
     fn view_items(
@@ -171,9 +180,9 @@ impl CommandProvider for ClipboardPlugin {
             actions.push(action("open-link", "Open in Browser", "Ctrl O"));
         }
         actions.push(if entry.is_pinned {
-            action("unpin", "Unpin Entry", "Ctrl P")
+            action("unpin", "Unpin Entry", "Ctrl Shift P")
         } else {
-            action("pin", "Pin Entry", "Ctrl P")
+            action("pin", "Pin Entry", "Ctrl Shift P")
         });
         actions.push(action("delete", "Delete Entry", "Ctrl X"));
         actions.push(action("clear", "Clear History", ""));

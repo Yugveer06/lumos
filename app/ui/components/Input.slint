@@ -1,15 +1,63 @@
-//! The bar at the top: back or menu button, search box, and tabs.
+//! The bar at the top: back or menu button, search box, and what narrows the list.
 import { LumosTheme } from "../tokens.slint";
-import { Mark, ArrowLeftIcon } from "Icons.slint";
-import { Tabs } from "Controls.slint";
+import { Mark, ArrowLeftIcon, ChevronDownIcon, KindIcon } from "Icons.slint";
+import { Action } from "Results.slint";
+
+// Shows the chosen filter, and opens the list of all.
+component FilterButton inherits Rectangle {
+    in property <Action> chosen;
+    in property <bool> is-open;
+    callback clicked();
+
+    width: content.preferred-width;
+    height: 28px;
+    border-radius: LumosTheme.radius;
+    border-width: 1px;
+    border-color: root.is-open ? LumosTheme.text-muted : LumosTheme.line;
+    background: touch.has-hover || root.is-open ? LumosTheme.raised : LumosTheme.layer;
+    animate background { duration: touch.has-hover || root.is-open ? 0ms : LumosTheme.quick; }
+
+    content := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 9px;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            if root.chosen.icon-name != "": KindIcon {
+                name: root.chosen.icon-name;
+                size: 16px;
+            }
+            if root.chosen.glyph != "": Text {
+                text: root.chosen.glyph;
+                font-size: 13px;
+                color: LumosTheme.text;
+            }
+        }
+        Text {
+            text: root.chosen.title;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            ChevronDownIcon { }
+        }
+    }
+
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
 
 export component SearchBar inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
     in property <bool> enabled: true;
     in property <bool> has-back: false;
-    in property <[string]> tabs;
-    in property <int> tab;
+    in property <bool> has-filters;
+    in property <Action> filter;
+    in property <bool> are-filters-open;
+    // Space was pressed, and the next letter opens something.
+    in property <bool> awaits-letter;
 
     callback edited(string);
     callback accepted();
@@ -21,7 +69,9 @@ export component SearchBar inherits Rectangle {
     callback escaped();
     callback backspace-on-empty();
     callback mark-clicked();
-    callback tab-chosen(int);
+    callback filters-clicked();
+    callback space-pressed() -> bool;
+    callback letter-pressed(string) -> bool;
     callback control-key(string, bool) -> bool;
 
     height: 46px;
@@ -49,6 +99,7 @@ export component SearchBar inherits Rectangle {
                 height: 26px;
                 border-radius: LumosTheme.radius;
                 background: mark-touch.has-hover ? LumosTheme.raised : transparent;
+                animate background { duration: mark-touch.has-hover ? 0ms : LumosTheme.quick; }
                 if root.has-back: ArrowLeftIcon { }
                 if !root.has-back: Mark { }
                 mark-touch := TouchArea { clicked => { root.mark-clicked(); } }
@@ -83,7 +134,15 @@ export component SearchBar inherits Rectangle {
                 edited => { root.edited(self.text); }
                 accepted => { root.accepted(); }
                 key-pressed(event) => {
-                    if (event.modifiers.control && root.control-key(event.text, event.modifiers.shift)) {
+                    if (root.awaits-letter && root.letter-pressed(event.text)) {
+                        return accept;
+                    } else if (event.text == " " && self.text == "" && !event.modifiers.control && !event.modifiers.alt && (event.repeat || root.space-pressed())) {
+                        // Held down, it is still the one that opened Lumos.
+                        return accept;
+                    } else if (event.modifiers.control && event.text == "p" && root.has-filters) {
+                        root.filters-clicked();
+                        return accept;
+                    } else if (event.modifiers.control && root.control-key(event.text, event.modifiers.shift)) {
                         return accept;
                     } else if (event.text == Key.UpArrow) {
                         root.moved(-1, true);
@@ -115,11 +174,7 @@ export component SearchBar inherits Rectangle {
                     } else if (event.text == Key.Backspace && self.text == "") {
                         root.backspace-on-empty();
                         return accept;
-                    } else if (event.text == Key.Tab && !event.modifiers.shift && root.tabs.length > 0) {
-                        root.tab-chosen(mod(root.tab + 1, root.tabs.length));
-                        return accept;
-                    } else if ((event.text == Key.Tab || event.text == Key.Backtab) && root.tabs.length > 0) {
-                        root.tab-chosen(mod(root.tab + root.tabs.length - 1, root.tabs.length));
+                    } else if (event.text == Key.Tab || event.text == Key.Backtab) {
                         return accept;
                     }
                     reject
@@ -127,10 +182,13 @@ export component SearchBar inherits Rectangle {
             }
         }
 
-        if root.tabs.length > 0: Tabs {
-            tabs: root.tabs;
-            current: root.tab;
-            chosen(index) => { root.tab-chosen(index); }
+        if root.has-filters: VerticalLayout {
+            alignment: center;
+            FilterButton {
+                chosen: root.filter;
+                is-open: root.are-filters-open;
+                clicked => { root.filters-clicked(); }
+            }
         }
     }
 }

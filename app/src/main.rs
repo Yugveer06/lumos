@@ -8,6 +8,7 @@ slint::include_modules!();
 mod exchange_rates;
 mod grid;
 mod hotkeys;
+mod icons;
 mod page;
 mod palette;
 mod plugins;
@@ -192,6 +193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     RUNTIME_STATE.set(Some(runtime.clone()));
 
     let window = LauncherWindow::new()?;
+    icons::provide(&window.global());
 
     rediscover_applications(&runtime, &window);
     refresh_file_index(&runtime, &core.borrow());

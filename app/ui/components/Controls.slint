@@ -81,7 +81,7 @@ export component Selectable inherits Rectangle {
     border-width: root.selected ? 1px : 0px;
     border-color: LumosTheme.selection-edge;
     background: root.selected ? LumosTheme.selection : (root.hovered ? LumosTheme.layer : transparent);
-    animate background { duration: LumosTheme.quick; }
+    animate background { duration: root.selected || root.hovered ? 0ms : LumosTheme.quick; }
 }
 
 export component Keys inherits HorizontalLayout {
@@ -121,7 +121,7 @@ export component Button inherits Rectangle {
     border-width: root.primary && !focus.has-focus ? 0px : 1px;
     border-color: focus.has-focus ? LumosTheme.text : LumosTheme.line;
     background: root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : LumosTheme.raised.with-alpha(LumosTheme.raised.to-hsv().alpha * 0.75));
-    animate background { duration: LumosTheme.quick; }
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
     content := HorizontalLayout {
         padding-left: 11px;
@@ -142,32 +142,4 @@ export component Button inherits Rectangle {
 
     touch := TouchArea { clicked => { root.clicked(); } }
     focus := KeyFocus { clicked => { root.clicked(); } }
-}
-
-export component Tabs inherits HorizontalLayout {
-    in property <[string]> tabs;
-    in property <int> current;
-    callback chosen(int);
-    spacing: 1px;
-
-    for tab[index] in root.tabs: VerticalLayout {
-        alignment: center;
-        Rectangle {
-            width: label.preferred-width + 18px;
-            height: 24px;
-            border-radius: LumosTheme.radius;
-            border-width: index == root.current ? 1px : 0px;
-            border-color: LumosTheme.line;
-            background: index == root.current ? LumosTheme.raised : (touch.has-hover ? LumosTheme.layer : transparent);
-            animate background { duration: LumosTheme.quick; }
-
-            label := Text {
-                text: tab;
-                font-size: LumosTheme.small;
-                color: index == root.current ? LumosTheme.text : LumosTheme.text-secondary;
-            }
-
-            touch := TouchArea { clicked => { root.chosen(index); } }
-        }
-    }
 }

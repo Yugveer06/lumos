@@ -4,7 +4,7 @@ use crate::permissions::{Permissions, full_path};
 use crate::process::{Event, Process};
 use api::{
     AfterAction, ApiError, Command, CommandProvider, ItemDetail, MetadataItem, PageAction,
-    PageStatus, PluginManifest, Preview,
+    PageFilter, PageStatus, PluginManifest, Preview,
 };
 use protocol::{Call, Effect, Item, Reply, Request, Start};
 use serde_json::{Map, Value};
@@ -61,11 +61,14 @@ struct State {
 #[derive(Default)]
 struct Page {
     /// Search the items come from, and what was searched for.
-    shown: Option<(u64, String)>,
+    shown: Option<(u64, Wanted)>,
     items: Vec<Item>,
-    asked: Option<(u64, String)>,
+    asked: Option<(u64, Wanted)>,
     failure: Option<String>,
 }
+
+/// Search text and position of the chosen filter.
+type Wanted = (String, usize);
 
 impl ScriptPlugin {
     pub fn new(
@@ -300,6 +303,13 @@ impl CommandProvider for ScriptPlugin {
         state.pages.insert(command_id.to_string(), Page::default());
     }
 
+    fn page_filters(&self, command_id: &str) -> Vec<PageFilter> {
+        let mut commands = self.manifest.commands.iter();
+        commands
+            .find(|command| command.id == command_id)
+            .map_or_else(Vec::new, |command| command.filters.clone())
+    }
+
     fn page_status(&self, command_id: &str) -> PageStatus {
         let state = self.state.borrow();
         match state.pages.get(command_id) {
@@ -322,27 +332,32 @@ impl CommandProvider for ScriptPlugin {
         &self,
         command_id: &str,
         text: &str,
-        _filter: usize,
+        filter: usize,
         max_results: usize,
     ) -> Vec<Command> {
         let state = &mut *self.state.borrow_mut();
         self.listen(state);
-        let is_for = |search: &Option<(u64, String)>| {
-            search.as_ref().is_some_and(|(_, query)| query == text)
+        let wanted = (text.to_string(), filter);
+        let is_for = |search: &Option<(u64, Wanted)>| {
+            search.as_ref().is_some_and(|(_, search)| *search == wanted)
         };
         let page = state.pages.entry(command_id.to_string()).or_default();
         if !is_for(&page.asked) && (page.asked.is_some() || !is_for(&page.shown)) {
             let search = Call::Search {
                 command: command_id.to_string(),
                 query: text.to_string(),
+                filter: self
+                    .page_filters(command_id)
+                    .get(filter)
+                    .map(|f| f.id.clone()),
             };
             let sent = self.send(state, search);
             let page = state.pages.entry(command_id.to_string()).or_default();
             page.failure = None;
             match sent {
-                Ok(id) => page.asked = Some((id, text.to_string())),
+                Ok(id) => page.asked = Some((id, wanted)),
                 Err(e) => {
-                    page.shown = Some((0, text.to_string()));
+                    page.shown = Some((0, wanted));
                     page.failure = Some(e.to_string());
                 }
             }
@@ -351,6 +366,7 @@ impl CommandProvider for ScriptPlugin {
             return Vec::new();
         };
         let search = page.shown.as_ref().map_or(0, |(search, _)| *search);
+        let icon = self.manifest.icon_name(Some(command_id));
         let items = page.items.iter().take(max_results).enumerate();
         items
             .map(|(index, item)| Command {
@@ -358,7 +374,7 @@ impl CommandProvider for ScriptPlugin {
                 title: item.title.clone(),
                 subtitle: item.subtitle.clone(),
                 kind: item.kind.clone(),
-                icon: item.icon.clone().or_else(|| Some("command".to_string())),
+                icon: item.icon.clone().or_else(|| Some(icon.to_string())),
                 section: item.section.clone(),
                 ..Command::default()
             })

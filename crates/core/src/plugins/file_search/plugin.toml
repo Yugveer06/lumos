@@ -4,7 +4,7 @@ name = "File Search"
 description = "Search indexed files"
 author = "lumos"
 version = "1.0.0"
-icon = "file"
+icon = "file-search"
 
 [capabilities]
 required = []
@@ -14,14 +14,14 @@ id = "search-files"
 title = "Search Files"
 description = "Search files via root palette"
 mode = "RootSearch"
-icon = "file"
+icon = "file-search"
 
 [[commands]]
 id = "open-file-search"
 title = "Search Files"
 description = "Open file search list view"
 mode = "ListView"
-icon = "file"
+icon = "file-search"
 
 [settings]
 has_reset = true

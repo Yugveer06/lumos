@@ -26,7 +26,12 @@ pub struct Request {
 #[serde(rename_all = "kebab-case")]
 pub enum Call {
     /// Items of a page. Replaces a search of the same command that still runs.
-    Search { command: String, query: String },
+    Search {
+        command: String,
+        query: String,
+        /// Id of the chosen filter, if the command has any.
+        filter: Option<String>,
+    },
     /// A command without a page.
     Run { command: String },
     /// An action whose effect is [`Effect::Call`], of an item from an earlier search.
@@ -128,6 +133,7 @@ mod tests {
             call: Call::Search {
                 command: "search".into(),
                 query: "two\nlines \u{1F525}".into(),
+                filter: Some("new".into()),
             },
         };
         let mut wire = Vec::new();

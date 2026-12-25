@@ -3,9 +3,13 @@ import { ListView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
 import { Line, Selectable, Keys } from "Controls.slint";
 import { Action } from "Results.slint";
+import { KindIcon, CheckIcon } from "Icons.slint";
 
 export component Popover inherits Rectangle {
     in property <string> placeholder;
+    in property <string> nothing;
+    // With Ctrl, closes the menu that it opened.
+    in property <string> key;
     in property <[Action]> actions;
     in-out property <int> selected;
     in-out property <string> search;
@@ -26,7 +30,6 @@ export component Popover inherits Rectangle {
     // How far the menu still is from its place.
     out property <length> lift: (1 - root.shown) * 8px;
 
-    width: 300px;
     height: min(max(root.actions.length, 1), 8) * root.row-height + 43px;
     border-radius: LumosTheme.radius + 2px;
     border-width: 1px;
@@ -83,7 +86,7 @@ export component Popover inherits Rectangle {
             } else if (event.text == Key.DownArrow) {
                 root.move(1);
                 return accept;
-            } else if (event.text == Key.Escape || (event.modifiers.control && event.text == "k")) {
+            } else if (event.text == Key.Escape || (event.modifiers.control && event.text == root.key)) {
                 root.closed();
                 return accept;
             }
@@ -96,7 +99,7 @@ export component Popover inherits Rectangle {
     if root.actions.length == 0: Text {
         y: 33px;
         height: parent.height - 33px;
-        text: "No action with this name";
+        text: root.nothing;
         font-size: LumosTheme.small;
         color: LumosTheme.text-muted;
         vertical-alignment: center;
@@ -115,6 +118,21 @@ export component Popover inherits Rectangle {
             HorizontalLayout {
                 padding-left: 9px;
                 padding-right: 8px;
+                if action.icon-name != "" || action.glyph != "": VerticalLayout {
+                    alignment: center;
+                    padding-right: 9px;
+                    if action.icon-name != "": KindIcon {
+                        name: action.icon-name;
+                        size: 18px;
+                    }
+                    if action.glyph != "": Text {
+                        width: 18px;
+                        text: action.glyph;
+                        font-size: 14px;
+                        color: LumosTheme.text;
+                        horizontal-alignment: center;
+                    }
+                }
                 Text {
                     horizontal-stretch: 1;
                     text: action.title;
@@ -124,6 +142,10 @@ export component Popover inherits Rectangle {
                     overflow: elide;
                 }
                 Keys { keys: action.keys; }
+                if action.is-chosen: VerticalLayout {
+                    alignment: center;
+                    CheckIcon { }
+                }
             }
 
             TouchArea {

@@ -7,10 +7,13 @@ import { Results, SideView, BestMatch, Columns, Grid } from "components/Results.
 export { Results }
 import { FormPage, FormInput } from "components/FormPage.slint";
 import { Popover } from "components/Popover.slint";
+import { Icons } from "components/Icons.slint";
+export { Icons }
+import { SpaceKeys } from "components/SpaceKeys.slint";
 import { Button, Line, Entrance } from "components/Controls.slint";
 import { Action } from "components/Results.slint";
 
-export enum MenuKind { closed, actions, lumos }
+export enum MenuKind { closed, actions, lumos, filters }
 
 export component LauncherWindow inherits Window {
     title: "Lumos";
@@ -29,8 +32,8 @@ export component LauncherWindow inherits Window {
     in-out property <string> search-text;
     // Title of the open page; empty at the root.
     in property <string> page-title;
-    in property <[string]> tabs;
-    in property <int> tab;
+    in property <bool> has-filters;
+    in property <Action> filter;
 
     // The page is a form instead of a list.
     in property <bool> form-open: false;
@@ -47,11 +50,26 @@ export component LauncherWindow inherits Window {
     in-out property <int> menu-selected;
     in-out property <string> menu-search;
 
+    // Space was pressed in the empty search box, and a letter is to follow.
+    in-out property <bool> awaits-letter;
+    in property <[Action]> space-keys;
+    // Whoever knows the letter does not need to see the list.
+    property <bool> shows-space-keys;
+    changed awaits-letter => { root.shows-space-keys = false; }
+    Timer {
+        interval: 200ms;
+        running: root.awaits-letter && !root.shows-space-keys;
+        triggered => { root.shows-space-keys = true; }
+    }
+
     callback query-changed(string);
     callback selection-changed();
     callback escape-pressed();
     callback leave-page();
-    callback tab-chosen(int);
+    callback open-filters();
+    callback space-pressed() -> bool;
+    callback letter-pressed(string) -> bool;
+    callback space-key-chosen(string);
     callback control-key(string, bool) -> bool;
     callback drag-window();
     callback form-submitted();
@@ -124,8 +142,10 @@ export component LauncherWindow inherits Window {
                     : root.form-open ? root.page-title : root.page-title + "...";
                 enabled: !root.has-menu && !root.form-open;
                 has-back: root.page-title != "";
-                tabs: root.form-open ? [] : root.tabs;
-                tab: root.tab;
+                has-filters: root.has-filters && !root.form-open;
+                filter: root.filter;
+                are-filters-open: root.menu == MenuKind.filters;
+                awaits-letter: root.awaits-letter;
 
                 edited(text) => {
                     root.notice = "";
@@ -160,7 +180,9 @@ export component LauncherWindow inherits Window {
                         root.open-lumos-menu();
                     }
                 }
-                tab-chosen(index) => { root.tab-chosen(index); }
+                filters-clicked => { root.open-filters(); }
+                space-pressed => { root.space-pressed() }
+                letter-pressed(text) => { root.letter-pressed(text) }
                 control-key(text, shift) => { root.control-key(text, shift) }
             }
 
@@ -271,11 +293,25 @@ export component LauncherWindow inherits Window {
             scroll-event(event) => { accept }
         }
 
+        if root.awaits-letter: TouchArea {
+            clicked => { root.awaits-letter = false; }
+        }
+
+        if root.awaits-letter && root.shows-space-keys: SpaceKeys {
+            x: 8px;
+            y: 44px;
+            targets: root.space-keys;
+            chosen(id) => { root.space-key-chosen(id); }
+        }
+
         if root.has-menu: Popover {
             x: root.menu == MenuKind.lumos ? 8px : parent.width - self.width - 8px;
-            y: root.menu == MenuKind.lumos ? 42px - self.lift
+            y: root.menu != MenuKind.actions ? 44px - self.lift
                 : self.lift + parent.height - self.height - (Results.is-grid ? 38px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 38px : 78px));
-            placeholder: "Find an action";
+            width: root.menu == MenuKind.filters ? 240px : 300px;
+            placeholder: root.menu == MenuKind.filters ? "Search..." : "Find an action";
+            nothing: root.menu == MenuKind.filters ? "Nothing with this name" : "No action with this name";
+            key: root.menu == MenuKind.filters ? "p" : "k";
             actions: root.menu-actions;
             selected <=> root.menu-selected;
             search <=> root.menu-search;

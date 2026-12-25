@@ -1,5 +1,5 @@
 return {
-	search = function(query: string)
+	search = function(query: string, filter: string)
 		if query == "" then
 			return {}
 		end
@@ -8,7 +8,7 @@ return {
 			headers.Authorization = `Bearer {lumos.settings.token}`
 		end
 		local found = lumos.getJson("https://api.github.com/search/issues", {
-			query = { q = query, per_page = 30 },
+			query = { q = `{query} {filter}`, per_page = 30 },
 			headers = headers,
 		})
 
@@ -19,7 +19,7 @@ return {
 				title = issue.title,
 				subtitle = `{repository} #{issue.number}`,
 				kind = if issue.pull_request then "Pull request" else "Issue",
-				icon = "web",
+				icon = "github",
 				text = issue.body,
 				facts = {
 					{ label = "State", value = issue.state },

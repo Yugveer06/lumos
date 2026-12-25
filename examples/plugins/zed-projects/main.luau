@@ -117,7 +117,7 @@ local function item(project, pins)
 	table.insert(actions, { title = "Copy Path", copy = project.path, shortcut = "Ctrl Shift C" })
 	table.insert(actions, {
 		title = if isPinned then "Unpin" else "Pin to Top",
-		shortcut = "Ctrl P",
+		shortcut = "Ctrl Shift P",
 		run = function()
 			local changed = lumos.storage.get("pins") or {}
 			changed[project.key] = if isPinned then nil else true
@@ -131,18 +131,31 @@ local function item(project, pins)
 		subtitle = project.path,
 		kind = if remote then string.upper(remote.kind) else "Project",
 		icon = if remote then "web" else "folder",
-		section = if isPinned then "Pinned" else "Recent",
+		section = if isPinned then "Pinned" else "Projects",
 		facts = facts,
 		actions = actions,
 	}
 end
 
 return {
-	search = function(query: string)
+	search = function(query: string, filter: string)
 		local pins = lumos.storage.get("pins") or {}
 		local pinned, others = {}, {}
 		for _, project in projects() do
-			table.insert(if pins[project.key] then pinned else others, project)
+			local isWanted = if filter == "local"
+				then not project.remote
+				elseif filter == "remote" then project.remote ~= nil
+				else true
+			if isWanted then
+				table.insert(if pins[project.key] then pinned else others, project)
+			end
+		end
+		if filter == "name" then
+			for _, list in { pinned, others } do
+				table.sort(list, function(a, b)
+					return string.lower(a.name) < string.lower(b.name)
+				end)
+			end
 		end
 		local all = table.move(others, 1, #others, #pinned + 1, pinned)
 		local wanted = {}

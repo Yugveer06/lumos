@@ -2,8 +2,8 @@
 #![cfg(windows)]
 
 use api::{
-    AfterAction, CommandManifest, CommandMode, CommandProvider, PageStatus, PluginManifest,
-    PluginSource,
+    AfterAction, CommandManifest, CommandMode, CommandProvider, PageFilter, PageStatus,
+    PluginManifest, PluginSource,
 };
 use plugin_host::{HostActions, ScriptPlugin};
 use serde_json::{Map, json};
@@ -38,6 +38,11 @@ impl Bench {
             mode,
             icon: None,
             keyword: None,
+            filters: vec![
+                PageFilter::new("new", "clock"),
+                PageFilter::new("old", "clock"),
+            ],
+            remembers_filter: false,
             accepts_fallback_query: false,
             settings: None,
         };
@@ -218,6 +223,23 @@ fn shows_items_and_does_what_their_actions_say() {
     );
     assert_eq!(bench.outcome(), Ok(AfterAction::Close));
     assert_eq!(bench.did.borrow().last().unwrap(), "copy went");
+}
+
+#[test]
+fn a_script_learns_the_chosen_filter() {
+    let script = "return { search = function(query, filter)
+        return { { title = `{query} {filter}` } }
+    end }";
+    let bench = Bench::new(script, &[]);
+    for (filter, title) in [(0, "a new"), (1, "a old"), (0, "a new")] {
+        bench.plugin.view_items("search", "a", filter, 9);
+        while bench.plugin.page_status("search") == PageStatus::Loading {
+            bench.news.recv_timeout(Duration::from_secs(10)).unwrap();
+            bench.plugin.view_items("search", "a", filter, 9);
+        }
+        let items = bench.plugin.view_items("search", "a", filter, 9);
+        assert_eq!(items[0].title, title);
+    }
 }
 
 #[test]

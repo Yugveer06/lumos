@@ -4,7 +4,7 @@ name = "Snippets"
 description = "Paste text you use often"
 author = "lumos"
 version = "1.0.0"
-icon = "file"
+icon = "snippet"
 
 [capabilities]
 required = []
@@ -14,11 +14,11 @@ id = "search"
 title = "Search Snippets"
 description = "Paste, edit and delete your snippets"
 mode = "ListView"
-icon = "file"
+icon = "snippet"
 
 [[commands]]
 id = "create"
 title = "Create Snippet"
 description = "Save text under a name"
 mode = "FormView"
-icon = "file"
+icon = "snippet"

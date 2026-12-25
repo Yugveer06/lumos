@@ -28,6 +28,10 @@ export struct Action {
     id: string,
     title: string,
     keys: [string],
+    icon-name: string,
+    // Shown instead of an icon.
+    glyph: string,
+    is-chosen: bool,
 }
 
 export struct Fact {
@@ -91,7 +95,7 @@ export global Results {
 
 component ItemIcon inherits Rectangle {
     in property <ResultItem> item;
-    in property <length> size: 18px;
+    in property <length> size: 20px;
     width: root.size;
     height: root.size;
 
@@ -148,7 +152,7 @@ component ResultRow inherits Rectangle {
     height: LumosTheme.row-height;
     border-radius: LumosTheme.radius;
     background: touch.has-hover && !root.selected ? LumosTheme.layer : transparent;
-    animate background { duration: LumosTheme.quick; }
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
     // Which weight is wider depends on the font.
     name := TitlePart {
@@ -312,6 +316,7 @@ component ActionRow inherits Rectangle {
     height: LumosTheme.row-height;
     border-radius: LumosTheme.radius;
     background: root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : transparent);
+    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -599,6 +604,7 @@ export component Grid inherits Rectangle {
                     height: LumosTheme.tile-height;
                     border-radius: LumosTheme.radius;
                     background: touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
                     Text {
                         // Emoji reach past their line, and what is cached

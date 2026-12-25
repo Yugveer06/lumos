@@ -344,6 +344,8 @@ mod tests {
                 mode: CommandMode::WebSearch,
                 icon: None,
                 keyword: None,
+                filters: Vec::new(),
+                remembers_filter: false,
                 accepts_fallback_query: true,
                 settings: None,
             }],

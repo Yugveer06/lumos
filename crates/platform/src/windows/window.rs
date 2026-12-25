@@ -262,6 +262,50 @@ pub fn style(handle: RawWindowHandle, corners: Corners, is_dark: bool) {
     }
 }
 
+/// Gives a window the icon of the program, which winit leaves out.
+pub fn use_program_icon(handle: RawWindowHandle) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW, SendMessageW, WM_SETICON,
+    };
+    const ICON_RESOURCE: *const u16 = std::ptr::without_provenance(1);
+
+    let Ok(hwnd) = hwnd_from(handle) else {
+        return;
+    };
+    for (kind, size) in [(ICON_SMALL, 16), (ICON_BIG, 32)] {
+        // SAFETY: Loads a shared icon, which is never freed, from this program
+        // and hands it to a live window.
+        unsafe {
+            let program = GetModuleHandleW(std::ptr::null());
+            let icon = LoadImageW(program, ICON_RESOURCE, IMAGE_ICON, size, size, LR_SHARED);
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, kind as usize, icon as isize);
+            }
+        }
+    }
+}
+
+/// Extends the content over the title bar of a window. Its top `height` pixels
+/// still move the window, except for the last `buttons` pixels, which are left
+/// to the content. Both are given for a scale of 100 %.
+pub fn replace_title_bar(handle: RawWindowHandle, height: u16, buttons: u16) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let (Ok(hwnd), Some(fns)) = (hwnd_from(handle), get_comctl_fns()) else {
+        return;
+    };
+    let sizes = usize::from(height) << 16 | usize::from(buttons);
+    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED;
+    // SAFETY: Installs a stateless procedure on a live window of this thread and
+    // has its frame worked out again.
+    unsafe {
+        (fns.set_window_subclass)(hwnd, Some(subclass_proc_title_bar), 204, sizes);
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, flags);
+    }
+}
+
 /// Hide the window from the taskbar.
 pub fn hide_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
@@ -406,6 +450,63 @@ unsafe extern "system" fn subclass_proc_tool_window(
         unsafe {
             (fns.remove_window_subclass)(hwnd, Some(subclass_proc_tool_window), uid_subclass)
         };
+    }
+    result
+}
+
+unsafe extern "system" fn subclass_proc_title_bar(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+    uid_subclass: usize,
+    sizes: usize,
+) -> isize {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, HTCAPTION, HTCLIENT, HTTOP, IsZoomed, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
+        SM_CYFRAME, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+    };
+
+    let Some(fns) = get_comctl_fns() else {
+        return 0;
+    };
+    // SAFETY: Plain queries of a live window.
+    let (dpi, is_maximized) = unsafe { (GetDpiForWindow(hwnd), IsZoomed(hwnd) != 0) };
+    // SAFETY: As above.
+    let border = unsafe {
+        GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    };
+    let proposed = (msg == WM_NCCALCSIZE && wparam != 0).then(|| {
+        // SAFETY: For this message lparam points to the proposed window area.
+        unsafe { (*(lparam as *const NCCALCSIZE_PARAMS)).rgrc[0].top }
+    });
+    // SAFETY: Delegates to the next procedure with the arguments it was given.
+    let result = unsafe { (fns.def_subclass_proc)(hwnd, msg, wparam, lparam) };
+    if let Some(top) = proposed {
+        // A maximized window reaches past the screen by the width of its border.
+        let top = if is_maximized { top + border } else { top };
+        // SAFETY: As above; what it holds now is the area of the content.
+        unsafe { (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0].top = top };
+    } else if msg == WM_NCHITTEST && result == HTCLIENT as isize {
+        let mut window = RECT::default();
+        // SAFETY: Fills in a live RECT.
+        unsafe { GetWindowRect(hwnd, &raw mut window) };
+        let scaled = |size: usize| (size & 0xFFFF) as i32 * dpi as i32 / 96;
+        let (x, y) = (
+            i32::from(lparam as i16),
+            i32::from((lparam >> 16) as i16) - window.top,
+        );
+        let is_button = x >= window.right - border - scaled(sizes);
+        if y < border && !is_maximized {
+            return HTTOP as isize;
+        } else if y < scaled(sizes >> 16) && !is_button {
+            return HTCAPTION as isize;
+        }
+    } else if msg == WM_NCDESTROY {
+        // SAFETY: Removes the subclass this procedure was installed with.
+        unsafe { (fns.remove_window_subclass)(hwnd, Some(subclass_proc_title_bar), uid_subclass) };
     }
     result
 }

@@ -4,7 +4,7 @@ name = "Emoji & Symbols"
 description = "Find and paste emoji, arrows, currency signs and more"
 author = "lumos"
 version = "1.0.0"
-icon = "heart"
+icon = "emoji"
 
 [capabilities]
 required = []
@@ -14,7 +14,7 @@ id = "search"
 title = "Search Emoji & Symbols"
 description = "Paste an emoji or symbol into the active app"
 mode = "GridView"
-icon = "heart"
+icon = "emoji"
 
 [settings]
 has_reset = false

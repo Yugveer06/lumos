@@ -5,8 +5,8 @@ use crate::items::{Functions, read_items, read_outcome};
 use crate::permissions::{Permissions, known_folders};
 use crate::sqlite;
 use mlua::{
-    Error, Function, Lua, LuaSerdeExt, SerializeOptions, Table, Thread, ThreadStatus, UserData,
-    Value, VmState,
+    Error, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, SerializeOptions, Table, Thread,
+    ThreadStatus, UserData, Value, VmState,
 };
 use protocol::{Call, Reply, Start};
 use serde_json::{Map, Value as Json};
@@ -88,7 +88,7 @@ impl Engine {
     pub fn call(&mut self, id: u64, settings: &Map<String, Json>, call: Call) -> Step {
         let thread = self.prepare(settings, &call);
         match thread {
-            Ok((thread, argument)) => self.resume(id, thread, call, argument),
+            Ok((thread, arguments)) => self.resume(id, thread, call, arguments),
             Err(e) => Step::Finished(Reply::Failed(e)),
         }
     }
@@ -97,18 +97,24 @@ impl Engine {
         &self,
         settings: &Map<String, Json>,
         call: &Call,
-    ) -> Result<(Thread, Value), String> {
+    ) -> Result<(Thread, MultiValue), String> {
         let explained = |e: Error| readable(&e);
         let settings = self.to_lua(settings).map_err(explained)?;
         self.api.set_readonly(false);
         self.api.set("settings", settings).map_err(explained)?;
         self.api.set_readonly(true);
-        let (function, argument) = match call {
-            Call::Search { command, query } => {
-                let query = self.lua.create_string(query).map_err(explained)?;
-                (self.command(command)?, Value::String(query))
+        let nothing = MultiValue::new;
+        let (function, arguments) = match call {
+            Call::Search {
+                command,
+                query,
+                filter,
+            } => {
+                let words = (query.as_str(), filter.as_deref());
+                let words = words.into_lua_multi(&self.lua).map_err(explained)?;
+                (self.command(command)?, words)
             }
-            Call::Run { command } => (self.command(command)?, Value::Nil),
+            Call::Run { command } => (self.command(command)?, nothing()),
             Call::Act {
                 search,
                 item,
@@ -118,11 +124,11 @@ impl Engine {
                 let function = functions
                     .and_then(|(_, items)| items.get(*item)?.get(*action)?.clone())
                     .ok_or("this list is out of date, search again")?;
-                (function, Value::Nil)
+                (function, nothing())
             }
         };
         let thread = self.lua.create_thread(function).map_err(explained)?;
-        Ok((thread, argument))
+        Ok((thread, arguments))
     }
 
     fn command(&self, name: &str) -> Result<Function, String> {
@@ -157,9 +163,15 @@ impl Engine {
         Ok(table)
     }
 
-    fn resume(&mut self, id: u64, thread: Thread, call: Call, argument: Value) -> Step {
+    fn resume(
+        &mut self,
+        id: u64,
+        thread: Thread,
+        call: Call,
+        arguments: impl IntoLuaMulti,
+    ) -> Step {
         self.deadline.set(Instant::now() + TIME_LIMIT);
-        let result = match thread.resume::<Value>(argument) {
+        let result = match thread.resume::<Value>(arguments) {
             Ok(result) => result,
             Err(e) => return Step::Finished(Reply::Failed(readable(&e))),
         };

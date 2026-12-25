@@ -13,8 +13,8 @@ pub use clipboard::{ClipboardApi, ClipboardContent, ClipboardImage};
 pub use error::ApiError;
 pub use icon::{Icon, IconSource, ImageFormat};
 pub use manifest::{
-    Capability, CommandManifest, CommandMode, PluginManifest, PluginSource, ToolManifest,
-    WidgetManifest, WidgetMode,
+    Capability, CommandManifest, CommandMode, PageFilter, PluginManifest, PluginSource,
+    ToolManifest, WidgetManifest, WidgetMode,
 };
 pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
 pub use page::{AfterAction, Form, FormError, ItemDetail, PageAction, PageStatus, Preview};
@@ -177,7 +177,7 @@ pub trait CommandProvider {
 
     /// Choices that narrow the page of a `ListView` or `GridView` command. The first is the
     /// default and shows everything.
-    fn page_filters(&self, _command_id: &str) -> Vec<String> {
+    fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
         Vec::new()
     }
 

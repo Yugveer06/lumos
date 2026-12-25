@@ -4,7 +4,7 @@ name = "Windows"
 description = "Switch between open windows"
 author = "lumos"
 version = "1.0.0"
-icon = "monitor"
+icon = "window"
 
 [capabilities]
 required = []

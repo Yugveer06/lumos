@@ -3,35 +3,17 @@
 import { IconSet, IconDisplay } from "@lucide";
 import { LumosTheme } from "../tokens.slint";
 
+export global Icons {
+    pure callback picture(string) -> image;
+}
+
 export component KindIcon inherits Image {
     in property <string> name;
-    in property <length> size: 18px;
+    in property <length> size: 20px;
     width: root.size;
     height: root.size;
     image-fit: contain;
-    source: root.name == "link" ? @image-url("../../assets/icons/link.svg")
-        : root.name == "snippet" ? @image-url("../../assets/icons/snippet.svg")
-        : root.name == "emoji" ? @image-url("../../assets/icons/emoji.svg")
-        : root.name == "command" ? @image-url("../../assets/icons/command.svg")
-        : root.name == "calculator" ? @image-url("../../assets/icons/calculator.svg")
-        : root.name == "clipboard" ? @image-url("../../assets/icons/clipboard.svg")
-        : root.name == "window" ? @image-url("../../assets/icons/window.svg")
-        : root.name == "color" ? @image-url("../../assets/icons/color.svg")
-        : root.name == "web" ? @image-url("../../assets/icons/web.svg")
-        : root.name == "settings" ? @image-url("../../assets/icons/settings.svg")
-        : root.name == "app" ? @image-url("../../assets/icons/app.svg")
-        : root.name == "folder" ? @image-url("../../assets/icons/folder.svg")
-        : root.name == "image" ? @image-url("../../assets/icons/image.svg")
-        : root.name == "video" ? @image-url("../../assets/icons/video.svg")
-        : root.name == "audio" ? @image-url("../../assets/icons/audio.svg")
-        : root.name == "pdf" ? @image-url("../../assets/icons/pdf.svg")
-        : root.name == "sheet" ? @image-url("../../assets/icons/sheet.svg")
-        : root.name == "slides" ? @image-url("../../assets/icons/slides.svg")
-        : root.name == "archive" ? @image-url("../../assets/icons/archive.svg")
-        : root.name == "code" ? @image-url("../../assets/icons/code.svg")
-        : root.name == "text-file" ? @image-url("../../assets/icons/text-file.svg")
-        : root.name == "lumos" ? @image-url("../../assets/lumos-128.png")
-        : @image-url("../../assets/icons/file.svg");
+    source: Icons.picture(root.name);
 }
 
 // The prompt with light coming out of it.
@@ -87,5 +69,23 @@ export component ChevronDownIcon inherits IconDisplay {
 export component EnterIcon inherits IconDisplay {
     size: 11px;
     icon: IconSet.CornerDownLeft;
+    stroke: LumosTheme.text-secondary;
+}
+
+export component CheckIcon inherits IconDisplay {
+    size: 14px;
+    icon: IconSet.Check;
+    stroke: LumosTheme.text;
+}
+
+export component MinimizeIcon inherits IconDisplay {
+    size: 14px;
+    icon: IconSet.Minus;
+    stroke: LumosTheme.text-secondary;
+}
+
+export component MaximizeIcon inherits IconDisplay {
+    size: 11px;
+    icon: IconSet.Square;
     stroke: LumosTheme.text-secondary;
 }

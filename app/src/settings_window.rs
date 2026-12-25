@@ -1,6 +1,7 @@
 //! The settings window. Plugin pages follow from the plugins' manifests.
 
 use crate::hotkeys::{self, Hotkeys};
+use crate::icons;
 use crate::theme;
 use crate::{ChoiceCard, SettingKind, SettingRow, SettingsPage, SettingsWindow};
 use api::{
@@ -10,7 +11,6 @@ use api::{
 use launcher::{LauncherCore, PluginSettings};
 use platform::PlatformServices;
 use plugin_host::Permissions;
-#[cfg(target_os = "windows")]
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
 use runtime::theme::{Rgba, Theme};
@@ -20,8 +20,10 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 const GENERAL: &str = "general";
+const SPACE_KEYS: &str = "space-keys";
 const ABOUT: &str = "about";
 const APPEARANCE: &str = "appearance";
 const TRAY_ICON: &str = "tray_icon";
@@ -63,6 +65,8 @@ enum Target {
     Mode,
     Motion,
     OpenThemesFolder,
+    UseSpaceKeys,
+    SpaceKey(String),
 }
 
 struct Row {
@@ -125,6 +129,7 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let window = SettingsWindow::new()?;
+    icons::provide(&window.global());
     // Windows drops the frame drawn before the window appears, and with partial
     // rendering whatever never changes would stay blank. Slint draws everything
     // each time for a window with a notifier.
@@ -132,7 +137,6 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
     let rows = Rc::new(VecModel::default());
     window.set_rows(ModelRc::from(rows.clone()));
     connect(&window);
-    let weak = window.as_weak();
     let mut state = State {
         host: host(),
         window,
@@ -145,12 +149,43 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
     state.show_pages("");
     state.show_page(GENERAL);
     state.window.show()?;
+    let weak = state.window.as_weak();
     OPEN.set(Some(state));
     let _ = weak.upgrade_in_event_loop(|window| {
         with_state(State::apply_theme);
-        bring_to_front(&window);
+        finish_window(&window);
     });
     Ok(())
+}
+
+/// What Windows has to know the window for, which is some time after it is shown.
+fn finish_window(window: &SettingsWindow) {
+    const RETRY: Duration = Duration::from_millis(5);
+    let handle = window.window().window_handle();
+    let Ok(handle) = handle.window_handle() else {
+        let weak = window.as_weak();
+        slint::Timer::single_shot(RETRY, move || {
+            if let Some(window) = weak.upgrade() {
+                finish_window(&window);
+            }
+        });
+        return;
+    };
+    #[cfg(target_os = "windows")]
+    {
+        use platform::windows::window::{replace_title_bar, use_program_icon};
+        let handle = handle.as_raw();
+        let height = window.get_title_height() as u16;
+        replace_title_bar(handle, height, window.get_title_buttons_width() as u16);
+        use_program_icon(handle);
+        window.set_has_title_bar(true);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = handle;
+    with_state(|state| {
+        theme::apply_to_settings(&state.window, &state.look(), state.platform().as_ref());
+    });
+    bring_to_front(window);
 }
 
 /// Show values that changed outside the window, if it is open.
@@ -198,6 +233,19 @@ fn connect(window: &SettingsWindow) {
     });
     window.on_page_moved(|delta| {
         with_state(|state| state.move_page(delta));
+    });
+    let weak = window.as_weak();
+    window.on_minimize_clicked(move || {
+        if let Some(window) = weak.upgrade() {
+            window.window().set_minimized(true);
+        }
+    });
+    let weak = window.as_weak();
+    window.on_maximize_clicked(move || {
+        if let Some(window) = weak.upgrade() {
+            let window = window.window();
+            window.set_maximized(!window.is_maximized());
+        }
     });
     let weak = window.as_weak();
     window.on_closed(move || {
@@ -305,6 +353,10 @@ impl State {
                 "appearance theme layout dark light mode colours design",
             ),
             (
+                page(SPACE_KEYS, "Space Keys", "keyboard"),
+                "space keys letters shortcuts keyboard navigation",
+            ),
+            (
                 page(ABOUT, "About", "lumos"),
                 "about version update data folder",
             ),
@@ -316,7 +368,7 @@ impl State {
             .collect();
         let mut previous = None;
         for manifest in plugins {
-            let mut page = page(&manifest.id, &manifest.name, &icon_name(manifest));
+            let mut page = page(&manifest.id, &manifest.name, manifest.icon_name(None));
             if previous != Some(is_installed(manifest)) {
                 previous = Some(is_installed(manifest));
                 page.group = if is_installed(manifest) {
@@ -338,24 +390,17 @@ impl State {
             Some((manifest, _)) => (
                 manifest.name.clone(),
                 manifest.description.clone().unwrap_or_default(),
-                icon_name(manifest),
+                manifest.icon_name(None),
             ),
             None if id == ABOUT => (
                 "Lumos".to_string(),
                 "Command palette for Windows".to_string(),
-                "lumos".to_string(),
+                "lumos",
             ),
-            None if id == APPEARANCE => (
-                "Appearance".to_string(),
-                "How Lumos looks and arranges results".to_string(),
-                "color".to_string(),
-            ),
-            None => (
-                "General".to_string(),
-                "How Lumos starts and opens".to_string(),
-                "settings".to_string(),
-            ),
+            None => Default::default(),
         };
+        self.window
+            .set_page_has_header(plugin.is_some() || id == ABOUT);
         self.window.set_page_id(id.into());
         self.window.set_page_title(title.into());
         self.window.set_page_description(description.into());
@@ -388,6 +433,7 @@ impl State {
             }
             None if self.page_id == ABOUT => self.about_rows(),
             None if self.page_id == APPEARANCE => self.appearance_rows(),
+            None if self.page_id == SPACE_KEYS => self.space_key_rows(),
             None => self.general_rows(),
         };
         if let Some((row, message)) = &self.error
@@ -422,13 +468,15 @@ impl State {
 
     fn general_rows(&self) -> Vec<Row> {
         vec![
+            Row::heading("Shortcut"),
             Row::new(
                 Target::PaletteHotkey,
                 SettingKind::Hotkey,
-                "Lumos Shortcut",
-                "Opens and closes Lumos from anywhere. Click it, then press the new keys",
+                "Open Lumos",
+                "Works from anywhere. Click it, then press the new keys",
             )
-            .value(self.host.hotkeys.palette_hotkey()),
+            .value(shown_hotkey(&self.host.hotkeys.palette_hotkey())),
+            Row::heading("Windows"),
             Row::new(
                 Target::LaunchAtLogin,
                 SettingKind::Toggle,
@@ -444,6 +492,36 @@ impl State {
             )
             .checked(shows_tray_icon(self.host.settings.as_ref())),
         ]
+    }
+
+    fn space_key_rows(&self) -> Vec<Row> {
+        let core = self.host.core.borrow();
+        let mut rows = vec![
+            Row::heading("Space Keys"),
+            Row::new(
+                Target::UseSpaceKeys,
+                SettingKind::Toggle,
+                "Open Things With Space",
+                "In the empty search box, press Space and then a letter",
+            )
+            .checked(core.uses_space_keys()),
+            Row::heading("Letters"),
+        ];
+        rows.extend(core.space_keys().into_iter().map(|key| {
+            let command = key.command;
+            let owner = command.id.split_once('/').map_or("", |(plugin, _)| plugin);
+            let owner = core.manifest(owner).map_or("", |plugin| &plugin.name);
+            let mut row = Row::new(
+                Target::SpaceKey(command.id.clone()),
+                SettingKind::Letter,
+                &command.title,
+                owner,
+            )
+            .value(key.letter.to_uppercase());
+            row.view.icon_name = command.icon.unwrap_or_default().into();
+            row
+        }));
+        rows
     }
 
     fn look(&self) -> theme::Look {
@@ -586,7 +664,7 @@ impl State {
                 &command.title,
                 command.description.as_deref().unwrap_or_default(),
             )
-            .value(settings.hotkey(&command.id))
+            .value(shown_hotkey(&settings.hotkey(&command.id)))
             .checked(settings.is_command_enabled(&command.id));
             row.view.alias = settings.alias(&command.id).into();
             row.view.has_hotkey = matches!(
@@ -608,7 +686,7 @@ impl State {
                 &command.title,
                 &command.action,
             )
-            .value(settings.hotkey(&command.id))
+            .value(shown_hotkey(&settings.hotkey(&command.id)))
             .checked(settings.is_command_enabled(&command.id));
             row.view.alias = settings.alias(&command.id).into();
             row.view.has_hotkey = true;
@@ -717,6 +795,12 @@ impl State {
 
     fn toggle(&mut self, row: usize) {
         match self.target(row) {
+            Target::UseSpaceKeys => {
+                let core = self.host.core.borrow();
+                core.use_space_keys(!core.uses_space_keys());
+                drop(core);
+                self.refresh();
+            }
             Target::LaunchAtLogin => {
                 let enabled = !self.platform().launches_at_login();
                 if let Err(e) = self.platform().set_launch_at_login(enabled) {
@@ -770,6 +854,12 @@ impl State {
     }
 
     fn commit(&mut self, row: usize, text: &str) {
+        if let Target::SpaceKey(id) = self.target(row) {
+            let stored = self.host.core.borrow().set_space_key(&id, text);
+            self.error = stored.err().map(|message| (row, message));
+            self.refresh();
+            return;
+        }
         let Some((_, settings)) = self.plugin() else {
             return;
         };
@@ -958,6 +1048,10 @@ fn permission_rows(manifest: &PluginManifest) -> Vec<Row> {
     rows
 }
 
+fn shown_hotkey(hotkey: &str) -> String {
+    hotkey.replace('+', " + ")
+}
+
 fn mentions(manifest: &PluginManifest, search: &str) -> bool {
     let fields = manifest.settings.iter().flat_map(|schema| &schema.fields);
     let labels = fields.map(|field| field.label.as_str());
@@ -969,23 +1063,6 @@ fn mentions(manifest: &PluginManifest, search: &str) -> bool {
         .chain(labels)
         .chain(commands)
         .any(|text| text.to_lowercase().contains(search))
-}
-
-fn icon_name(manifest: &PluginManifest) -> String {
-    let name = match manifest.id.as_str() {
-        "lumos.applications" => "app",
-        "lumos.calculator" => "calculator",
-        "lumos.clipboard" => "clipboard",
-        "lumos.emoji" => "emoji",
-        "lumos.file-search" => "text-file",
-        "lumos.quicklinks" => "link",
-        PLUGINS => "code",
-        "lumos.snippets" => "snippet",
-        "lumos.web-searches" => "web",
-        "lumos.windows" => "window",
-        _ => "command",
-    };
-    name.to_string()
 }
 
 /// Changes the cards that are shown instead of replacing them, which would take

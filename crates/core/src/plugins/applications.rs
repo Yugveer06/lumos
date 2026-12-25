@@ -79,9 +79,9 @@ mod tests {
         assert_eq!(m.author, "lumos");
         assert_eq!(m.version, "1.0.0");
 
-        // [plugin] icon = "package" → builtin Lucide icon.
+        // [plugin] icon = "app" → builtin Lucide icon.
         let icon = m.icon.expect("manifest declares an icon");
-        assert_eq!(icon, api::IconSource::builtin(api::Icon::Package));
+        assert_eq!(icon, api::IconSource::builtin(api::Icon::App));
 
         let ids: Vec<&str> = m.commands.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["search-applications", "reindex-applications"]);

@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(m.version, "1.0.0");
 
         let icon = m.icon.expect("manifest declares an icon");
-        assert_eq!(icon, api::IconSource::builtin(api::Icon::File));
+        assert_eq!(icon, api::IconSource::builtin(api::Icon::FileSearch));
 
         let ids: Vec<&str> = m.commands.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["search-files", "open-file-search"]);

@@ -61,6 +61,24 @@ pub enum Icon {
     Lock,
     Eye,
     Heart,
+    App,
+    Archive,
+    Audio,
+    Code,
+    Color,
+    Command,
+    Emoji,
+    FileSearch,
+    Pdf,
+    Puzzle,
+    Sheet,
+    Slides,
+    Snippet,
+    Sort,
+    TextFile,
+    Video,
+    Web,
+    Window,
     #[doc(hidden)]
     Unknown,
 }
@@ -109,6 +127,24 @@ impl Icon {
             "lock" => Self::Lock,
             "eye" => Self::Eye,
             "heart" => Self::Heart,
+            "app" => Self::App,
+            "archive" => Self::Archive,
+            "audio" => Self::Audio,
+            "code" => Self::Code,
+            "color" => Self::Color,
+            "command" => Self::Command,
+            "emoji" => Self::Emoji,
+            "file-search" => Self::FileSearch,
+            "pdf" => Self::Pdf,
+            "puzzle" => Self::Puzzle,
+            "sheet" => Self::Sheet,
+            "slides" => Self::Slides,
+            "snippet" => Self::Snippet,
+            "sort" => Self::Sort,
+            "text-file" => Self::TextFile,
+            "video" => Self::Video,
+            "web" => Self::Web,
+            "window" => Self::Window,
             "unknown" => Self::Unknown,
             _ => return None,
         })
@@ -157,6 +193,24 @@ impl Icon {
             Self::Lock => "lock",
             Self::Eye => "eye",
             Self::Heart => "heart",
+            Self::App => "app",
+            Self::Archive => "archive",
+            Self::Audio => "audio",
+            Self::Code => "code",
+            Self::Color => "color",
+            Self::Command => "command",
+            Self::Emoji => "emoji",
+            Self::FileSearch => "file-search",
+            Self::Pdf => "pdf",
+            Self::Puzzle => "puzzle",
+            Self::Sheet => "sheet",
+            Self::Slides => "slides",
+            Self::Snippet => "snippet",
+            Self::Sort => "sort",
+            Self::TextFile => "text-file",
+            Self::Video => "video",
+            Self::Web => "web",
+            Self::Window => "window",
             Self::Unknown => "unknown",
         }
     }
@@ -265,6 +319,15 @@ impl IconSource {
     pub fn builtin(icon: Icon) -> Self {
         Self::Builtin(icon)
     }
+
+    /// The name results use for this icon, if Lumos has it.
+    #[must_use]
+    pub fn name(&self) -> Option<&'static str> {
+        match self {
+            Self::Builtin(icon) if *icon != Icon::Unknown => Some(icon.serialized_name()),
+            _ => None,
+        }
+    }
 }
 
 impl From<Icon> for IconSource {
@@ -363,6 +426,24 @@ mod tests {
             Icon::Lock,
             Icon::Eye,
             Icon::Heart,
+            Icon::App,
+            Icon::Archive,
+            Icon::Audio,
+            Icon::Code,
+            Icon::Color,
+            Icon::Command,
+            Icon::Emoji,
+            Icon::FileSearch,
+            Icon::Pdf,
+            Icon::Puzzle,
+            Icon::Sheet,
+            Icon::Slides,
+            Icon::Snippet,
+            Icon::Sort,
+            Icon::TextFile,
+            Icon::Video,
+            Icon::Web,
+            Icon::Window,
             Icon::Unknown,
         ];
         for icon in all {

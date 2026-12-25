@@ -4,7 +4,7 @@ name = "Plugins"
 description = "Add your own plugins, or ones from others"
 author = "lumos"
 version = "1.0.0"
-icon = "package"
+icon = "puzzle"
 
 [capabilities]
 required = []
