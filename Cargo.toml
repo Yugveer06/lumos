@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["app", "crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.4"
@@ -89,6 +90,10 @@ sha2 = "0.10"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 rmp-serde = "1.3"
 mlua = { version = "0.11", features = ["luau", "serde"] }
+
+# Upstream copies every font file into memory; see `vendor/README.md`.
+[patch.crates-io]
+i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
 
 # Lean binary profile: launcher prizes small size and fast startup.
 [profile.release]

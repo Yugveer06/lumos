@@ -1947,8 +1947,6 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-skia"
 version = "1.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b6eed7f3f0a9a3d3ca6e8b9d4ca233371d989351fdb2a7ab88ec368b99e7b57"
 dependencies = [
  "bytemuck",
  "cfg-if",
@@ -1973,6 +1971,7 @@ dependencies = [
  "raw-window-metal",
  "read-fonts 0.39.2",
  "scoped-tls-hkt",
+ "skia-bindings",
  "skia-safe",
  "softbuffer",
  "unicode-segmentation",

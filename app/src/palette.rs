@@ -258,6 +258,7 @@ pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     if is_grid {
         grid::lay_out(window, &items);
     } else {
+        grid::clear(window);
         lay_out(window, &mut items);
     }
     results.set_items(ModelRc::new(VecModel::from(items)));

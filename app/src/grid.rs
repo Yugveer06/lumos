@@ -67,6 +67,13 @@ pub fn lay_out(window: &LauncherWindow, items: &[ResultItem]) {
     ROWS.set(rows);
 }
 
+pub fn clear(window: &LauncherWindow) {
+    if !ROWS.take().is_empty() {
+        let results = window.global::<Results>();
+        results.set_grid_rows(ModelRc::default());
+    }
+}
+
 /// Left to choose a font, Windows draws some emoji without colour and many
 /// symbols as empty boxes. An empty name stands for the usual font.
 fn font(kind: &str) -> &'static str {

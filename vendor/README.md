@@ -1,0 +1,17 @@
+# Vendored crates
+
+## i-slint-renderer-skia 1.17.1
+
+Slint's renderer from crates.io, changed in `font_cache.rs` and, for the
+`skia-bindings` dependency that needs, in `Cargo.toml`.
+
+Upstream hands every font to Skia through `FontMgr::new_from_data`, which copies
+the whole file, once for every weight of a variable font. The emoji font of
+Windows is more than 12 MB. Here Skia reads the font file that is already mapped
+into memory, and all weights share one typeface.
+
+Licensed under the Slint licenses in `i-slint-renderer-skia/LICENSES`.
+
+To update Slint, copy the new version of the crate here and apply the change to
+`font_cache.rs` again, or drop this folder and the `[patch.crates-io]` entry in
+the root `Cargo.toml` once upstream no longer copies.

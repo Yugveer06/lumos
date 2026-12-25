@@ -29,6 +29,7 @@ jobs:
             code:
               - 'app/**'
               - 'crates/**'
+              - 'vendor/**'
               - '.github/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
