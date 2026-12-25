@@ -244,6 +244,10 @@ fn library(
         })?,
     )?;
     api.set(
+        "lower",
+        lua.create_function(|_, text: String| Ok(text.to_lowercase()))?,
+    )?;
+    api.set(
         "encodeUrl",
         lua.create_function(|_, text: mlua::String| Ok(encoded(&text.to_string_lossy())))?,
     )?;

@@ -143,6 +143,7 @@ Plugins, commands, items and filters use the same names; filters also take an em
 | `lumos.getJson(url, options?)` | The decoded answer; an error if the website reports one |
 | `lumos.fetch(options)` | `{ status, text }` |
 | `lumos.filter(items, query)` | The items that contain every word |
+| `lumos.lower(text)` | In small letters, also for letters such as `Ü`, which `string.lower` leaves alone |
 | `lumos.settings` | The plugin's settings |
 | `lumos.storage.get(key)`, `.set(key, value)` | Remembers values between runs |
 | `lumos.readFile(path)` | The content, or `nil` if there is no such file; an error if it cannot be read |

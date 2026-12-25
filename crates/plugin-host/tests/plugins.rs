@@ -379,3 +379,12 @@ fn results_of_an_earlier_search_do_nothing() {
     assert_eq!(act(&shown[0].id), AfterAction::Close);
     assert_eq!(*bench.did.borrow(), ["copy Paris"]);
 }
+
+#[test]
+fn a_filter_ignores_case_in_every_alphabet() {
+    let bench = Bench::new(
+        "return { search = function(query) return lumos.filter({ { title = 'Über Ärger' }, { title = 'Uber' } }, query) end }",
+        &[],
+    );
+    assert_eq!(bench.search("ärger ÜBER").unwrap(), ["Über Ärger"]);
+}
