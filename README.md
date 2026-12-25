@@ -1,9 +1,9 @@
+![Lumos: apps, files and answers, from the keyboard](.github/images/header.webp)
+
 # Lumos
 
 A fast command palette for Windows. Press a shortcut, type a few letters, and open an app, a file or
 a command without touching the mouse. Written in Rust, without a browser inside.
-
-![Settings in Lumos](.github/images/settings.png)
 
 ## What it does
 
@@ -15,7 +15,9 @@ a command without touching the mouse. Written in Rust, without a browser inside.
 - **Plugins** written in Luau, which can only do what you allow
 - **Themes and three layouts**
 
-![Clipboard history in Lumos](.github/images/clipboard.png)
+![Searching apps and files in Lumos](.github/images/search.webp)
+
+![Asking the calculator for the days in February 2028](.github/images/calculator.webp)
 
 ## Install
 
