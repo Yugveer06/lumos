@@ -301,6 +301,13 @@ pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformErro
     Ok(())
 }
 
+/// Lets the program that is started next take the focus.
+pub fn share_focus() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: Takes a plain number.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 /// Restore a minimized window and give it focus.
 pub fn bring_to_front(handle: RawWindowHandle) {
     use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;

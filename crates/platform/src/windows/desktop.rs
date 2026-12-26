@@ -2,7 +2,7 @@
 
 use super::icon_extractor::ComGuard;
 use super::wide;
-use crate::{PlatformError, SystemAppearance};
+use crate::{BACKGROUND_ARGUMENT, PlatformError, SystemAppearance};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -24,13 +24,21 @@ use windows_sys::core::BOOL;
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "Lumos";
 
-/// The command Windows runs at login: this executable, quoted for spaces.
-fn login_command() -> Result<Vec<u16>, PlatformError> {
+/// This executable, quoted for spaces.
+fn own_command() -> Result<OsString, PlatformError> {
     let program = std::env::current_exe()
         .map_err(|e| PlatformError::Win32Failed(format!("own path unknown: {e}")))?;
     let mut command = OsString::from("\"");
     command.push(program);
     command.push("\"");
+    Ok(command)
+}
+
+/// The command Windows runs at login.
+fn login_command() -> Result<Vec<u16>, PlatformError> {
+    let mut command = own_command()?;
+    command.push(" ");
+    command.push(BACKGROUND_ARGUMENT);
     Ok(wide(command))
 }
 
@@ -107,8 +115,10 @@ pub fn launches_at_login() -> bool {
             &raw mut size,
         )
     };
-    status == ERROR_SUCCESS
-        && login_command().is_ok_and(|command| stored[..size as usize / 2] == command)
+    let stored = &stored[..size as usize / 2];
+    // Versions up to 0.4.1 stored only the executable.
+    let known = [login_command(), own_command().map(wide)];
+    status == ERROR_SUCCESS && known.iter().flatten().any(|command| stored == command)
 }
 
 pub fn set_launch_at_login(enabled: bool) -> Result<(), PlatformError> {

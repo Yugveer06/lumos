@@ -5,6 +5,7 @@ use api::{UpdateState, UpdatesApi};
 use runtime::data_folder;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -14,6 +15,9 @@ use updater::{Channel, UpdateChecker};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Puts the new files in place while Lumos is not running.
 const HELPER: &str = "auto-update-helper.exe";
+
+/// The user wants to go on with the new version, instead of only quitting.
+static RESTARTS: AtomicBool = AtomicBool::new(false);
 
 type Shared = Arc<Mutex<UpdateState>>;
 
@@ -52,6 +56,9 @@ impl UpdatesApi for Updates {
 
     fn install(&self) {
         // The rest happens in `install_on_exit`.
+        RESTARTS.store(true, Ordering::Relaxed);
+        #[cfg(target_os = "windows")]
+        platform::windows::window::share_focus();
         let _ = slint::quit_event_loop();
     }
 }
@@ -120,7 +127,7 @@ fn own_folder() -> Option<PathBuf> {
     program.parent().map(Path::to_path_buf)
 }
 
-/// Call last. The helper waits for this process to end, and starts Lumos again.
+/// Call last. The helper waits for this process to end.
 pub fn install_on_exit() {
     let Some(target) = own_folder() else {
         return;
@@ -130,6 +137,7 @@ pub fn install_on_exit() {
         return;
     }
     println!("[updater] Installing the new version");
+    let restarts = RESTARTS.load(Ordering::Relaxed);
     let started = Command::new(helper)
         .arg("--target-dir")
         .arg(target)
@@ -137,7 +145,7 @@ pub fn install_on_exit() {
         .arg(stage())
         .arg("--parent-pid")
         .arg(std::process::id().to_string())
-        .arg("--launch")
+        .args(restarts.then_some("--launch"))
         .spawn();
     if let Err(e) = started {
         eprintln!("[updater] The helper did not start: {e}");

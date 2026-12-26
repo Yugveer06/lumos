@@ -19,6 +19,9 @@ pub enum AppType {
     Steam,
 }
 
+/// Given to Lumos when it starts at login, so that it does not open.
+pub const BACKGROUND_ARGUMENT: &str = "--background";
+
 /// Starts the id of an entry of the Start Menu; the path of its file follows.
 pub const START_MENU_ID: &str = "win32:";
 

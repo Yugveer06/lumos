@@ -8,6 +8,7 @@ mod grid;
 mod home_row;
 mod hotkeys;
 mod icons;
+mod instance;
 #[cfg(target_os = "windows")]
 mod little_window;
 #[cfg(target_os = "windows")]
@@ -24,6 +25,7 @@ mod updates;
 
 use api::SettingsApi;
 use hotkeys::Hotkeys;
+use instance::Instance;
 use launcher::plugins::calculator::ExchangeRates;
 use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
 use launcher::{HostServices, LauncherCore, PluginSettings};
@@ -63,74 +65,6 @@ struct IconRequest {
     size: i32,
 }
 
-struct SingleInstanceGuard {
-    #[cfg(target_os = "windows")]
-    handle: windows_sys::Win32::Foundation::HANDLE,
-}
-
-impl SingleInstanceGuard {
-    #[cfg(target_os = "windows")]
-    fn acquire() -> Result<Self, String> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Foundation::{
-            CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
-        };
-        use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-
-        let name: Vec<u16> = std::ffi::OsStr::new("Local\\LumosSingleInstanceMutex")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        // SAFETY: Create or open named Windows Mutex for single-instance check.
-        // bInitialOwner = FALSE: ownership is taken via WaitForSingleObject
-        // below, which also distinguishes "another live instance" (WAIT_TIMEOUT)
-        // from "previous owner died" (WAIT_ABANDONED).
-        let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
-        if handle.is_null() {
-            return Err("Failed to create single-instance mutex".into());
-        }
-        // SAFETY: 0 ms wait: either we own the mutex now, or a live
-        // instance does (or an abandoned mutex was handed to us).
-        let wait = unsafe { WaitForSingleObject(handle, 0) };
-        match wait {
-            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self { handle }),
-            WAIT_TIMEOUT => {
-                // SAFETY: Release the mutex handle we never came to own.
-                unsafe {
-                    CloseHandle(handle);
-                }
-                Err("Another instance of Lumos is already running.".into())
-            }
-            _ => {
-                debug_assert!(false, "unexpected WaitForSingleObject status: {wait:#x}");
-                // SAFETY: Release the mutex handle we failed to acquire.
-                unsafe {
-                    CloseHandle(handle);
-                }
-                Err("Failed to acquire single-instance mutex".into())
-            }
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn acquire() -> Self {
-        Self {}
-    }
-}
-
-impl Drop for SingleInstanceGuard {
-    fn drop(&mut self) {
-        #[cfg(target_os = "windows")]
-        if !self.handle.is_null() {
-            use windows_sys::Win32::Foundation::CloseHandle;
-            // SAFETY: Close single-instance mutex handle on exit.
-            unsafe {
-                CloseHandle(self.handle);
-            }
-        }
-    }
-}
-
 /// Lets messages and Ctrl+C work when Lumos is started from a terminal.
 #[cfg(target_os = "windows")]
 fn use_terminal_of_parent() {
@@ -153,16 +87,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the whole window for every change unless told here.
     // SAFETY: No other thread runs yet that could read the environment.
     unsafe { std::env::set_var("SLINT_SKIA_PARTIAL_RENDERING", "1") };
-    #[cfg(target_os = "windows")]
-    let _instance_guard = match SingleInstanceGuard::acquire() {
-        Ok(guard) => guard,
-        Err(err) => {
-            eprintln!("{err}");
-            std::process::exit(0);
+    let opens = !std::env::args_os().any(|argument| argument == platform::BACKGROUND_ARGUMENT);
+    let Some(_instance) = Instance::acquire() else {
+        if opens {
+            instance::request_open();
         }
+        return Ok(());
     };
-    #[cfg(not(target_os = "windows"))]
-    let _instance_guard = SingleInstanceGuard::acquire();
 
     println!("Starting Lumos Command Palette...");
 
@@ -228,7 +159,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         is_visible: is_visible.clone(),
     };
     plugins::prepare(&window, &platform, &is_visible);
-    setup_backdrop_and_handlers(&window, &palette)?;
+    if platform.launches_at_login() {
+        // The entry of an older version does not keep Lumos in the background.
+        let _ = platform.set_launch_at_login(true);
+    }
+    setup_backdrop_and_handlers(&window, &palette, opens)?;
     update_results(&window, &core, "");
     palette::setup_callbacks(&window, &palette);
     let hotkeys = Rc::new(Hotkeys::new(platform, settings, palette));
@@ -414,6 +349,7 @@ fn realize_hidden_window(
 fn setup_backdrop_and_handlers(
     window: &LauncherWindow,
     palette: &Palette,
+    opens: bool,
 ) -> Result<(), slint::EventLoopError> {
     let (platform, is_visible) = (palette.platform.clone(), palette.is_visible.clone());
     window.as_weak().upgrade_in_event_loop(move |window| {
@@ -450,6 +386,9 @@ fn setup_backdrop_and_handlers(
 
         #[cfg(target_os = "windows")]
         connect_native_events(handle, &window, &palette);
+        if opens {
+            palette.show(&window);
+        }
     })
 }
 
@@ -473,6 +412,7 @@ fn connect_native_events(
             });
         })
     };
+    instance::on_open_request(on_event(Palette::show));
     let leave = on_event(Palette::leave);
     let toggle = on_event(Palette::toggle_from_tray);
     let _ = platform::windows::window::setup_focus_loss_handler(handle, leave);
