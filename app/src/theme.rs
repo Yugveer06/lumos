@@ -1,6 +1,6 @@
 //! Applies the chosen theme, and follows Windows where the theme does.
 
-use crate::palette::{self, update_results};
+use crate::palette;
 use crate::skin;
 use crate::{LauncherWindow, LayoutKind, LumosTheme, ProgressSign, SettingsWindow};
 use api::SettingsApi;
@@ -194,21 +194,22 @@ fn follow(palette: &palette::Palette) {
         return;
     }
     let settings = crate::SETTINGS.with_borrow(Clone::clone);
-    if let (Some(window), Some(settings)) = (palette.window.upgrade(), settings) {
-        refresh(&window, settings.as_ref(), palette.platform.as_ref());
-        update_results(&window, &palette.core, &window.get_search_text());
+    if let (Some(window), Some(settings)) = (palette.window.upgrade(), settings)
+        && refresh(&window, settings.as_ref(), palette.platform.as_ref())
+    {
+        palette::update_in_place(&window, &palette.core, false);
     }
 }
 
-/// Brings the launcher up to date.
+/// Brings the launcher up to date. Returns whether anything looks different.
 pub fn refresh(
     window: &LauncherWindow,
     settings: &dyn SettingsApi,
     platform: &dyn PlatformServices,
-) {
+) -> bool {
     let look = look(settings, platform);
     if APPLIED.with_borrow(|applied| applied.as_ref() == Some(&look)) {
-        return;
+        return false;
     }
     set_tokens(&window.global::<LumosTheme>(), &look);
     let window_handle = window.window().window_handle();
@@ -228,6 +229,7 @@ pub fn refresh(
         platform.set_window_clear(handle.as_raw(), is_clear);
         APPLIED.set(Some(look));
     }
+    true
 }
 
 pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn PlatformServices) {

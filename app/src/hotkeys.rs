@@ -250,10 +250,8 @@ impl Hotkeys {
                 let settings = core.settings_of(&plugin.manifest);
                 let declared = plugin.manifest.commands.iter();
                 let made = plugin.provider.user_commands().into_iter();
-                let listed = settings.hotkeys().into_iter().filter(|(id, _)| {
-                    let mut listed = plugin.provider.listed_commands().into_iter();
-                    listed.any(|command| command.id == *id)
-                });
+                let listed = settings.hotkeys().into_iter();
+                let listed = listed.filter(|(id, _)| plugin.provider.listed_command(id).is_some());
                 let listed: Vec<(String, String)> = listed
                     .filter(|(id, _)| settings.is_command_enabled(id))
                     .map(|(id, hotkey)| (hotkey, id))

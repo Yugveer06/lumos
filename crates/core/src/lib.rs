@@ -416,6 +416,11 @@ impl LauncherCore {
     }
 
     pub fn forget_use(&self, id: &str) {
+        if let Some((owner, command_id)) = self.command_behind(id)
+            && let Some(plugin) = self.plugin(&owner.id)
+        {
+            plugin.provider.forget_use(&command_id);
+        }
         self.usage.forget(id);
     }
 
@@ -440,11 +445,19 @@ impl LauncherCore {
         })
     }
 
-    /// What the user chose for single results that are commands: some are turned
-    /// off, others have an alias.
-    fn apply_choices(&self, plugin: &RegisteredPlugin, text: &str, found: &mut Vec<Command>) {
+    /// Respects what the user chose for single results that are commands: some
+    /// are turned off, others have an alias.
+    fn query_plugin(
+        &self,
+        plugin: &RegisteredPlugin,
+        text: &str,
+        max_results: usize,
+    ) -> Vec<Command> {
         let settings = self.settings_of(&plugin.manifest);
         let (disabled, aliases) = (settings.disabled_commands(), settings.aliases());
+        // Those turned off must not take the place of others.
+        let wanted = max_results.saturating_add(disabled.len());
+        let mut found = plugin.provider.query(text, wanted);
         found.retain(|command| !disabled.contains(&command.id));
         let query = text.trim().to_lowercase();
         let named = aliases.iter();
@@ -452,12 +465,13 @@ impl LauncherCore {
             !query.is_empty() && alias.to_lowercase() == query && !disabled.contains(id)
         });
         for (id, _) in named {
-            let listed = plugin.provider.listed_commands().into_iter();
-            if let Some(command) = listed.into_iter().find(|command| command.id == *id) {
+            if let Some(command) = plugin.provider.listed_command(id) {
                 found.retain(|other| other.id != *id);
                 found.insert(0, command);
             }
         }
+        found.truncate(max_results);
+        found
     }
 
     fn find(&self, scope: Scope, text: &str, max_results: usize) -> Vec<Command> {
@@ -475,8 +489,7 @@ impl LauncherCore {
             if !self.is_enabled(&plugin.manifest.id) || !scope.includes(&plugin.manifest.id) {
                 continue;
             }
-            let mut found = plugin.provider.query(text, remaining);
-            self.apply_choices(plugin, text, &mut found);
+            let found = self.query_plugin(plugin, text, remaining);
             let ids = found.iter().map(|command| command.id.clone());
             sources.extend(ids.map(|id| (id, plugin.manifest.id.clone())));
             commands.extend(found);
@@ -809,16 +822,15 @@ impl LauncherCore {
             self.root_command(item_id)?;
             return Some((owner, id.to_string()));
         }
-        let mut listed = self.listed_commands(&owner.id).into_iter();
-        listed.find(|command| command.id == item_id)?;
+        self.plugin(&owner.id)?.provider.listed_command(item_id)?;
         Some((owner, item_id.to_string()))
     }
 
     /// The id that a command of a plugin has among all results.
     #[must_use]
     pub fn item_id(&self, plugin_id: &str, command_id: &str) -> String {
-        let listed = self.listed_commands(plugin_id);
-        if listed.iter().any(|command| command.id == command_id) {
+        let plugin = self.plugin(plugin_id);
+        if plugin.is_some_and(|plugin| plugin.provider.listed_command(command_id).is_some()) {
             command_id.to_string()
         } else {
             format!("{plugin_id}/{command_id}")
@@ -1153,6 +1165,7 @@ mod tests {
     use api::UpdateState;
     use serde_json::json;
     use std::cell::RefCell;
+    use std::sync::Mutex;
 
     #[derive(Default)]
     struct MockWindows(RefCell<Vec<u64>>);
@@ -1209,7 +1222,7 @@ mod tests {
 
     fn services() -> HostServices {
         HostServices {
-            applications: Rc::new(MockApps),
+            applications: Rc::new(MockApps::default()),
             file_search: Rc::new(MockFiles),
             windows: Rc::new(MockWindows::default()),
             browser: Rc::new(MemoryBrowser::default()),
@@ -1457,9 +1470,13 @@ mod tests {
         fn search_apps(&self, _: &str, _: usize) -> Result<Vec<api::AppInfo>, ApiError> {
             Ok(Vec::new())
         }
+        fn app(&self, _: &str) -> Option<api::AppInfo> {
+            None
+        }
         fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
             Err(ApiError::ItemNotFound(app_id.to_string()))
         }
+        fn forget_app_usage(&self, _: &str) {}
     }
 
     #[test]
@@ -1629,6 +1646,37 @@ mod tests {
     }
 
     #[test]
+    fn applications_that_are_off_leave_no_gap() {
+        let core = core();
+        let apps = core.settings_of(core.manifest("lumos.applications").unwrap());
+        apps.set_command_enabled("app-0", false);
+        assert_eq!(titles(&core.query_in(Scope::Apps, "app 0", 1)), ["App 1"]);
+        let two = core.query_in(Scope::Apps, "app 0", 2);
+        assert_eq!(titles(&two), ["App 1", "App 2"]);
+        apps.set_alias("app-3", "app 0");
+        let two = core.query_in(Scope::Apps, "app 0", 2);
+        assert_eq!(titles(&two), ["App 3", "App 1"]);
+    }
+
+    #[test]
+    fn forgetting_an_application_resets_its_ranking_too() {
+        let forgotten = Arc::<Mutex<Vec<String>>>::default();
+        let core = LauncherCore::new(HostServices {
+            applications: Rc::new(MockApps {
+                forgotten: forgotten.clone(),
+            }),
+            ..services()
+        });
+        core.query("app 0", 20);
+        core.record_use("app-3");
+        core.record_use("app-4");
+        core.forget_use("app-3");
+        assert_eq!(*forgotten.lock().unwrap(), ["app-3"]);
+        assert!(core.usage_facts("app-3").is_empty());
+        assert!(!core.usage_facts("app-4").is_empty());
+    }
+
+    #[test]
     fn results_of_plugins_that_are_off_are_not_offered_again() {
         let core = core();
         for (text, id) in [("google rust", "C:\\google rust.txt"), ("app 0", "app-3")] {
@@ -1696,7 +1744,10 @@ mod tests {
         );
     }
 
-    struct MockApps;
+    #[derive(Default)]
+    struct MockApps {
+        forgotten: Arc<Mutex<Vec<String>>>,
+    }
     impl ApplicationsApi for MockApps {
         fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
             self.search_apps("only-apps", 10)
@@ -1720,8 +1771,15 @@ mod tests {
             }
             Ok(Vec::new())
         }
+        fn app(&self, app_id: &str) -> Option<api::AppInfo> {
+            let apps = self.list_apps().unwrap_or_default();
+            apps.into_iter().find(|app| app.id == app_id)
+        }
         fn launch_app(&self, _app_id: &str) -> Result<(), ApiError> {
             Ok(())
+        }
+        fn forget_app_usage(&self, app_id: &str) {
+            self.forgotten.lock().unwrap().push(app_id.to_string());
         }
     }
 

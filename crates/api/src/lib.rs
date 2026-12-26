@@ -66,8 +66,11 @@ pub struct Command {
 /// one surface, no bypassing.
 pub trait ApplicationsApi: Send {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError>;
+    fn app(&self, app_id: &str) -> Option<AppInfo>;
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError>;
     fn launch_app(&self, app_id: &str) -> Result<(), ApiError>;
+    /// Ranks it as if it was never launched.
+    fn forget_app_usage(&self, app_id: &str);
 }
 
 /// Indexed-file search surface. Implemented by the runtime over the
@@ -156,6 +159,16 @@ pub trait CommandProvider {
     fn listed_commands(&self) -> Vec<Command> {
         Vec::new()
     }
+
+    /// One of [`Self::listed_commands`]. Asked for each result that gets
+    /// selected, so long lists should look it up.
+    fn listed_command(&self, command_id: &str) -> Option<Command> {
+        let mut listed = self.listed_commands().into_iter();
+        listed.find(|command| command.id == command_id)
+    }
+
+    /// The user wants a command ranked as if it was never used.
+    fn forget_use(&self, _command_id: &str) {}
 
     /// Whether a user command needs words typed after its title.
     fn takes_query(&self, _command_id: &str) -> bool {

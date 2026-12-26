@@ -62,6 +62,14 @@ impl api::CommandProvider for ApplicationsPlugin {
         apps.into_iter().map(command).collect()
     }
 
+    fn listed_command(&self, command_id: &str) -> Option<Command> {
+        self.runtime.app(command_id).map(command)
+    }
+
+    fn forget_use(&self, command_id: &str) {
+        self.runtime.forget_app_usage(command_id);
+    }
+
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
         self.runtime.launch_app(command_id)
     }

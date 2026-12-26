@@ -379,7 +379,7 @@ fn show_results(window: &LauncherWindow, core: &Core, mut items: Vec<ResultItem>
 /// Searches again. The same result stays selected, or its place if it is gone.
 /// `is_new` is for results that were awaited: the first row, which nobody
 /// chose, then only said that a search is on.
-fn update_in_place(window: &LauncherWindow, core: &Core, is_new: bool) {
+pub fn update_in_place(window: &LauncherWindow, core: &Core, is_new: bool) {
     if page::is_form_open() {
         return;
     }

@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// Unique per thread is enough, and every shortcut has its own.
 const HOTKEY_ID: i32 = 1;
 
-const NAMED: [(u16, &str); 31] = [
+const NAMED: [(u16, &str); 32] = [
     (VK_SPACE, "Space"),
     (VK_TAB, "Tab"),
     (VK_ESCAPE, "Esc"),
@@ -55,9 +55,10 @@ const NAMED: [(u16, &str); 31] = [
     (VK_ADD, "NumPlus"),
     (VK_SUBTRACT, "NumMinus"),
     (VK_DIVIDE, "NumDivide"),
+    (VK_DECIMAL, "NumDecimal"),
 ];
 /// What is on these depends on the keyboard layout.
-const SYMBOL_KEYS: [u16; 14] = [
+const SYMBOL_KEYS: [u16; 13] = [
     VK_OEM_1,
     VK_OEM_PLUS,
     VK_OEM_COMMA,
@@ -71,7 +72,6 @@ const SYMBOL_KEYS: [u16; 14] = [
     VK_OEM_7,
     VK_OEM_8,
     VK_OEM_102,
-    VK_DECIMAL,
 ];
 
 /// A shortcut that works until this is dropped.
@@ -298,11 +298,14 @@ fn key_name(code: u16) -> Option<String> {
         return Some(format!("F{}", code - VK_F1 + 1));
     }
     if SYMBOL_KEYS.contains(&code) {
-        return symbol(code).map(|symbol| match symbol {
-            // Between the names of a shortcut.
-            '+' => "Plus".to_string(),
-            symbol => symbol.to_string(),
-        });
+        return Some(
+            match symbol(code).filter(|found| is_only_on(*found, code)) {
+                // Between the names of a shortcut.
+                Some('+') => "Plus".to_string(),
+                Some(symbol) => symbol.to_string(),
+                None => format!("Key{code}"),
+            },
+        );
     }
     let character = char::from(u8::try_from(code).ok()?);
     let is_plain = character.is_ascii_uppercase() || character.is_ascii_digit();
@@ -334,6 +337,13 @@ fn key_code(name: &str) -> Option<u16> {
     }
     let mut symbols = SYMBOL_KEYS.into_iter();
     symbols.find(|code| key_name(*code).is_some_and(|known| is(&known)))
+}
+
+/// Some layouts have the same symbol on two keys, such as `\` on the one beside
+/// the left Shift; the first then has the name.
+fn is_only_on(found: char, code: u16) -> bool {
+    let mut earlier = SYMBOL_KEYS.into_iter().take_while(|other| *other != code);
+    !found.is_ascii_alphanumeric() && !earlier.any(|other| symbol(other) == Some(found))
 }
 
 /// What the keyboard layout of the user has on this key.
@@ -392,12 +402,9 @@ mod tests {
         ] {
             assert_eq!(name(parse(text).unwrap()).as_deref(), Some(text));
         }
-        for code in SYMBOL_KEYS {
-            let Some(name) = key_name(code) else {
-                continue;
-            };
-            let found = parse(&format!("Win+{name}")).unwrap().key;
-            assert_eq!(key_name(found), Some(name));
+        for code in SYMBOL_KEYS.into_iter().chain(NAMED.map(|(code, _)| code)) {
+            let name = key_name(code).unwrap();
+            assert_eq!(parse(&format!("Win+{name}")).unwrap().key, code, "{name}");
         }
         for text in ["Ctrl", "Ctrl+Alt", "Alt+F25", "Alt+F0", "Alt+€", ""] {
             assert!(parse(text).is_err(), "{text}");

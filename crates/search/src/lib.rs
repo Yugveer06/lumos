@@ -94,6 +94,12 @@ impl SearchEngine {
         }
     }
 
+    pub fn forget_item_usage(&mut self, item_id: &str) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
+            item.usage_count = 0;
+        }
+    }
+
     pub fn search(&mut self, query: &str, max_results: usize) -> Vec<SearchResult> {
         let query_trimmed = query.trim();
         if query_trimmed.is_empty() {
@@ -364,6 +370,18 @@ mod tests {
         assert_eq!(results[0].item.id, last);
         assert_eq!(results[0].item.usage_count, 1);
         assert_eq!(results[1].item.usage_count, 0);
+    }
+
+    #[test]
+    fn forgotten_usage_lifts_only_the_others() {
+        let mut engine = SearchEngine::new();
+        engine.set_items(["1", "2", "3"].map(|id| entry(id, &format!("Report {id}"), "")));
+        for id in ["2", "3", "3"] {
+            engine.record_item_usage(id);
+        }
+        assert_eq!(ids(&engine.search("report", 10)), ["3", "2", "1"]);
+        engine.forget_item_usage("3");
+        assert_eq!(ids(&engine.search("report", 10)), ["2", "1", "3"]);
     }
 
     #[test]

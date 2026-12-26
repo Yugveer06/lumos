@@ -574,6 +574,8 @@ fn apply_controls(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, win
     }));
     let Some(menu) = &skin.menu else {
         target.set_menu_row_height(0.0);
+        target.set_menu_least_height(0.0);
+        target.set_menu_frame(Part::default());
         target.set_menu_is_placed(false);
         return;
     };

@@ -357,7 +357,7 @@ pub fn run(palette: &Palette, window: &LauncherWindow, id: &str, item_id: Option
 
 fn about_plugin(palette: &Palette, window: &LauncherWindow, id: &str) {
     let core = palette.core.borrow();
-    let plugin = current_page().and_then(|view| core.manifest(view.plugin_id()).cloned());
+    let plugin = plugin_here(&core, window).cloned();
     drop(core);
     let Some(plugin) = plugin else {
         return;
