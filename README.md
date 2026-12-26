@@ -20,6 +20,7 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 - **Clipboard history** for text, links, images, files and colors
 - **Snippets and quicklinks**, and web searches
 - **Emoji and symbols**
+- **System commands** such as `lock screen`, `volume 40` and `empty recycle bin`, which asks first
 - **Plugins** written in Luau, which can only do what you allow
 - **Themes and three layouts**, and every key within reach of the home row
 
