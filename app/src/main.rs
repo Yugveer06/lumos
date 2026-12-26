@@ -8,6 +8,7 @@ mod grid;
 mod home_row;
 mod hotkeys;
 mod icons;
+#[cfg(target_os = "windows")]
 mod instance;
 #[cfg(target_os = "windows")]
 mod little_window;
@@ -25,7 +26,6 @@ mod updates;
 
 use api::SettingsApi;
 use hotkeys::Hotkeys;
-use instance::Instance;
 use launcher::plugins::calculator::ExchangeRates;
 use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
 use launcher::{HostServices, LauncherCore, PluginSettings};
@@ -88,7 +88,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: No other thread runs yet that could read the environment.
     unsafe { std::env::set_var("SLINT_SKIA_PARTIAL_RENDERING", "1") };
     let opens = !std::env::args_os().any(|argument| argument == platform::BACKGROUND_ARGUMENT);
-    let Some(_instance) = Instance::acquire() else {
+    #[cfg(target_os = "windows")]
+    let Some(_instance) = instance::Instance::acquire() else {
         if opens {
             instance::request_open();
         }
