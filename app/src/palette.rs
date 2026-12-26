@@ -460,17 +460,37 @@ fn result_item(command: Command, page: Option<&ListView>, query: &str) -> Result
 }
 
 /// `title` around the first place where it contains `query`, in lower case.
+/// Spaces make no difference.
 pub fn split_at_match<'a>(title: &'a str, query: &str) -> (&'a str, &'a str, &'a str) {
-    let found = title.char_indices().find_map(|(start, _)| {
-        let end = start + query.len();
-        let part = title.get(start..end)?;
-        let is_match = part.chars().flat_map(char::to_lowercase).eq(query.chars());
-        is_match.then_some((start, end))
+    let found = title.char_indices().find_map(|(start, first)| {
+        let length = matching_length(&title[start..], query).filter(|_| !first.is_whitespace())?;
+        Some((start, start + length))
     });
     match found {
         Some((start, end)) if start < end => (&title[..start], &title[start..end], &title[end..]),
         _ => (title, "", ""),
     }
+}
+
+/// How many bytes at the start of `text` are the letters of `query`.
+fn matching_length(text: &str, query: &str) -> Option<usize> {
+    let mut wanted = query
+        .chars()
+        .filter(|letter| !letter.is_whitespace())
+        .peekable();
+    for (position, letter) in text.char_indices() {
+        if wanted.peek().is_none() {
+            return Some(position);
+        }
+        let is_wanted = letter.is_whitespace()
+            || letter
+                .to_lowercase()
+                .all(|letter| wanted.next() == Some(letter));
+        if !is_wanted {
+            return None;
+        }
+    }
+    wanted.peek().is_none().then_some(text.len())
 }
 
 fn has_own_icon(command: &Command) -> bool {
@@ -1600,6 +1620,10 @@ mod tests {
             ("Zed", "x", ("Zed", "", "")),
             ("Zed", "", ("Zed", "", "")),
             ("İstanbul", "i", ("İstanbul", "", "")),
+            ("Shut Down", "shutdown", ("", "Shut Down", "")),
+            ("Shut Down", "shutd", ("", "Shut D", "own")),
+            ("Shut Down", "shut", ("", "Shut", " Down")),
+            ("A Shut Down", "shut down", ("A ", "Shut Down", "")),
         ] {
             assert_eq!(split_at_match(title, query), parts, "{title} {query}");
         }

@@ -36,6 +36,7 @@ id = "forecast"               # the function in main.luau
 title = "Weather Forecast"    # what people type to find it
 mode = "ListView"
 keyword = "weather"           # "weather berlin" searches it from anywhere
+other_names = ["Temperature"]  # what else people may type to find it
 
 [[settings.fields]]
 key = "unit"                  # lumos.settings.unit

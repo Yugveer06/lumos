@@ -450,7 +450,12 @@ impl State {
                 _ => place,
             };
             let icon = own_icon(&row.target);
-            items.push(item(place, icon, &row.view, "Lumos", true));
+            let mut item = item(place, icon, &row.view, "Lumos", true);
+            if row.target == Target::CheckForUpdates {
+                // What the row says changes while the user looks at it.
+                item.description = "Look for a newer version of Lumos".to_string();
+            }
+            items.push(item);
         }
         let core = self.host.core.borrow();
         let plugins = core.registry().plugins().iter();
@@ -903,15 +908,17 @@ impl State {
             self.window.set_pane_icon(item.icon.as_str().into());
         }
         if let Some(row) = rows.iter_mut().find(|row| row.view.is_alone) {
-            row.view.description = SharedString::default();
+            let description = std::mem::take(&mut row.view.description);
             row.view.title = match row.view.kind {
-                SettingKind::Hotkey => "Shortcut",
-                SettingKind::List => "Add",
-                SettingKind::Text if matches!(row.target, Target::CommandAlias(_)) => "Alias",
-                SettingKind::Text => "Value",
-                _ => "",
-            }
-            .into();
+                SettingKind::Hotkey => "Shortcut".into(),
+                SettingKind::List => "Add".into(),
+                SettingKind::Text if matches!(row.target, Target::CommandAlias(_)) => {
+                    "Alias".into()
+                }
+                SettingKind::Text => "Value".into(),
+                _ if row.target == Target::CheckForUpdates => description,
+                _ => SharedString::default(),
+            };
         }
         let switch = self.switched_on();
         self.window.set_pane_has_switch(switch.is_some());
@@ -1702,9 +1709,17 @@ fn belongs_to(item: &Item, page: &str) -> bool {
     item.place.page == page || (page == LUMOS && item.place.page == SPACE_KEYS)
 }
 
+/// A name can be found by any part of it, everything else only by the start of
+/// its words: nobody who types `test` looks for `latest`.
 fn matches(item: &Item, search: &str) -> bool {
-    let text = format!("{} {} {}", item.title, item.owner, item.description).to_lowercase();
-    search.split_whitespace().all(|word| text.contains(word))
+    let name = item.title.to_lowercase();
+    let text = format!("{} {}", item.owner, item.description).to_lowercase();
+    let starts_word = |(position, _): (usize, &str)| {
+        let before = text[..position].chars().next_back();
+        !before.is_some_and(char::is_alphanumeric)
+    };
+    let mut words = search.split_whitespace();
+    words.all(|word| name.contains(word) || text.match_indices(word).any(starts_word))
 }
 
 /// Names count more than what is said about a setting.
@@ -1791,7 +1806,9 @@ mod tests {
         for search in ["", "history", "clip size", "oldest clip"] {
             assert!(matches(&size, search), "{search}");
         }
-        assert!(!matches(&size, "size folders"));
+        for search in ["size folders", "ldest", "board"] {
+            assert!(!matches(&size, search), "{search}");
+        }
         let ranks = ["history", "size", "oldest"].map(|search| rank(&size, search));
         assert_eq!(ranks, [0, 1, 2]);
     }

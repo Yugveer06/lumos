@@ -34,6 +34,7 @@ impl Bench {
         let command = |id: &str, mode| CommandManifest {
             id: id.into(),
             title: id.into(),
+            other_names: Vec::new(),
             description: None,
             mode,
             icon: None,

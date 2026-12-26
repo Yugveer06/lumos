@@ -615,7 +615,7 @@ impl LauncherCore {
                     icon: Some(plugin.manifest.icon_name(Some(&command.id)).to_string()),
                     ..Command::default()
                 };
-                Some((result, activation, false))
+                Some((result, activation, Some(command.other_names.clone())))
             });
             let made = plugin.provider.user_commands().into_iter().map(|command| {
                 let activation = if plugin.provider.takes_query(&command.id) {
@@ -623,15 +623,16 @@ impl LauncherCore {
                 } else {
                     Activation::Run
                 };
-                (command, activation, true)
+                (command, activation, None)
             });
             let commands: Vec<RootCommand> = declared
                 .chain(made)
                 .filter(|(command, ..)| settings.is_command_enabled(&command.id))
-                .map(|(command, activation, is_made_by_user)| RootCommand {
+                .map(|(command, activation, other_names)| RootCommand {
                     alias: settings.alias(&command.id),
                     activation,
-                    is_made_by_user,
+                    is_made_by_user: other_names.is_none(),
+                    other_names: other_names.unwrap_or_default(),
                     result: Command {
                         id: format!("{}/{}", plugin.manifest.id, command.id),
                         ..command
@@ -927,6 +928,7 @@ struct RootCommand {
     result: Command,
     activation: Activation,
     alias: String,
+    other_names: Vec<String>,
     is_made_by_user: bool,
 }
 
@@ -939,24 +941,47 @@ enum CommandMatch {
 
 /// `query` is in small letters.
 fn command_match(command: &RootCommand, query: &str) -> Option<CommandMatch> {
-    let title = command.result.title.to_lowercase();
     if query.is_empty() {
         return None;
     }
-    if title == query || command.alias.to_lowercase() == query {
+    if command.alias.to_lowercase() == query {
         return Some(CommandMatch::Full);
     }
-    if title.starts_with(query) {
-        return Some(if command.is_made_by_user {
-            CommandMatch::Start
-        } else {
-            CommandMatch::Full
-        });
+    let title = command.result.title.to_lowercase();
+    let other_names = command.other_names.iter().map(|name| name.to_lowercase());
+    let names: Vec<String> = std::iter::once(title).chain(other_names).collect();
+    let letters = without_spaces(query);
+    let mut best = None;
+    for (index, name) in names.iter().enumerate() {
+        let name = without_spaces(name);
+        if name == letters {
+            return Some(CommandMatch::Full);
+        }
+        if name.starts_with(&letters) {
+            let is_shown = index == 0 && !command.is_made_by_user;
+            best = Some(match best {
+                Some(CommandMatch::Full) => CommandMatch::Full,
+                _ if is_shown => CommandMatch::Full,
+                _ => CommandMatch::Start,
+            });
+        }
     }
-    query
-        .split_whitespace()
-        .all(|word| title.split_whitespace().any(|part| part.starts_with(word)))
-        .then_some(CommandMatch::Partial)
+    best.or_else(|| {
+        // Nobody can see why a word inside of another name would match.
+        let mut words = query.split_whitespace();
+        words
+            .all(|word| {
+                names[0]
+                    .split_whitespace()
+                    .any(|part| part.starts_with(word))
+            })
+            .then_some(CommandMatch::Partial)
+    })
+}
+
+/// Many people write `shutdown` for `Shut Down`.
+fn without_spaces(text: &str) -> String {
+    text.split_whitespace().collect()
 }
 
 fn starts_with(title: &str, query: &str) -> bool {
@@ -1701,5 +1726,31 @@ mod tests {
         let after = core.run_next(&item.id, session).unwrap();
         assert_eq!(after, AfterAction::Close);
         assert_eq!(*updates.did.borrow(), ["check", "check", "install"]);
+    }
+
+    #[test]
+    fn commands_are_found_by_what_people_call_them() {
+        let core = core();
+        for (text, title) in [
+            ("shutdown", "Shut Down"),
+            ("shutd", "Shut Down"),
+            ("shut down", "Shut Down"),
+            ("lockscreen", "Lock Screen"),
+            ("reboot", "Restart"),
+            ("sign out", "Log Out"),
+            ("logoff", "Log Out"),
+            ("empty trash", "Empty Recycle Bin"),
+            ("exit lumos", "Quit Lumos"),
+        ] {
+            assert_eq!(core.query(text, 10)[0].title, title, "{text}");
+        }
+        for text in ["hutdown", "shutdownx", "eboot"] {
+            let found = core.query(text, 10);
+            let titles = titles(&found);
+            assert!(
+                !titles.contains(&"Shut Down") && !titles.contains(&"Restart"),
+                "{text}"
+            );
+        }
     }
 }

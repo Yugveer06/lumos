@@ -69,6 +69,9 @@ pub struct PluginManifest {
 pub struct CommandManifest {
     pub id: String,
     pub title: String,
+    /// What else people may call it. Only the search knows them.
+    #[serde(default)]
+    pub other_names: Vec<String>,
     pub description: Option<String>,
     pub mode: CommandMode,
     pub icon: Option<IconSource>,
