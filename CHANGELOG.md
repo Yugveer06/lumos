@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.1 - 2026-12-26
+
+- Added a speed test plugin, to copy from the `plugins` folder ([#10](https://github.com/Yugveer06/lumos/pull/10))
+- Added a way for plugins to measure the speed of a connection ([#10](https://github.com/Yugveer06/lumos/pull/10))
+- Improved the lists of plugins, which show at once what an action changed ([#10](https://github.com/Yugveer06/lumos/pull/10))
+
 ## 0.4.0 - 2026-12-26
 
 - Added updates as the first result once one is ready: Enter installs it and restarts Lumos
