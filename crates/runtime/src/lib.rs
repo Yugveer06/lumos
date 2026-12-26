@@ -15,7 +15,7 @@ use api::{
     FileSearchApi, LauncherSystemApi, SystemAction, WindowInfo, WindowsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
-pub use config::{SettingsFile, theme};
+pub use config::{SettingsFile, skin, theme};
 pub use indexer::CrawlScope;
 use indexer::{AppCache, FileIndexer};
 use platform::image::RgbaImage;

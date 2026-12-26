@@ -1,0 +1,152 @@
+name = "Block"
+progress = "number"
+window_corners = "square"
+radius = 0
+row_height = 34
+font_size = 14
+font = "Geist"
+heading_font = "Geist"
+code_font = "Geist Mono"
+
+[light]
+accent = "#ff5c39"
+background = "#ffffff"
+layer = "#fff3b0"
+raised = "#ffe45c"
+line = "#000000"
+text = "#000000"
+text_secondary = "#2b2b2b"
+text_muted = "#4d4d4d"
+selection = "#ffd400"
+selection_edge = ["#000000"]
+menu = "#ffffff"
+error = "#c1121f"
+
+[skin]
+width = 708
+height = 438
+is_clear = true
+page = { x = 3, y = 65, width = -11, height = -11 }
+parts = [
+  { x = 8, y = 8, background = "text" },
+  { width = 700, height = 430, background = "background", border = "text", thickness = 3 },
+  { x = 3, y = 3, width = 694, height = 59, background = "selection" },
+  { y = 62, width = 700, height = 3, background = "text" },
+  { show = "handle", width = 700, height = 12 },
+  { show = "filter", x = 540, y = 16, width = 142, height = 32, align = "center", letters = "large", size = 12, weight = 800, background = "background", border = "text", thickness = 3 },
+  # the poster of the selected result
+  { when = "list", x = 3, y = 65, width = 146, height = 146, background = "accent" },
+  { when = "list", x = 149, y = 65, width = 3, height = 146, background = "text" },
+  { when = "list", y = 211, width = 700, height = 3, background = "text" },
+  { show = "icon", when = "not-selected", is_symbol = true, x = 31, y = 93, width = 90, height = 90 },
+  { show = "preview", when = "selected", x = 3, y = 65, width = 146, height = 146, padding = 10, size = 11, font = "Geist Mono" },
+  { show = "title", x = 170, y = 78, width = 510, height = 40, size = 32, weight = 900, spacing = -1.4, enter = "left" },
+  { show = "subtitle", x = 171, y = 117, width = 510, height = 22, weight = 600 },
+]
+
+[skin.search]
+x = 20
+y = 12
+width = 500
+height = 40
+size = 25
+weight = 800
+spacing = -0.8
+
+[skin.results]
+x = 3
+y = 214
+width = 694
+height = 213
+row_height = 53
+hides_scrollbar = true
+columns = 2
+parts = [
+  { when = "hovered", background = "layer" },
+  { when = "selected", background = "selection" },
+  { show = "icon", is_symbol = true, x = 16, y = 13, width = 24, height = 24 },
+  { show = "title", x = 53, width = -16, height = 50, size = 15, weight = 600 },
+  { show = "progress", x = -96, width = 82, height = 50, size = 12, weight = 600, align = "right" },
+  { y = -3, height = 3, background = "text" },
+  { x = -3, width = 3, background = "text" },
+]
+
+[skin.actions]
+x = 170
+y = 158
+width = 515
+height = 38
+gap = 8
+text = "{title}"
+first = { height = 36, padding = 15, size = 13, weight = 800, letters = "large", background = "text", color = "background", border = "text", thickness = 3 }
+other = { height = 36, padding = 15, size = 13, weight = 800, letters = "large", background = "background", border = "text", thickness = 3, hover_background = "selection" }
+
+[skin.motion]
+time = 200
+distance = 18
+ease = "fluid"
+glide = 150
+stretch = 0.2
+
+[skin.menu]
+x = 300
+y = 92
+width = 380
+row_height = 40
+head = 48
+padding = 3
+frame = { background = "background", border = "text", thickness = 3, shadow = "text", shadow_x = 7, shadow_y = 7, enter = "rise" }
+search = { x = 16, y = 5, width = -16, height = 40, size = 18, weight = 800 }
+parts = [
+  { when = "selected", background = "selection" },
+  { height = 3, background = "text" },
+  { show = "title", x = 16, y = 3, width = -160, weight = 700 },
+  { show = "keys", x = -172, y = 3, width = 160, align = "right" },
+  { show = "check", when = "not-selected", x = -30, width = 18 },
+  { show = "check", when = "selected", x = -30, width = 18, color = "text" },
+]
+
+[skin.key]
+x = 4
+width = 24
+height = 23
+padding = 6
+size = 11
+weight = 800
+letters = "large"
+background = "background"
+border = "text"
+thickness = 2
+
+[skin.button]
+height = 34
+padding = 14
+background = "background"
+border = "text"
+thickness = 3
+
+[skin.first_button]
+height = 34
+background = "selection"
+border = "text"
+thickness = 3
+
+[skin.field]
+background = "background"
+border = "text"
+thickness = 3
+
+[skin.focused_field]
+background = "layer"
+border = "text"
+thickness = 3
+
+[skin.tile]
+background = "background"
+border = "text"
+thickness = 2
+
+[skin.selected_tile]
+background = "selection"
+border = "text"
+thickness = 4

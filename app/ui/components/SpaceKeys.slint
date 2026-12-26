@@ -3,37 +3,54 @@ import { LumosTheme } from "../tokens.slint";
 import { Caption, Keys, MenuSurface } from "Controls.slint";
 import { KindIcon } from "Icons.slint";
 import { Action } from "Results.slint";
+import { Skin, PartWhen } from "Paint.slint";
+import { PartView } from "Skin.slint";
 
 export component SpaceKeys inherits MenuSurface {
     in property <[Action]> targets;
     callback chosen(string);
 
-    property <int> columns: root.targets.length > 9 ? 2 : 1;
+    // How high it can be.
+    in property <length> room;
+    property <length> inset: root.is-own ? root.is-covering ? Skin.menu-padding : max(6px, Skin.menu-padding) : 6px;
+    property <int> columns: root.targets.length > 9 ? max(2, ceil(root.targets.length / max(1, floor((root.room - 26px - root.inset) / root.row-height)))) : 1;
     property <int> rows: ceil(root.targets.length / root.columns);
-    property <length> column-width: 236px;
-    property <length> row-height: 28px;
+    property <length> column-width: root.is-own ? Skin.narrow-menu-width : 236px;
+    property <length> row-height: root.is-own ? Skin.menu-row-height : 28px;
 
     appears-in: LumosTheme.quick;
-    width: root.columns * root.column-width + 12px;
-    height: root.rows * root.row-height + 32px;
+    // A menu that covers the results does so here as well.
+    property <bool> is-covering: root.is-own && Skin.menu-least-height > 0px;
+    width: max(root.is-covering ? Skin.menu-width : 0px, root.columns * root.column-width + 2 * root.inset);
+    height: max(root.is-covering ? Skin.menu-least-height : 0px, root.rows * root.row-height + 26px + root.inset);
 
     Caption {
-        x: 14px;
+        x: root.is-covering ? 0px : root.inset + 8px;
         y: 0px;
         text: "Go to";
         color: LumosTheme.text-muted;
     }
 
     for target[index] in root.targets: Rectangle {
-        x: 6px + floor(index / root.rows) * root.column-width;
+        x: root.inset + floor(index / root.rows) * root.column-width;
         y: 26px + mod(index, root.rows) * root.row-height;
         width: root.column-width;
         height: root.row-height;
         border-radius: LumosTheme.radius;
-        background: touch.has-hover ? LumosTheme.selection : transparent;
+        background: !root.is-own && touch.has-hover ? LumosTheme.selection : transparent;
         animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
-        HorizontalLayout {
+        for part in root.is-own ? Skin.narrow-menu-parts : []: Rectangle {
+            width: 100%;
+            height: 100%;
+            if part.when == PartWhen.always || (part.when == PartWhen.selected) == touch.has-hover: PartView {
+                part: part;
+                keys: target.keys;
+                short: target.short;
+                item: { title: target.title, icon-name: target.icon-name };
+            }
+        }
+        if !root.is-own: HorizontalLayout {
             padding-left: 8px;
             padding-right: 8px;
             spacing: 10px;

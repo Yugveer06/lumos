@@ -1,6 +1,7 @@
 //! Small parts that every screen is made of.
 import { LumosTheme } from "../tokens.slint";
 import { Progress } from "Progress.slint";
+import { Skin, PartEnter, Painted, Touched, Words } from "Paint.slint";
 
 // Lets a scrolling page keep what has the focus in view.
 export global FocusKeeper {
@@ -121,9 +122,30 @@ export component Keys inherits HorizontalLayout {
     in property <[string]> keys;
     // On a button that is filled with the accent colour.
     in property <bool> on-accent: false;
-    spacing: 3px;
+    spacing: Skin.key.is-set ? Skin.key.x : 3px;
 
-    for key in root.keys: VerticalLayout {
+    pure function written(key: string) -> string {
+        let short = !Skin.key.is-symbol ? key : key == "Enter" ? "↵" : key == "Shift" ? "⇧" : key;
+        return Skin.key.letters < 0 ? short.to-lowercase() : Skin.key.letters > 0 ? short.to-uppercase() : short;
+    }
+
+    if Skin.key.is-set: HorizontalLayout {
+        spacing: root.spacing;
+        for key in root.keys: VerticalLayout {
+            alignment: center;
+            Painted {
+                width: max(cap.preferred-width + 2 * Skin.key.padding, Skin.key.width);
+                height: Skin.key.height;
+                part: Skin.key;
+                cap := Words {
+                    part: Skin.key;
+                    horizontal-alignment: center;
+                    text: root.written(key);
+                }
+            }
+        }
+    }
+    for key in Skin.key.is-set ? [] : root.keys: VerticalLayout {
         alignment: center;
         Rectangle {
             width: max(label.preferred-width + 10px, 18px);
@@ -143,46 +165,74 @@ export component Keys inherits HorizontalLayout {
 }
 
 // What a key does, which clicking the text does as well.
-export component Hint inherits HorizontalLayout {
+export component Hint inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;
     // It goes on right now, and `part` says how far it is.
     in property <bool> is-running;
     in property <float> part;
     callback clicked();
-    spacing: 7px;
-    Text {
-        text: root.text;
-        font-size: LumosTheme.small;
-        color: LumosTheme.text-secondary;
-        vertical-alignment: center;
-        TouchArea { clicked => { root.clicked(); } }
+    horizontal-stretch: 0;
+    width: content.preferred-width;
+    Touched {
+        height: min(parent.height, 24px);
+        border-radius: LumosTheme.radius;
+        pressed: touch.pressed;
+        hovered: touch.has-hover;
     }
-    if root.is-running: Progress { part: root.part; }
-    if !root.is-running: Keys { keys: root.keys; }
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 7px;
+        Text {
+            text: root.text;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-secondary;
+            vertical-alignment: center;
+        }
+        if root.is-running: Progress { part: root.part; }
+        if !root.is-running: Keys { keys: root.keys; }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
 }
 
 // Floats above everything else, and appears gently.
 export component MenuSurface inherits Rectangle {
     in property <duration> appears-in: LumosTheme.calm;
     // How far it still is from its place.
-    out property <length> lift: (1 - root.shown) * 8px;
+    // Where it comes from, seen from itself.
+    in property <bool> is-from-top;
+    in property <bool> is-from-left;
+    out property <float> scale: root.is-own && root.enters == PartEnter.grow ? 0.6 + 0.4 * root.come : 1;
+    out property <length> lift: !root.is-own ? (1 - root.shown) * 8px : root.enters == PartEnter.rise || root.enters == PartEnter.fall ? (root.is-from-top ? -root.away : root.away) : 0px;
+    out property <length> slide: !root.is-own ? 0px : root.enters == PartEnter.left ? -root.away : root.enters == PartEnter.right ? root.away : 0px;
+    out property <bool> is-own: Skin.menu-row-height > 0px;
+    property <PartEnter> enters: Skin.menu-frame.enter;
+    property <float> come: root.enters == PartEnter.none ? 1 : Skin.eased(root.shown, 1);
+    property <length> away: (1 - root.come) * Skin.motion-distance;
 
     property <float> shown: 0;
     init => { root.shown = 1; }
     animate shown {
-        duration: root.appears-in;
-        easing: ease-out;
+        duration: root.is-own ? Skin.motion-time * 1ms : root.appears-in;
+        easing: root.is-own ? linear : ease-out;
     }
-    opacity: root.shown;
+    opacity: root.is-own ? clamp(root.come, 0, 1) : root.shown;
+    transform-scale: root.scale;
+    transform-origin: { x: root.is-from-left ? 0px : self.width, y: root.is-from-top ? 0px : self.height };
 
     border-radius: LumosTheme.radius + 2px;
-    border-width: 1px;
+    border-width: root.is-own ? 0px : 1px;
     border-color: LumosTheme.line;
-    background: LumosTheme.menu;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: #00000080;
+    background: root.is-own ? transparent : LumosTheme.menu;
+    drop-shadow-blur: root.is-own ? 0px : 28px;
+    drop-shadow-offset-y: root.is-own ? 0px : 10px;
+    drop-shadow-color: root.is-own ? transparent : #00000080;
+    if root.is-own: Painted {
+        width: 100%;
+        height: 100%;
+        part: Skin.menu-frame;
+    }
 
     // Keeps clicks beside the rows from closing it.
     TouchArea { }
@@ -199,23 +249,29 @@ export component Button inherits Rectangle {
     in property <float> part;
     callback clicked();
 
-    height: 27px;
+    property <bool> is-own: Skin.button.is-set;
+    height: root.is-own ? Skin.button.height : 27px;
     width: content.preferred-width;
     border-radius: LumosTheme.radius;
-    border-width: root.primary && !focus.has-focus ? 0px : 1px;
+    border-width: root.is-own && !focus.has-focus ? 0px : root.primary && !focus.has-focus ? 0px : 1px;
     border-color: focus.has-focus ? LumosTheme.text : LumosTheme.line;
-    background: root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : LumosTheme.raised.with-alpha(LumosTheme.raised.to-hsv().alpha * 0.75));
+    background: root.is-own ? transparent : root.primary ? LumosTheme.accent-fill : (touch.has-hover ? LumosTheme.raised : LumosTheme.raised.with-alpha(LumosTheme.raised.to-hsv().alpha * 0.75));
     animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
+    if root.is-own: Painted {
+        width: 100%;
+        height: 100%;
+        part: root.primary ? Skin.first-button : Skin.button;
+    }
     content := HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 11px;
+        padding-left: root.is-own ? Skin.button.padding : 11px;
+        padding-right: self.padding-left;
         spacing: 8px;
         Text {
             text: root.text;
             font-size: LumosTheme.small;
             font-weight: root.primary ? 600 : 400;
-            color: root.primary ? LumosTheme.on-accent : LumosTheme.text;
+            color: root.is-own ? (root.primary ? Skin.first-button.color : Skin.button.color) : root.primary ? LumosTheme.on-accent : LumosTheme.text;
             vertical-alignment: center;
         }
         if root.is-running: Progress { part: root.part; }
@@ -225,6 +281,11 @@ export component Button inherits Rectangle {
         }
     }
 
+    Touched {
+        border-radius: root.is-own ? Skin.button.radius : root.border-radius;
+        pressed: touch.pressed;
+        hovered: touch.has-hover && (root.is-own || root.primary);
+    }
     touch := TouchArea { clicked => { root.clicked(); } }
     focus := KeyFocus { clicked => { root.clicked(); } }
 }

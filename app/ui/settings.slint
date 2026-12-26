@@ -1,4 +1,5 @@
 //! Settings window: a list of every setting, and the chosen one to change.
+import { Touched } from "components/Paint.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
 import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
@@ -6,16 +7,33 @@ import { Selectable, LineInput, KeyFocus, FocusKeeper, Entrance, Line, Heading, 
 import { Results, ResultList, Action } from "components/Results.slint";
 import { SearchBar } from "components/Input.slint";
 import { Popover } from "components/Popover.slint";
-import { LayoutKind } from "tokens.slint";
 
 export enum SettingKind { heading, letter, toggle, choice, text, list, hotkey, command, info, button, cards }
 
-// One choice among pictures: a theme by its colours, or a layout.
+// Something in a miniature, in the pixels of the real window.
+export struct CardShape {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    radius: length,
+    thickness: length,
+    turn: angle,
+    background: color,
+    border: color,
+}
+
+export struct Miniature {
+    width: length,
+    height: length,
+    shapes: [CardShape],
+}
+
+// A theme by its colours, and by its shape if it has one of its own.
 export struct ChoiceCard {
     title: string,
     is-chosen: bool,
-    is-layout: bool,
-    layout: LayoutKind,
+    miniature: Miniature,
     background: color,
     text: color,
     accent: color,
@@ -28,6 +46,8 @@ export struct SettingRow {
     description: string,
     error: string,
     icon-name: string,
+    // A choice that cannot be made right now.
+    is-fixed: bool,
     checked: bool,
     // The text, chosen option, hotkey or button title, depending on the kind.
     value: string,
@@ -120,6 +140,7 @@ component Push inherits Rectangle {
         font-weight: 500;
         color: LumosTheme.text;
     }
+    Touched { border-radius: root.border-radius; pressed: touch.pressed; }
     touch := TouchArea { clicked => { root.clicked(); } }
     focus := KeyFocus { clicked => { root.clicked(); } }
 }
@@ -407,17 +428,9 @@ component HotkeyRecorder inherits Rectangle {
     }
 }
 
-component Bars inherits VerticalLayout {
-    in property <int> count;
-    in property <bool> has-accent: true;
-    spacing: 3px;
-    for index in root.count: Rectangle {
-        background: index == 0 && root.has-accent ? LumosTheme.accent-fill : LumosTheme.text-muted.with-alpha(0.45);
-    }
-}
-
 component CardView inherits Selectable {
     in property <ChoiceCard> card;
+    property <bool> has-shape: root.card.miniature.width > 0px;
     callback clicked();
 
     height: 92px;
@@ -431,7 +444,27 @@ component CardView inherits Selectable {
         padding: 6px;
         spacing: 5px;
 
-        if !root.card.is-layout: Rectangle {
+        if root.has-shape: stage := Rectangle {
+            property <float> scale: min(self.width / root.card.miniature.width, self.height / root.card.miniature.height);
+            Rectangle {
+                width: root.card.miniature.width * stage.scale;
+                height: root.card.miniature.height * stage.scale;
+                clip: true;
+                for shape in root.card.miniature.shapes: Rectangle {
+                    x: shape.x * stage.scale;
+                    y: shape.y * stage.scale;
+                    width: shape.width * stage.scale;
+                    height: shape.height * stage.scale;
+                    border-radius: shape.radius * stage.scale;
+                    border-width: shape.thickness > 0px ? max(0.5px, shape.thickness * stage.scale) : 0px;
+                    border-color: shape.border;
+                    background: shape.background;
+                    transform-rotation: shape.turn;
+                }
+            }
+        }
+
+        if !root.has-shape: Rectangle {
             border-radius: 2px;
             background: root.card.background;
             clip: true;
@@ -462,30 +495,6 @@ component CardView inherits Selectable {
             }
         }
 
-        if root.card.is-layout: Rectangle {
-            border-radius: 2px;
-            background: LumosTheme.raised;
-
-            HorizontalLayout {
-                padding: 6px;
-                spacing: 4px;
-                if root.card.layout == LayoutKind.side-view: Bars { count: 5; }
-                if root.card.layout == LayoutKind.side-view: VerticalLayout {
-                    spacing: 3px;
-                    Rectangle { vertical-stretch: 3; background: LumosTheme.text-muted.with-alpha(0.45); }
-                    Rectangle { vertical-stretch: 1; background: LumosTheme.accent-fill; }
-                }
-                if root.card.layout == LayoutKind.best-match: VerticalLayout {
-                    spacing: 3px;
-                    Rectangle { height: 16px; background: LumosTheme.accent-fill; }
-                    Bars { count: 3; has-accent: false; }
-                }
-                if root.card.layout == LayoutKind.columns: Bars { count: 6; }
-                if root.card.layout == LayoutKind.columns: Bars { count: 6; }
-                if root.card.layout == LayoutKind.columns: Bars { count: 6; }
-            }
-        }
-
         Text {
             height: 16px;
             x: 2px;
@@ -496,6 +505,7 @@ component CardView inherits Selectable {
         }
     }
 
+    Touched { border-radius: root.border-radius; pressed: touch.pressed; }
     touch := TouchArea { clicked => { root.clicked(); } }
     focus := KeyFocus { clicked => { root.clicked(); } }
 }
@@ -504,8 +514,10 @@ component OptionRow inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;
     in property <bool> is-chosen;
+    in property <bool> enabled: true;
     callback clicked();
 
+    opacity: root.enabled ? 1 : 0.45;
     height: LumosTheme.row-height + 4px;
     border-radius: LumosTheme.radius;
     border-width: focus.has-focus ? 1px : 0px;
@@ -536,8 +548,9 @@ component OptionRow inherits Rectangle {
         }
     }
 
-    touch := TouchArea { clicked => { root.clicked(); } }
-    focus := KeyFocus { clicked => { root.clicked(); } }
+    Touched { border-radius: root.border-radius; pressed: touch.pressed; }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    focus := KeyFocus { enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
 component RowView inherits VerticalLayout {
@@ -571,6 +584,7 @@ component RowView inherits VerticalLayout {
             text: option;
             keys: index < 9 ? ["Ctrl", index + 1] : [];
             is-chosen: index == root.data.option;
+            enabled: !root.data.is-fixed;
             clicked => { root.chosen(index); }
         }
         if root.data.error != "": Text {
@@ -683,13 +697,13 @@ component RowView inherits VerticalLayout {
                             committed(text) => { root.committed(text); }
                         }
 
-                        if root.data.kind == SettingKind.choice && root.data.options.length <= 3: Segments {
+                        if root.data.kind == SettingKind.choice && !root.data.is-fixed && root.data.options.length <= 3: Segments {
                             options: root.data.options;
                             current: root.data.option;
                             chosen(index) => { root.chosen(index); }
                         }
 
-                        if root.data.kind == SettingKind.choice && root.data.options.length > 3: Dropdown {
+                        if root.data.kind == SettingKind.choice && !root.data.is-fixed && root.data.options.length > 3: Dropdown {
                             text: root.data.value;
                             options: root.data.options;
                             current: root.data.option;
@@ -706,7 +720,7 @@ component RowView inherits VerticalLayout {
                             committed(text) => { root.committed(text); }
                         }
 
-                        if root.data.kind == SettingKind.info: Text {
+                        if root.data.kind == SettingKind.info || root.data.is-fixed: Text {
                             text: root.data.value;
                             font-size: LumosTheme.small;
                             color: LumosTheme.text-secondary;

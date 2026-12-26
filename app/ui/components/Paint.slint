@@ -1,0 +1,365 @@
+//! What a theme can describe, and how it is drawn.
+import { LumosTheme } from "../tokens.slint";
+
+export enum PartKind { box, text, picture, icon, title, subtitle, kind, index, count, message, state, progress, keys, short, check, preview, facts, menu, filter, close, handle }
+export enum PartWhen { always, selected, not-selected, hovered, list, page }
+export enum PartEdge { plain, raised, sunken }
+export enum PartAlign { left, center, right }
+
+// How a part comes in, and what it does from then on.
+export enum PartEnter { none, fade, rise, fall, left, right, grow, wipe }
+export enum PartLoop { none, blink, pulse, spin }
+export enum MotionEase { smooth, linear, fluid, spring, back, steps }
+
+export struct Part {
+    show: PartKind,
+    when: PartWhen,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    align: PartAlign,
+    text: string,
+    before: string,
+    after: string,
+    // -1 for small letters, 1 for large ones.
+    letters: int,
+    font: string,
+    size: length,
+    weight: int,
+    spacing: length,
+    is-italic: bool,
+    wraps: bool,
+    color: color,
+    background: color,
+    // The other end of a gradient.
+    background-end: color,
+    angle: angle,
+    border: color,
+    thickness: length,
+    radius: length,
+    edge: PartEdge,
+    shadow: color,
+    shadow-x: length,
+    shadow-y: length,
+    shadow-blur: length,
+    padding: length,
+    hugs: bool,
+    is-symbol: bool,
+    picture: image,
+    opacity: float,
+    is-above: bool,
+    // Looks different in the selected result; see `chosen-row-parts`.
+    morphs: bool,
+    enter: PartEnter,
+    blurs: bool,
+    // In milliseconds, like all times of a skin.
+    delay: float,
+    loop: PartLoop,
+    loop-time: float,
+    turn: angle,
+    // From 1, of the place whose result it is about; 0 for the selected one.
+    place: int,
+    caret: length,
+    // It begins where a title written like this ends.
+    follows: bool,
+    lead-font: string,
+    lead-size: length,
+    lead-weight: int,
+    lead-spacing: length,
+    // The theme says something about it.
+    is-set: bool,
+    hover-background: color,
+    hover-color: color,
+}
+
+export struct Place {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
+export global Skin {
+    in property <bool> is-custom;
+    in property <bool> is-clear;
+    in property <length> width: 682px;
+    in property <length> height: 430px;
+    in property <[Part]> parts;
+    in property <[Part]> above-parts;
+    in property <Part> search;
+    in property <Place> results;
+    in property <Place> page;
+    in property <length> row-height: 28px;
+    in property <int> columns: 1;
+    // Of each result. More of them than places are on further pages.
+    in property <[Place]> places;
+    in property <length> growth;
+    in property <length> section-x;
+    in property <[Part]> row-parts;
+    in property <[Part]> chosen-row-parts;
+    // Between two looks of a part.
+    pure callback mixed(Part, Part, float) -> Part;
+    in property <length> results-end;
+
+    in property <Place> actions;
+    in property <PartAlign> actions-align;
+    // Actions float above the page, on this surface.
+    in property <Part> actions-frame;
+    in property <bool> actions-have-keys;
+    in property <length> actions-gap;
+    in property <bool> actions-are-column;
+    in property <bool> actions-in-result;
+    in property <Part> first-action;
+    in property <Part> other-action;
+
+    // Empty parts for what the theme leaves as it is; see `is-set`.
+    in property <Part> key;
+    in property <Part> button;
+    in property <Part> first-button;
+    in property <Part> field;
+    in property <Part> focused-field;
+    in property <Part> tile;
+    in property <Part> selected-tile;
+
+    in property <length> menu-width;
+    // 0 without a menu of its own.
+    in property <length> menu-row-height;
+    in property <length> menu-least-height;
+    // Of the search in it.
+    in property <length> menu-head;
+    in property <length> menu-padding;
+    in property <bool> menu-search-is-below;
+    in property <bool> menu-is-placed;
+    in property <Place> menu-place;
+    // The place is where it ends instead of where it begins.
+    in property <bool> menu-goes-up;
+    // What opens the menu of Lumos, and that of filters.
+    in property <Place> menu-button;
+    in property <Place> filter-button;
+    in property <Part> menu-frame;
+    in property <Part> menu-search;
+    in property <[Part]> menu-parts;
+    // The same in less room, for the letters after Space and the tray icon.
+    in property <[Part]> narrow-menu-parts;
+    in property <length> narrow-menu-width: 264px;
+
+    in property <bool> hides-scrollbar;
+    // Some part never stops, and time goes on for it while the launcher is open.
+    in property <bool> has-loops;
+    in-out property <float> time;
+
+    // All of these are 0 when motion is turned off.
+    in property <float> motion-time;
+    in property <length> motion-distance;
+    in property <MotionEase> motion-ease;
+    // Until the last part is there.
+    in property <float> motion-length;
+    // From one result to the next.
+    in property <float> cascade;
+    // For the selection to get to another result.
+    in property <float> glide;
+    in property <float> damping: 1;
+    in property <float> stretch;
+
+    public pure function eased(passed: float, time: float) -> float {
+        if (passed >= time) {
+            return 1;
+        }
+        let x = max(0, passed / time);
+        if (root.motion-ease == MotionEase.linear) {
+            return x;
+        } else if (root.motion-ease == MotionEase.fluid) {
+            return 1 - pow(1 - x, 4.5);
+        } else if (root.motion-ease == MotionEase.spring) {
+            return 1 - exp(-5.5 * x) * (cos(x * 360deg * 0.62) + 1.41 * sin(x * 360deg * 0.62)) * (1 - x * x * x);
+        } else if (root.motion-ease == MotionEase.steps) {
+            return floor(x * 6) / 6;
+        } else if (root.motion-ease == MotionEase.back) {
+            return 1 + 2.7 * (x - 1) * (x - 1) * (x - 1) + 1.7 * (x - 1) * (x - 1);
+        }
+        return 1 - (1 - x) * (1 - x) * (1 - x);
+    }
+
+    in-out property <string> filter-title;
+    in-out property <bool> has-filter;
+    in-out property <bool> has-back;
+}
+
+// Milliseconds since it was played. Slint only redraws for it while it runs.
+export component Clock {
+    in property <float> length;
+    out property <float> now: root.is-running ? min(root.length, (animation-tick() - root.start) / 1ms) : 1000000;
+    property <bool> is-running;
+    property <duration> start;
+
+    public function play() {
+        root.start = animation-tick();
+        root.is-running = root.length > 0;
+    }
+
+    changed now => {
+        if (root.now >= root.length) {
+            root.is-running = false;
+        }
+    }
+}
+
+// Blurs what is below it. Our copy of the renderer takes a blur below zero that way.
+export component Frost inherits Rectangle {
+    in property <Part> part;
+    border-radius: root.part.radius;
+    drop-shadow-blur: -22px;
+    drop-shadow-color: black;
+}
+
+// Something on a spring. It can be sent elsewhere at any time, and keeps its speed.
+export component Spring {
+    // Milliseconds for one swing, and how calm it is, up to 1.
+    in property <float> response: Skin.glide;
+    in property <float> damping: Skin.damping;
+    // Takes this much longer on its way in one of the directions.
+    in property <float> stretch;
+    in property <bool> is-slow-up;
+    out property <float> value: root.is-running ? root.to + root.distance(min(animation-tick() - root.start, root.length)) : root.to;
+    out property <bool> is-running;
+
+    property <float> to;
+    property <duration> start;
+    property <duration> length: root.pace * 2.6ms;
+    property <float> pace: 1;
+    // In radians for each millisecond.
+    property <float> frequency: 6.2832 / root.pace;
+    property <float> calm: min(root.damping, 0.995);
+    property <float> swing: root.frequency * sqrt(1 - root.calm * root.calm);
+    property <float> first;
+    property <float> second;
+
+    pure function decay(time: duration) -> float { exp(-root.calm * root.frequency * (time / 1ms)) }
+    pure function turn(time: duration) -> angle { root.swing * (time / 1ms) * 57.29578deg }
+    pure function distance(time: duration) -> float {
+        root.decay(time) * (root.first * cos(root.turn(time)) + root.second * sin(root.turn(time)))
+    }
+    pure function speed(time: duration) -> float {
+        let calm = root.calm * root.frequency;
+        root.decay(time) * ((root.second * root.swing - calm * root.first) * cos(root.turn(time)) - (root.first * root.swing + calm * root.second) * sin(root.turn(time)))
+    }
+
+    public function jump(target: float) {
+        root.is-running = false;
+        root.to = target;
+    }
+    public function go(target: float) {
+        let now = root.value;
+        if (root.response <= 0 || (now == target && !root.is-running)) {
+            root.jump(target);
+            return;
+        }
+        let speed = root.is-running ? root.speed(animation-tick() - root.start) : 0;
+        root.pace = root.response * (1 + ((target < now) == root.is-slow-up ? root.stretch : 0));
+        root.to = target;
+        root.first = now - target;
+        root.second = (speed + root.calm * root.frequency * root.first) / root.swing;
+        root.start = animation-tick();
+        root.is-running = true;
+    }
+    changed value => {
+        if (root.is-running && animation-tick() - root.start >= root.length) {
+            root.is-running = false;
+        }
+    }
+}
+
+// Scrolls on a spring, unless the items just changed.
+export component Scroller {
+    in-out property <length> viewport;
+    spring := Spring { damping: 1; }
+    property <length> scrolled: spring.value * 1px;
+    changed scrolled => {
+        if (spring.is-running) {
+            root.viewport = root.scrolled;
+        }
+    }
+    public function go(target: length, moves: bool) {
+        if (!moves || Skin.glide <= 0) {
+            spring.jump(target / 1px);
+            root.viewport = target;
+        } else if (target != root.viewport || spring.is-running) {
+            if (!spring.is-running) {
+                spring.jump(root.viewport / 1px);
+            }
+            spring.go(target / 1px);
+        }
+    }
+}
+
+// Shown on something while it is pressed, and pointed at if it does not show that itself.
+export component Touched inherits Rectangle {
+    in property <bool> pressed;
+    in property <bool> hovered;
+    in property <color> tint: LumosTheme.text;
+    background: root.tint.with-alpha(root.pressed ? 0.16 : root.hovered ? 0.08 : 0);
+    animate background { duration: root.pressed || root.hovered ? 0ms : LumosTheme.calm; }
+}
+
+component Edges inherits Rectangle {
+    in property <bool> is-sunken;
+    property <color> top: root.is-sunken ? #808080 : #ffffff;
+    property <color> bottom: root.is-sunken ? #ffffff : #404040;
+    property <color> inner: root.is-sunken ? #404040 : #808080;
+    Rectangle { x: 0px; y: 0px; height: 1px; background: root.top; }
+    Rectangle { x: 0px; y: 0px; width: 1px; background: root.top; }
+    Rectangle { x: 0px; y: parent.height - 1px; height: 1px; background: root.bottom; }
+    Rectangle { x: parent.width - 1px; y: 0px; width: 1px; background: root.bottom; }
+    Rectangle { x: 1px; y: root.is-sunken ? 1px : parent.height - 2px; width: parent.width - 2px; height: 1px; background: root.inner; }
+    Rectangle { x: root.is-sunken ? 1px : parent.width - 2px; y: 1px; width: 1px; height: parent.height - 2px; background: root.inner; }
+}
+
+export component Words inherits Text {
+    in property <Part> part;
+    font-family: root.part.font;
+    font-size: root.part.size;
+    font-weight: root.part.weight;
+    font-italic: root.part.is-italic;
+    letter-spacing: root.part.spacing;
+    color: root.part.color;
+    horizontal-alignment: root.part.align == PartAlign.left ? left : root.part.align == PartAlign.right ? right : center;
+    vertical-alignment: root.part.wraps ? top : center;
+    wrap: root.part.wraps ? word-wrap : no-wrap;
+    overflow: elide;
+}
+
+// The surface of a part, without what it shows.
+export component Painted inherits Rectangle {
+    in property <Part> part;
+
+    if root.part.shadow.to-hsv().alpha > 0 && root.part.shadow-blur == 0px: Rectangle {
+        x: root.part.shadow-x;
+        y: root.part.shadow-y;
+        width: parent.width;
+        height: parent.height;
+        border-radius: root.part.radius;
+        background: root.part.shadow;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.part.radius;
+        border-width: root.part.thickness;
+        border-color: root.part.border;
+        background: @linear-gradient(root.part.angle, root.part.background 0%, root.part.background-end 100%);
+        drop-shadow-blur: root.part.shadow-blur;
+        drop-shadow-offset-x: root.part.shadow-blur > 0px ? root.part.shadow-x : 0px;
+        drop-shadow-offset-y: root.part.shadow-blur > 0px ? root.part.shadow-y : 0px;
+        drop-shadow-color: root.part.shadow-blur > 0px ? root.part.shadow : transparent;
+        clip: root.part.radius > 0px && root.part.show == PartKind.picture;
+
+        if root.part.show == PartKind.picture: Image {
+            width: 100%;
+            height: 100%;
+            source: root.part.picture;
+            image-fit: cover;
+        }
+    }
+    if root.part.edge != PartEdge.plain: Edges { is-sunken: root.part.edge == PartEdge.sunken; }
+}

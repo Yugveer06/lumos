@@ -22,7 +22,7 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 - **Emoji and symbols**
 - **System commands** such as `lock screen`, `volume 40` and `empty recycle bin`, which asks first
 - **Plugins** written in Luau, which can only do what you allow
-- **Themes and three layouts**, and every key within reach of the home row
+- **Themes that change everything**, and every key within reach of the home row
 
 <p align="center">
 <a href=".github/images/calculator.webp"><img src=".github/images/calculator.webp" width="49%" alt="Ask in plain words: the calculator knows that February 2028 has 29 days"></a>

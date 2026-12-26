@@ -1,0 +1,136 @@
+name = "Terminal"
+progress = "number"
+window_corners = "square"
+radius = 0
+row_height = 26
+font_size = 14
+font = "Geist Mono"
+heading_font = "Geist Mono"
+code_font = "Geist Mono"
+
+[dark]
+accent = "#8fce8f"
+background = "#0b0e0b"
+layer = "#8fce8f14"
+raised = "#8fce8f26"
+line = "#2f4a2f"
+text = "#8fce8f"
+text_secondary = "#74ad74"
+text_muted = "#5f8f5f"
+selection = "#8fce8f26"
+selection_edge = ["#8fce8f"]
+menu = "#0f140f"
+error = "#ff8a70"
+
+[skin]
+width = 760
+height = 440
+page = { x = 1, y = 46, width = -1, height = -1 }
+parts = [
+  { background = "background", border = "line", thickness = 1 },
+  { show = "handle", height = 12 },
+  { show = "text", text = ">", x = 16, y = 11, width = 16, height = 24, weight = 700, color = "#d6ffd6" },
+  { show = "filter", hugs = true, padding = 9, before = "[", after = "]", x = -207, y = 11, width = 200, height = 24, align = "right", letters = "small", color = "text-muted" },
+  { y = 45, height = 1, background = "line" },
+  { when = "list", y = -38, height = 1, background = "line" },
+  { show = "message", when = "list", x = 380, y = -37, width = 300, height = 36, align = "right", letters = "small" },
+  { show = "count", when = "list", x = -66, y = -37, width = 50, height = 36, align = "right", color = "text-muted" },
+]
+
+[skin.search]
+x = 34
+y = 11
+width = 480
+height = 24
+size = 14
+weight = 700
+color = "#d6ffd6"
+caret = 9
+
+[skin.results]
+y = 52
+height = -44
+row_height = 23
+section_x = 33
+hides_scrollbar = true
+parts = [
+  { when = "hovered", x = 10, width = -10, background = "layer" },
+  { when = "selected", x = 10, width = -10, background = "accent" },
+  { show = "text", text = ">", when = "selected", x = 16, width = 16, weight = 700, color = "background" },
+  { show = "title", when = "not-selected", x = 33, width = 262, letters = "small", enter = "wipe" },
+  { show = "title", when = "selected", x = 33, width = 262, letters = "small", weight = 700, color = "background", enter = "wipe" },
+  { show = "subtitle", when = "not-selected", x = 305, width = 320, letters = "small", color = "text-muted", enter = "wipe", delay = 50 },
+  { show = "subtitle", when = "selected", x = 305, width = 320, letters = "small", weight = 700, color = "background" },
+  { show = "state", when = "not-selected", x = -126, width = 110, letters = "small", color = "text-muted", enter = "wipe", delay = 90 },
+  { show = "state", when = "selected", x = -126, width = 110, letters = "small", weight = 700, color = "background" },
+]
+
+[skin.actions]
+x = 16
+y = -37
+width = 560
+height = 36
+gap = 20
+text = "[{short}] {title}"
+first = { height = 24, letters = "small", weight = 700, color = "#d6ffd6" }
+other = { height = 24, letters = "small", hover_color = "#d6ffd6" }
+
+[skin.motion]
+time = 130
+ease = "steps"
+cascade = 14
+
+[skin.menu]
+x = 16
+y = 52
+width = 420
+row_height = 23
+head = 34
+padding = 6
+frame = { background = "menu", border = "accent", thickness = 1, enter = "wipe" }
+search = { x = 14, y = 8, width = -14, height = 22, weight = 700, color = "#d6ffd6" }
+parts = [
+  { when = "selected", background = "accent" },
+  { show = "text", text = ">", when = "selected", x = 6, width = 14, weight = 700, color = "background" },
+  { show = "title", when = "not-selected", x = 22, width = -110, letters = "small" },
+  { show = "title", when = "selected", x = 22, width = -110, letters = "small", weight = 700, color = "background" },
+  { show = "short", when = "not-selected", before = "[", after = "]", x = -108, width = 100, align = "right", color = "text-muted" },
+  { show = "short", when = "selected", before = "[", after = "]", x = -108, width = 100, align = "right", weight = 700, color = "background" },
+  { show = "check", when = "not-selected", x = -30, width = 18 },
+  { show = "check", when = "selected", x = -30, width = 18, color = "background" },
+]
+
+[skin.key]
+x = 4
+height = 18
+letters = "small"
+size = 13
+color = "text-muted"
+
+[skin.button]
+height = 26
+padding = 10
+border = "line"
+thickness = 1
+
+[skin.first_button]
+height = 26
+background = "accent"
+color = "background"
+
+[skin.field]
+border = "line"
+thickness = 1
+
+[skin.focused_field]
+border = "accent"
+thickness = 1
+
+[skin.tile]
+border = "line"
+thickness = 1
+
+[skin.selected_tile]
+background = "raised"
+border = "accent"
+thickness = 1

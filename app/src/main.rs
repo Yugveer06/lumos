@@ -19,6 +19,7 @@ mod palette;
 mod plugins;
 mod progress;
 mod settings_window;
+mod skin;
 mod theme;
 #[cfg(target_os = "windows")]
 mod tray_menu;
@@ -73,6 +74,18 @@ fn use_terminal_of_parent() {
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
+fn keep_rates_current(
+    rates: Arc<ExchangeRates>,
+    storage: Arc<FileStorage>,
+    settings: Arc<dyn SettingsApi>,
+) {
+    let calculator = launcher::plugins::calculator::manifest();
+    let calculator = PluginSettings::new(settings, &calculator);
+    exchange_rates::keep_current(rates, storage, move || {
+        calculator.is_enabled() && calculator.boolean("update_exchange_rates")
+    });
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os()
         .nth(1)
@@ -125,11 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })));
     let recorder = ClipboardRecorder::new(clipboard_history, settings.clone());
     runtime.watch_clipboard(move |content, source| recorder.copied(content, source));
-    let calculator = launcher::plugins::calculator::manifest();
-    let calculator = PluginSettings::new(settings.clone(), &calculator);
-    exchange_rates::keep_current(rates, storage, move || {
-        calculator.is_enabled() && calculator.boolean("update_exchange_rates")
-    });
+    keep_rates_current(rates, storage, settings.clone());
     CORE_STATE.set(Some(core.clone()));
     UPDATES.set(Some(updates));
     RUNTIME_STATE.set(Some(runtime.clone()));
@@ -167,6 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     setup_backdrop_and_handlers(&window, &palette, opens)?;
     update_results(&window, &core, "");
     palette::setup_callbacks(&window, &palette);
+    let _theme_timer = theme::follow_changes(palette.clone());
     let hotkeys = Rc::new(Hotkeys::new(platform.clone(), settings, palette));
     hotkeys.reload();
     println!("Lumos is running. Shortcut: {}", hotkeys.palette_hotkey());

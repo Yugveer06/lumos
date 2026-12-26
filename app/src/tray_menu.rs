@@ -2,7 +2,7 @@
 
 use crate::home_row::{self, Place};
 use crate::palette::Palette;
-use crate::{HOTKEYS, LauncherWindow, MenuRow, TrayMenu, UPDATES, little_window};
+use crate::{HOTKEYS, LauncherWindow, MenuRow, TrayMenu, UPDATES, little_window, skin, theme};
 use api::{UpdateState, UpdatesApi};
 use platform::Corners;
 use platform::windows::window as native;
@@ -60,6 +60,7 @@ fn rows(update: &UpdateState, hotkey: &str) -> Vec<MenuRow> {
     let groups = [
         vec![
             MenuRow {
+                short: hotkey.into(),
                 keys: ModelRc::new(VecModel::from(keys)),
                 ..row(OPEN, "Open Lumos", "lumos")
             },
@@ -98,6 +99,10 @@ pub fn open(palette: &Palette, _window: &LauncherWindow) {
 fn create(palette: &Palette) -> Result<(), slint::PlatformError> {
     let menu = TrayMenu::new()?;
     let corners = little_window::dress(&menu, palette.platform.as_ref());
+    if let Some(settings) = crate::SETTINGS.with_borrow(Clone::clone) {
+        let look = theme::look(settings.as_ref(), palette.platform.as_ref());
+        skin::apply_to_menu(&menu.global(), &look, &theme::folder());
+    }
     let update = UPDATES
         .with_borrow(|updates| updates.as_ref().map(|updates| updates.state()))
         .unwrap_or(UpdateState::Unknown);

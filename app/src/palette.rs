@@ -8,10 +8,11 @@ use crate::messages;
 use crate::page::{self, FormTarget};
 use crate::plugins;
 use crate::progress;
+use crate::skin;
 use crate::{
     Action, CORE_STATE, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest,
     LARGE_ICON_SIZE, LauncherWindow, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem, Results,
-    SETTINGS, SMALL_ICON_SIZE, open_settings, rediscover_applications, theme,
+    SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications, theme,
 };
 use api::{
     ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageFilter, PageStatus, Preview,
@@ -101,7 +102,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     let on_activate = palette.clone();
     results.on_activate(move |index| {
         if let Some(window) = on_activate.window.upgrade() {
-            window.global::<Results>().set_selected(index);
+            window.global::<Results>().invoke_select(index);
             on_activate.run_nth_action(&window, 0);
         }
     });
@@ -114,6 +115,11 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     results.on_open_actions(on(Palette::open_actions_menu));
     results.on_neighbor(grid::neighbor);
     results.on_page(grid::page);
+    let platform = palette.platform.clone();
+    window
+        .global::<Skin>()
+        .on_mixed(|from, to, amount| skin::mixed(&from, &to, amount));
+    window.on_page_changed(move |is_page| platform.show_glass_of_page(is_page));
     window.on_open_lumos_menu(on(|_, window| open_lumos_menu(window)));
     window.on_selection_changed(on(Palette::follow_selection));
     window.on_escape_pressed(on(Palette::escape));
@@ -358,8 +364,9 @@ fn show_results(window: &LauncherWindow, core: &Core, mut items: Vec<ResultItem>
         grid::lay_out(window, &items);
     } else {
         grid::clear(window);
-        lay_out(&window.global(), &results, &mut items);
+        lay_out(window, &mut items);
     }
+    results.set_moves(false);
     results.set_items(ModelRc::new(VecModel::from(items)));
     results.set_selected(0);
     refresh_selected(window, core);
@@ -402,7 +409,7 @@ fn patch_results(window: &LauncherWindow, found: &[ResultItem]) -> bool {
     }
     let mut found = found.to_vec();
     if !is_grid_open() {
-        lay_out(&window.global(), &results, &mut found);
+        lay_out(window, &mut found);
     }
     for (row, item) in found.into_iter().enumerate() {
         if shown.row_data(row).as_ref() != Some(&item) {
@@ -440,6 +447,7 @@ fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
 fn result_item(command: Command, page: Option<&ListView>, query: &str) -> ResultItem {
     let (before, matching, after) = split_at_match(&command.title, query);
     let (icon, has_icon) = small_icon(&command);
+    let folder = folder_of(&command);
     ResultItem {
         about: about(page, &command).into(),
         id: command.id.into(),
@@ -447,6 +455,7 @@ fn result_item(command: Command, page: Option<&ListView>, query: &str) -> Result
         matching: matching.into(),
         after: after.into(),
         title: command.title.as_str().into(),
+        folder: folder.into(),
         subtitle: command.subtitle.into(),
         kind: command.kind.into(),
         icon_key: command.action.into(),
@@ -457,6 +466,18 @@ fn result_item(command: Command, page: Option<&ListView>, query: &str) -> Result
         top: 0.0,
         ..ResultItem::default()
     }
+}
+
+/// For results that say nothing else about themselves.
+fn folder_of(command: &Command) -> String {
+    if !command.subtitle.is_empty() {
+        return String::new();
+    }
+    if command.action.starts_with("shell:") {
+        return String::new();
+    }
+    let folder = Path::new(&command.action).parent();
+    folder.map_or_else(String::new, |folder| folder.to_string_lossy().into_owned())
 }
 
 /// `title` around the first place where it contains `query`, in lower case.
@@ -569,21 +590,55 @@ pub fn icon_arrived(window: &LauncherWindow, request: &IconRequest, image: &Imag
 
 /// Section names arrive on every row; keep them on the first of each and work
 /// out where rows start, since headings make their heights uneven.
-pub fn lay_out(tokens: &LumosTheme<'_>, results: &Results<'_>, items: &mut [ResultItem]) {
-    let (row_height, section_height) = (tokens.get_row_height(), tokens.get_section_height());
+pub fn lay_out(window: &LauncherWindow, items: &mut [ResultItem]) {
+    let (tokens, skin) = (window.global::<LumosTheme>(), window.global::<Skin>());
+    let (row_height, columns) = if skin.get_is_custom() {
+        (skin.get_row_height(), skin.get_columns().max(1) as usize)
+    } else {
+        (tokens.get_row_height(), 1)
+    };
+    if skin.get_is_custom() && skin.get_places().row_count() > 0 {
+        for item in items {
+            item.section = SharedString::default();
+        }
+        window.global::<Results>().set_height(0.0);
+        return;
+    }
+    window.global::<Results>().set_height(place_rows(
+        items,
+        row_height,
+        tokens.get_section_height(),
+        columns,
+    ));
+}
+
+/// Returns the height of all of them.
+pub fn place_rows(
+    items: &mut [ResultItem],
+    row_height: f32,
+    section_height: f32,
+    columns: usize,
+) -> f32 {
     let mut previous = SharedString::default();
     let mut top = 0.0;
-    for item in items {
+    for (index, item) in items.iter_mut().enumerate() {
         item.top = top;
-        if item.section == previous {
+        // Between columns, there is no room for a heading.
+        if item.section == previous || columns > 1 {
             item.section = SharedString::default();
         } else {
             previous = item.section.clone();
             top += section_height;
         }
-        top += row_height;
+        if (index + 1).is_multiple_of(columns) {
+            top += row_height;
+        }
     }
-    results.set_height(top);
+    if items.len().is_multiple_of(columns) {
+        top
+    } else {
+        top + row_height
+    }
 }
 
 fn selected_item(window: &LauncherWindow) -> Option<ResultItem> {
@@ -614,8 +669,9 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
     };
 
     let mut actions = actions(&core, &item);
-    if actions.len() > 2 {
-        actions.truncate(2);
+    let most = skin::most_actions().min(2);
+    if actions.len() > most {
+        actions.truncate(most);
         actions.push(action("more", "More Actions", "Ctrl K"));
     }
     let actions: Vec<Action> = actions
@@ -623,6 +679,7 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
         .map(|action| Action {
             is_running: action.id == progress::RUNNING,
             part: part.unwrap_or_default(),
+            label: skin::label(action),
             ..shown_action(action)
         })
         .collect();
@@ -647,6 +704,7 @@ pub fn shown_action(action: &PageAction) -> Action {
     Action {
         id: action.id.as_str().into(),
         title: action.title.as_str().into(),
+        short: skin::short(&action.shortcut).into(),
         keys: ModelRc::new(VecModel::from(keys)),
         ..Action::default()
     }

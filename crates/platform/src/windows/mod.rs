@@ -4,8 +4,10 @@ pub mod app_indexer;
 mod audio;
 mod chords;
 mod clipboard;
+mod com;
 mod desktop;
 mod foreground;
+mod glass;
 mod hook;
 pub mod hotkey;
 pub mod icon_extractor;
@@ -18,9 +20,9 @@ pub mod vibrancy;
 pub mod window;
 
 use crate::{
-    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, Foreground, HotkeyHandle, KnownFolder,
-    OnRecorded, OpenWindowInfo, PlatformError, PlatformServices, SuperKey, SystemAppearance,
-    WindowBackdrop,
+    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, Foreground, GlassMotion, GlassPane,
+    HotkeyHandle, KnownFolder, OnRecorded, OpenWindowInfo, PlatformError, PlatformServices,
+    SuperKey, SystemAppearance, WindowBackdrop,
 };
 use api::SystemAction;
 use raw_window_handle::RawWindowHandle;
@@ -194,6 +196,23 @@ impl PlatformServices for WindowsPlatformServices {
 
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError> {
         open_windows::activate(window_id)
+    }
+
+    fn set_window_clear(&self, handle: RawWindowHandle, is_clear: bool) {
+        vibrancy::set_clear(handle, is_clear);
+    }
+
+    fn set_glass(
+        &self,
+        handle: RawWindowHandle,
+        panes: &[GlassPane],
+        motion: GlassMotion,
+    ) -> Result<(), PlatformError> {
+        glass::set(handle, panes, motion)
+    }
+
+    fn show_glass_of_page(&self, is_page: bool) {
+        glass::show_page(is_page);
     }
 
     fn apply_window_vibrancy(

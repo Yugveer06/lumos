@@ -1,9 +1,11 @@
 //! Menu of actions with its own search.
-import { ListView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
 import { Line, Selectable, Keys, MenuSurface } from "Controls.slint";
 import { Action } from "Results.slint";
 import { KindIcon, CheckIcon } from "Icons.slint";
+import { Skin, PartWhen, PartKind, Painted, Spring, Touched, Words } from "Paint.slint";
+import { PartView } from "Skin.slint";
 
 export component Popover inherits MenuSurface {
     in property <string> placeholder;
@@ -18,11 +20,19 @@ export component Popover inherits MenuSurface {
     callback closed();
     callback search-changed(string);
 
-    property <length> row-height: max(LumosTheme.row-height, 26px);
+    property <length> head: root.is-own ? Skin.menu-head : 32px;
+    // It belongs to something at the bottom, and so does its search then.
+    in property <bool> is-at-bottom;
+    property <bool> is-below: root.is-own && root.is-at-bottom && Skin.menu-search-is-below;
+    property <length> search-top: root.is-below ? root.height - root.head : 0px;
+    property <length> list-top: root.is-below ? 0px : root.head;
+    property <length> gap: root.is-own ? Skin.menu-padding : 5px;
+    property <length> row-height: root.is-own ? Skin.menu-row-height : max(LumosTheme.row-height, 26px);
 
-    height: min(max(root.actions.length, 1), 8) * root.row-height + 43px;
+    height: max(root.is-own ? Skin.menu-least-height : 0px, min(max(root.actions.length, 1), 8) * root.row-height + root.head + 2 * root.gap + (root.is-own ? 0px : 1px));
     function move(delta: int) {
         root.selected = clamp(root.selected + delta, 0, max(root.actions.length - 1, 0));
+        pane.go(root.selected);
         let top = root.selected * root.row-height;
         if (top < -list.viewport-y) {
             list.viewport-y = -top;
@@ -34,21 +44,32 @@ export component Popover inherits MenuSurface {
     if input.text == "": Text {
         x: 14px;
         y: 0px;
-        height: 32px;
+        height: root.head;
+        visible: !root.is-own;
         text: root.placeholder;
         font-size: LumosTheme.body;
         color: LumosTheme.text-muted;
         vertical-alignment: center;
     }
 
+    if root.is-own: Painted {
+        x: Skin.menu-search.x;
+        y: root.search-top + Skin.menu-search.y;
+        width: Skin.menu-search.width;
+        height: Skin.menu-search.height;
+        part: Skin.menu-search;
+    }
+
     input := TextInput {
-        x: 14px;
-        y: 0px;
-        width: parent.width - 28px;
-        height: 32px;
+        x: root.is-own ? Skin.menu-search.x + Skin.menu-search.padding : 14px;
+        y: root.is-own ? root.search-top + Skin.menu-search.y : 0px;
+        width: root.is-own ? Skin.menu-search.width - 2 * Skin.menu-search.padding : parent.width - 28px;
+        height: root.is-own ? Skin.menu-search.height : 32px;
         text <=> root.search;
-        font-size: LumosTheme.body;
-        color: LumosTheme.text;
+        font-family: root.is-own ? Skin.menu-search.font : LumosTheme.font;
+        font-weight: root.is-own ? Skin.menu-search.weight : 400;
+        font-size: root.is-own ? Skin.menu-search.size : LumosTheme.body;
+        color: root.is-own ? Skin.menu-search.color : LumosTheme.text;
         vertical-alignment: center;
         single-line: true;
         init => { self.focus(); }
@@ -73,28 +94,70 @@ export component Popover inherits MenuSurface {
         }
     }
 
-    Line { y: 32px; }
+    if root.is-own && input.text == "": Words {
+        x: input.x;
+        y: input.y;
+        width: input.width;
+        height: input.height;
+        part: Skin.menu-search;
+        text: root.placeholder;
+        opacity: 0.5;
+    }
+
+    if !root.is-own: Line { y: 32px; }
 
     if root.actions.length == 0: Text {
-        y: 33px;
-        height: parent.height - 33px;
+        y: root.list-top;
+        height: parent.height - root.head;
         text: root.nothing;
         font-size: LumosTheme.small;
         color: LumosTheme.text-muted;
         vertical-alignment: center;
     }
 
-    list := ListView {
-        x: 5px;
-        y: 37px;
-        width: parent.width - 10px;
-        height: parent.height - 42px;
+    pane := Spring { }
+    init => { pane.jump(root.selected); }
+    changed actions => { pane.jump(root.selected); }
+    function point-at(index: int) {
+        root.selected = index;
+        pane.jump(index);
+    }
+
+    list := ScrollView {
+        x: root.gap;
+        y: root.list-top + root.gap;
+        width: parent.width - 2 * root.gap;
+        height: parent.height - root.head - 2 * root.gap;
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, root.actions.length * root.row-height);
+
+        for part in root.is-own && Skin.glide > 0 && root.actions.length > 0 ? Skin.menu-parts : []: Rectangle {
+            y: pane.value * root.row-height;
+            width: list.visible-width;
+            height: root.row-height;
+            if part.when == PartWhen.selected && part.show == PartKind.box: PartView { part: part; }
+        }
 
         for action[index] in root.actions: Selectable {
+            y: index * root.row-height;
+            width: list.visible-width;
             height: root.row-height;
-            selected: index == root.selected;
+            selected: index == root.selected && !root.is-own;
 
-            HorizontalLayout {
+            for part in root.is-own ? Skin.menu-parts : []: Rectangle {
+                width: 100%;
+                height: 100%;
+                if !(Skin.glide > 0 && part.show == PartKind.box && part.when == PartWhen.selected) && (part.when == PartWhen.always || (part.when == PartWhen.selected) == (index == root.selected)): PartView {
+                    part: part;
+                    index: index;
+                    keys: action.keys;
+                    short: action.short;
+                    item: { title: action.title, icon-name: action.icon-name };
+                    is-chosen: action.is-chosen;
+                }
+            }
+
+            if !root.is-own: HorizontalLayout {
                 padding-left: 9px;
                 padding-right: 8px;
                 if action.icon-name != "" || action.glyph != "": VerticalLayout {
@@ -127,10 +190,11 @@ export component Popover inherits MenuSurface {
                 }
             }
 
-            TouchArea {
+            touch := TouchArea {
+                Touched { pressed: touch.pressed; border-radius: LumosTheme.radius; }
                 changed has-hover => {
                     if (self.has-hover) {
-                        root.selected = index;
+                        root.point-at(index);
                     }
                 }
                 clicked => { root.chosen(action.id); }

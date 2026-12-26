@@ -1,18 +1,40 @@
 //! Themes: small files that say how Lumos looks. They hold no code, so a
 //! shared one can neither slow Lumos down nor break it.
 
+use crate::skin::Skin;
 use serde::{Deserialize, Deserializer, de::Error as _};
 use std::fs;
 use std::path::Path;
 use toml::Table;
 
-pub const DEFAULT_THEME: &str = "Glass";
-/// Also shown to people who want to write a theme.
-pub const GLASS: &str = include_str!("../themes/glass.toml");
-const BUILT_IN: [&str; 3] = [
+const COLOR_NAMES: [&str; 12] = [
+    "accent",
+    "on-accent",
+    "background",
+    "layer",
+    "raised",
+    "line",
+    "text",
+    "text-secondary",
+    "text-muted",
+    "selection",
+    "menu",
+    "error",
+];
+pub const DEFAULT_THEME: &str = "Windows";
+/// For people who want to write a theme.
+pub const GUIDE: &str = include_str!("../themes/README.md");
+const GLASS: &str = include_str!("../themes/glass.toml");
+const BUILT_IN: [&str; 9] = [
+    include_str!("../themes/windows.toml"),
     GLASS,
-    include_str!("../themes/slate.toml"),
-    include_str!("../themes/ember.toml"),
+    include_str!("../themes/beam.toml"),
+    include_str!("../themes/ink.toml"),
+    include_str!("../themes/islands.toml"),
+    include_str!("../themes/terminal.toml"),
+    include_str!("../themes/paper.toml"),
+    include_str!("../themes/block.toml"),
+    include_str!("../themes/classic.toml"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -31,6 +53,12 @@ pub enum ProgressSign {
     Outline,
     Rays,
     Number,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Dark,
+    Light,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -66,12 +94,15 @@ pub struct Theme {
     pub row_height: u8,
     pub font_size: u8,
     pub selection_bar: bool,
-    /// A picture behind everything, by the name of its file.
-    #[serde(default)]
-    pub glow: Option<String>,
     pub font: String,
     pub heading_font: String,
     pub code_font: String,
+    /// Its file only has colours for this one.
+    #[serde(skip)]
+    pub only: Option<Mode>,
+    /// Arranges the launcher in place of a layout.
+    #[serde(default)]
+    pub skin: Option<Skin>,
     pub dark: Palette,
     pub light: Palette,
 }
@@ -101,11 +132,23 @@ impl Theme {
         if !own.contains_key("name") {
             return Err("it has no name".to_string());
         }
+        let only = match (own.contains_key("dark"), own.contains_key("light")) {
+            (true, false) => Some(Mode::Dark),
+            (false, true) => Some(Mode::Light),
+            _ => None,
+        };
         let mut merged: Table = toml::from_str(GLASS).map_err(reason)?;
         merge(&mut merged, own);
-        let theme: Self = merged.try_into().map_err(reason)?;
+        super::skin::complete(&mut merged);
+        let theme = Self {
+            only,
+            ..merged.try_into().map_err(reason)?
+        };
         if !(20..=48).contains(&theme.row_height) || theme.radius > 16 {
             return Err("row_height must be 20 to 48 and radius at most 16".to_string());
+        }
+        if let Some(problem) = theme.skin.as_ref().and_then(Skin::problem) {
+            return Err(problem);
         }
         Ok(theme)
     }
@@ -160,6 +203,47 @@ fn merge(base: &mut Table, changes: Table) {
     }
 }
 
+/// Name and percentage of a colour such as `menu 60%`.
+fn opacity_of(text: &str) -> (&str, u16) {
+    let parts = text.strip_suffix('%').and_then(|text| text.split_once(' '));
+    let parts = parts.and_then(|(name, percent)| Some((name, percent.parse().ok()?)));
+    parts.unwrap_or((text, 100))
+}
+
+/// Whether a skin can use this name or number.
+pub(crate) fn is_color(text: &str) -> bool {
+    let (name, opacity) = opacity_of(text);
+    COLOR_NAMES.contains(&name) && opacity <= 100 || Rgba::parse(text).is_some()
+}
+
+impl Palette {
+    /// The colour that a skin calls so.
+    #[must_use]
+    pub fn color(&self, name: &str, accent: Rgba, on_accent: Rgba) -> Option<Rgba> {
+        let (name, opacity) = opacity_of(name);
+        let color = match name {
+            "accent" => accent,
+            "on-accent" => on_accent,
+            "background" => self.background,
+            "layer" => self.layer,
+            "raised" => self.raised,
+            "line" => self.line,
+            "text" => self.text,
+            "text-secondary" => self.text_secondary,
+            "text-muted" => self.text_muted,
+            "selection" => self.selection,
+            "menu" => self.menu,
+            "error" => self.error,
+            number => return Rgba::parse(number),
+        };
+        let alpha = u16::from(color.alpha) * opacity / 100;
+        Some(Rgba {
+            alpha: alpha.min(255) as u8,
+            ..color
+        })
+    }
+}
+
 impl Rgba {
     fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#')?;
@@ -210,7 +294,30 @@ mod tests {
         for text in BUILT_IN {
             Theme::parse(text).unwrap();
         }
-        assert_eq!(Theme::parse(GLASS).unwrap().name, DEFAULT_THEME);
+        assert_eq!(Theme::parse(BUILT_IN[0]).unwrap().name, DEFAULT_THEME);
+    }
+
+    #[test]
+    fn examples_in_the_guide_work() {
+        let examples = GUIDE.split("```toml\n").skip(1);
+        let themes: Vec<Theme> = examples
+            .map(|rest| Theme::parse(rest.split("```").next().unwrap()).unwrap())
+            .collect();
+        assert_eq!(themes.len(), 2);
+        assert!(themes[0].skin.is_none());
+        assert!(themes[1].skin.is_some());
+    }
+
+    #[test]
+    fn places_need_a_width() {
+        let theme = |more: &str| {
+            Theme::parse(&format!(
+                "name = 'Mine'\n[skin]\nwidth = 400\nheight = 300\n\
+                 [skin.results]\nrow_height = 30\nplaces = [{{ x = 1, y = 2 }}]\n{more}"
+            ))
+        };
+        assert!(theme("").unwrap_err().contains("row_width"));
+        assert!(theme("row_width = 50").is_ok());
     }
 
     #[test]
@@ -226,6 +333,50 @@ mod tests {
         assert_eq!(theme.dark.text, text);
         assert_eq!(theme.dark.line, glass.dark.line);
         assert_eq!(theme.light, glass.light);
+    }
+
+    #[test]
+    fn a_theme_with_one_set_of_colors_always_uses_it() {
+        let only = |more: &str| {
+            Theme::parse(&format!("name = 'Mine'\n{more}"))
+                .unwrap()
+                .only
+        };
+        assert_eq!(only("[dark]\ntext = '#ffffff'"), Some(Mode::Dark));
+        assert_eq!(only("[light]\ntext = '#000000'"), Some(Mode::Light));
+        assert_eq!(
+            only("[dark]\ntext = '#ffffff'\n[light]\ntext = '#000000'"),
+            None
+        );
+        assert_eq!(only(""), None);
+    }
+
+    #[test]
+    fn colors_of_a_skin_can_be_see_through() {
+        let palette = Theme::parse(GLASS).unwrap().dark;
+        let color = |name| palette.color(name, palette.text, palette.text);
+        assert_eq!(color("menu").unwrap().alpha, palette.menu.alpha);
+        let half = color("menu 50%").unwrap();
+        assert_eq!(
+            (half.red, half.alpha),
+            (palette.menu.red, palette.menu.alpha / 2)
+        );
+        assert!(is_color("menu 50%") && is_color("#102030"));
+        assert!(!is_color("menu 101%") && !is_color("menus 50%") && !is_color("menu x%"));
+    }
+
+    #[test]
+    fn a_selected_part_keeps_what_it_does_not_change() {
+        let theme = Theme::parse(
+            "name = 'a'\n[skin]\nwidth = 400\nheight = 300\n[skin.results]\nrow_height = 30\n\
+             parts = [{ show = 'title', x = 7, size = 12, selected = { size = 20 } }]",
+        );
+        let skin = theme.unwrap().skin.unwrap();
+        let part = &skin.results.parts[0];
+        let selected = part.selected.as_ref().unwrap();
+        let of = |part: &crate::skin::Part| (part.show, part.x.to_string(), part.size.to_string());
+        assert_eq!(of(part).2, "12");
+        assert_eq!(of(selected), (part.show, "7".to_string(), "20".to_string()));
     }
 
     #[test]
@@ -253,7 +404,9 @@ mod tests {
         let (themes, problems) = Theme::all(&folder);
         fs::remove_dir_all(&folder).unwrap();
         let names: Vec<_> = themes.iter().map(|theme| theme.name.as_str()).collect();
-        assert_eq!(names, ["Glass", "Slate", "Ember", "Mine"]);
+        assert_eq!(names[0], DEFAULT_THEME);
+        assert_eq!(names.len(), BUILT_IN.len() + 1);
+        assert_eq!(names.last(), Some(&"Mine"));
         assert_eq!(problems.len(), 2, "{problems:?}");
     }
 }

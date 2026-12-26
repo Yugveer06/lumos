@@ -2,10 +2,12 @@
 //! Resolves `.lnk` shortcuts to target executables to avoid shortcut arrow overlays,
 //! and uses GDI `GetDIBits` with dynamic `BITMAP` sizing for uncropped 32x32/48x48 RGBA icons.
 
-use super::wide;
+use super::com::Object;
+use super::{APPS_FOLDER, wide};
 use crate::image::{RgbaImage, has_no_opacity};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
     DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC,
@@ -14,10 +16,17 @@ use windows_sys::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize, STGM_READ,
 };
-use windows_sys::Win32::UI::Shell::ExtractIconExW;
+use windows_sys::Win32::UI::Shell::{
+    ExtractIconExW, SHCreateItemFromParsingName, SIIGBF, SIIGBF_ICONONLY,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW,
 };
+use windows_sys::core::{GUID, HRESULT};
+
+static IID_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
+const GET_IMAGE: usize = 3;
+type GetImage = unsafe extern "system" fn(*mut c_void, SIZE, SIIGBF, *mut HBITMAP) -> HRESULT;
 
 /// RAII guard for thread COM initialization state.
 pub struct ComGuard(bool);
@@ -49,7 +58,7 @@ impl Drop for ComGuard {
 struct IUnknownVtbl {
     pub query_interface: unsafe extern "system" fn(
         this: *mut c_void,
-        riid: *const windows_sys::core::GUID,
+        riid: *const GUID,
         ppv: *mut *mut c_void,
     ) -> i32,
     pub add_ref: unsafe extern "system" fn(this: *mut c_void) -> u32,
@@ -79,6 +88,12 @@ struct IShellLinkWVtbl {
 
 /// `size` is what is wanted; a program may only have smaller ones.
 pub fn extract_app_icon(path: &Path, size: i32) -> Option<RgbaImage> {
+    if path
+        .to_str()
+        .is_some_and(|path| path.starts_with(APPS_FOLDER))
+    {
+        return store_icon(path, size);
+    }
     let is_shortcut = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
@@ -90,8 +105,56 @@ pub fn extract_app_icon(path: &Path, size: i32) -> Option<RgbaImage> {
     hicon_to_rgba(hicon)
 }
 
+/// Apps of the Store keep their icons in packages that only Windows reads.
+fn store_icon(path: &Path, size: i32) -> Option<RgbaImage> {
+    let _com = ComGuard::new();
+    let path = wide(path);
+    let mut factory = std::ptr::null_mut();
+    let mut bitmap = std::ptr::null_mut();
+    // SAFETY: The path is null-terminated. The object is only used if it was
+    // made, and the bitmap, which is ours, is deleted once.
+    let mut image = unsafe {
+        let result = SHCreateItemFromParsingName(
+            path.as_ptr(),
+            std::ptr::null_mut(),
+            &raw const IID_IMAGE_FACTORY,
+            &raw mut factory,
+        );
+        if result < 0 || factory.is_null() {
+            return None;
+        }
+        let factory = Object(factory);
+        let wanted = SIZE { cx: size, cy: size };
+        let get = factory.method::<GetImage>(GET_IMAGE);
+        if get(factory.0, wanted, SIIGBF_ICONONLY, &raw mut bitmap) < 0 || bitmap.is_null() {
+            return None;
+        }
+        let mut info: ICONINFO = std::mem::zeroed();
+        info.hbmColor = bitmap;
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        let image = read_icon(dc, &info);
+        DeleteDC(dc);
+        DeleteObject(bitmap.cast());
+        image
+    }?;
+    undo_opacity(&mut image.pixels);
+    Some(image)
+}
+
+/// Colours that were multiplied with their opacity become full ones again.
+fn undo_opacity(pixels: &mut [u8]) {
+    for pixel in pixels.chunks_exact_mut(4) {
+        let opacity = u32::from(pixel[3]);
+        if opacity > 0 {
+            for color in &mut pixel[..3] {
+                *color = (u32::from(*color) * 255 / opacity).min(255) as u8;
+            }
+        }
+    }
+}
+
 pub fn resolve_lnk_target(path: &Path) -> Option<PathBuf> {
-    const CLSID_SHELLLINK: windows_sys::core::GUID = windows_sys::core::GUID {
+    const CLSID_SHELLLINK: GUID = GUID {
         data1: 0x0002_1401,
         data2: 0x0000,
         data3: 0x0000,
@@ -103,7 +166,7 @@ pub fn resolve_lnk_target(path: &Path) -> Option<PathBuf> {
     let _com_guard = ComGuard::new();
     let mut shell_link_ptr: *mut c_void = std::ptr::null_mut();
     let clsid = CLSID_SHELLLINK;
-    let iid_shell = windows_sys::core::GUID {
+    let iid_shell = GUID {
         data1: 0x0002_14f9,
         data2: 0x0000,
         data3: 0x0000,
@@ -141,7 +204,7 @@ unsafe fn read_lnk_target_from_interface(
     shell_link_ptr: *mut c_void,
     path_wide: &[u16],
 ) -> Option<PathBuf> {
-    const IID_IPERSISTFILE: windows_sys::core::GUID = windows_sys::core::GUID {
+    const IID_IPERSISTFILE: GUID = GUID {
         data1: 0x0000_010b,
         data2: 0x0000,
         data3: 0x0000,
@@ -343,6 +406,23 @@ unsafe fn read_bitmap(dc: HDC, bitmap: HBITMAP, width: u32, height: u32) -> Opti
 mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::CreateIcon;
+
+    #[test]
+    fn apps_of_the_store_have_icons() {
+        let settings = "shell:AppsFolder\\windows.immersivecontrolpanel_cw5n1h2txyewy\
+                        !microsoft.windows.immersivecontrolpanel";
+        let image = extract_app_icon(Path::new(settings), 32).unwrap();
+        assert_eq!((image.width, image.height), (32, 32));
+        assert!(image.pixels.chunks(4).any(|pixel| pixel[3] == 255));
+        assert!(extract_app_icon(Path::new("shell:AppsFolder\\Lumos.No!App"), 32).is_none());
+    }
+
+    #[test]
+    fn half_transparent_colors_become_full_again() {
+        let mut pixels = [64, 128, 0, 128, 9, 9, 9, 0, 10, 20, 30, 255];
+        undo_opacity(&mut pixels);
+        assert_eq!(pixels, [127, 255, 0, 128, 9, 9, 9, 0, 10, 20, 30, 255]);
+    }
 
     #[test]
     fn masked_out_pixels_of_an_icon_are_transparent() {

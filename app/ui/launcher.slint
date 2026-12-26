@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { LumosTheme, LayoutKind, ProgressSign } from "tokens.slint";
 export { LumosTheme, LayoutKind, ProgressSign }
-export { SettingsWindow, Controls, Recording } from "settings.slint";
+export { SettingsWindow, Controls, Recording, CardShape, Miniature } from "settings.slint";
 import { SearchBar } from "components/Input.slint";
 export { MessageWindow } from "message.slint";
 export { TrayMenu } from "tray-menu.slint";
@@ -10,6 +10,9 @@ export { Results, JobSign }
 import { Drawing } from "components/Progress.slint";
 export { Drawing }
 import { FormPage, FormInput } from "components/FormPage.slint";
+import { SkinView, SkinAbove } from "components/Skin.slint";
+import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase, Clock, Frost } from "components/Paint.slint";
+export { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase }
 import { Popover } from "components/Popover.slint";
 import { Icons } from "components/Icons.slint";
 export { Icons }
@@ -23,13 +26,13 @@ export component LauncherWindow inherits Window {
     title: "Lumos";
     no-frame: true;
     always-on-top: true;
-    width: 682px;
-    height: 430px;
+    width: Skin.width;
+    height: Skin.height;
     icon: @image-url("../assets/lumos-128.png");
     default-font-family: LumosTheme.font;
     default-font-size: LumosTheme.body;
     // A window without a backdrop behind it renders transparency as black.
-    background: root.backdrop-active ? LumosTheme.background : LumosTheme.background.with-alpha(1.0);
+    background: Skin.is-clear ? transparent : root.backdrop-active ? LumosTheme.background : LumosTheme.background.with-alpha(1.0);
 
     in property <bool> backdrop-active: false;
 
@@ -78,6 +81,7 @@ export component LauncherWindow inherits Window {
     callback form-submitted();
     callback open-settings();
     callback open-lumos-menu();
+    callback page-changed(bool);
     callback menu-search-changed(string);
     callback menu-chosen(string);
 
@@ -85,9 +89,16 @@ export component LauncherWindow inherits Window {
     property <int> selected: Results.selected;
 
     // Content moves in after the window is there, so it never waits for motion.
-    public function enter() { entrance.play(); }
+    public function enter() {
+        opened.play();
+        root.turn-page();
+    }
+    function turn-page() {
+        entrance.play();
+        turned.play();
+    }
 
-    changed page-title => { entrance.play(); }
+    changed page-title => { root.turn-page(); }
 
     public function move-cursor-to-end() { search.move-cursor-to-end(); }
 
@@ -103,20 +114,28 @@ export component LauncherWindow inherits Window {
 
     property <bool> is-dark: LumosTheme.is-dark;
     changed is-dark => { root.match-widgets(); }
-    init => { root.match-widgets(); }
+    property <string> shown-filter: root.has-filters && !root.form-open ? root.filter.title : "";
+    changed shown-filter => { root.tell-skin(); }
+    property <bool> has-page: root.form-open || Results.is-grid;
+    changed has-page => { root.page-changed(root.has-page); }
+    property <bool> has-back: root.page-title != "";
+    changed has-back => { root.tell-skin(); }
+    function tell-skin() {
+        Skin.filter-title = root.shown-filter;
+        Skin.has-filter = root.shown-filter != "";
+        Skin.has-back = root.has-back;
+    }
+
+    init => {
+        root.tell-skin();
+        root.match-widgets();
+    }
 
     function match-widgets() {
         Palette.color-scheme = root.is-dark ? ColorScheme.dark : ColorScheme.light;
     }
 
     forward-focus: search;
-
-    Image {
-        width: 100%;
-        height: 100%;
-        source: LumosTheme.glow;
-        image-fit: fill;
-    }
 
     FocusScope {
         capture-key-pressed(event) => {
@@ -142,9 +161,38 @@ export component LauncherWindow inherits Window {
         TouchArea { clicked => { search.focus-search(); } }
 
         entrance := Entrance { }
+        opened := Clock { length: Skin.motion-length; }
+        turned := Clock { length: Skin.motion-length; }
 
-        VerticalLayout {
+        if Skin.is-custom: SkinView {
+            has-page: root.has-page;
+            opened: opened.now;
+            turned: turned.now;
+            menu-clicked => {
+                if (root.page-title != "") {
+                    root.leave-page();
+                } else {
+                    root.open-lumos-menu();
+                }
+            }
+            filter-clicked => { root.open-filters(); }
+            closed => { root.escape-pressed(); }
+            dragged => { root.drag-window(); }
+        }
+
+        Rectangle {
             search := SearchBar {
+                x: Skin.is-custom ? Skin.search.x : 0px;
+                y: Skin.is-custom ? Skin.search.y : 0px;
+                width: Skin.is-custom ? Skin.search.width : parent.width;
+                height: Skin.is-custom ? Skin.search.height : 46px;
+                is-bare: Skin.is-custom;
+                font: Skin.is-custom ? Skin.search.font : LumosTheme.heading-font;
+                font-size: Skin.is-custom ? Skin.search.size : LumosTheme.heading;
+                font-weight: Skin.is-custom ? Skin.search.weight : 400;
+                text-color: Skin.is-custom ? Skin.search.color : LumosTheme.text;
+                align: Skin.is-custom && Skin.search.align == PartAlign.center ? center : Skin.is-custom && Skin.search.align == PartAlign.right ? right : left;
+                caret: Skin.is-custom && Skin.search.caret > 0px ? Skin.search.caret : 1.5px;
                 text <=> root.search-text;
                 placeholder: root.page-title == "" ? "Search apps, files and commands"
                     : root.form-open ? root.page-title : root.page-title + "...";
@@ -161,14 +209,18 @@ export component LauncherWindow inherits Window {
                 accepted => { Results.activate(Results.selected); }
                 moved(delta, wraps) => {
                     if (Results.is-grid && abs(delta) <= 8) {
-                        Results.selected = Results.neighbor(Results.selected, 0, wraps ? delta : Results.page(delta / 8));
+                        Results.select(Results.neighbor(Results.selected, 0, wraps ? delta : Results.page(delta / 8)));
                     } else {
-                        Results.move(delta, wraps);
+                        Results.move(delta * (Skin.is-custom && abs(delta) == 1 ? Skin.columns : 1), wraps);
                     }
                 }
-                has-tiles: Results.is-grid && !root.form-open;
+                has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open;
                 moved-across(delta) => {
-                    Results.selected = Results.neighbor(Results.selected, delta, 0);
+                    if (Results.is-grid) {
+                        Results.select(Results.neighbor(Results.selected, delta, 0));
+                    } else {
+                        Results.move(delta, false);
+                    }
                 }
                 escaped => { root.escape-pressed(); }
                 backspace-on-empty => { root.leave-page(); }
@@ -185,10 +237,13 @@ export component LauncherWindow inherits Window {
                 control-key(text, shift) => { root.control-key(text, shift) }
             }
 
-            Line { }
+            if !Skin.is-custom: Line { y: 46px; }
 
             Rectangle {
-                vertical-stretch: 1;
+                x: Skin.is-custom ? Skin.page.x : 0px;
+                y: Skin.is-custom ? Skin.page.y : 47px;
+                width: Skin.is-custom ? Skin.page.width : parent.width;
+                height: Skin.is-custom ? Skin.page.height : parent.height - 47px;
                 clip: true;
 
                 VerticalLayout {
@@ -205,8 +260,8 @@ export component LauncherWindow inherits Window {
 
                     if root.form-open: Rectangle {
                         height: 40px;
-                        background: LumosTheme.layer;
-                        Line { y: 0px; }
+                        background: Skin.actions-frame.is-set ? transparent : LumosTheme.layer;
+                        if !Skin.actions-frame.is-set: Line { y: 0px; }
                         HorizontalLayout {
                             padding-left: 12px;
                             spacing: 6px;
@@ -232,14 +287,20 @@ export component LauncherWindow inherits Window {
                     }
 
                     if !root.form-open && Results.is-grid: Grid { }
-                    if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.side-view: SideView { }
-                    if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.best-match: BestMatch { }
-                    if !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.columns: Columns { }
+                    if !Skin.is-custom && !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.side-view: SideView { }
+                    if !Skin.is-custom && !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.best-match: BestMatch { }
+                    if !Skin.is-custom && !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.columns: Columns { }
                 }
             }
         }
 
-        TouchArea {
+        if Skin.is-custom: SkinAbove {
+            has-page: root.has-page;
+            has-form: root.form-open;
+            opened: opened.now;
+        }
+
+        if !Skin.is-custom: TouchArea {
             y: 0px;
             height: 6px;
             pointer-event(event) => {
@@ -258,18 +319,47 @@ export component LauncherWindow inherits Window {
             clicked => { root.awaits-letter = false; }
         }
 
-        if root.awaits-letter && root.shows-space-keys: SpaceKeys {
-            x: 8px;
-            y: 44px;
+        if root.awaits-letter && root.shows-space-keys: Rectangle {
+            if Skin.menu-frame.blurs: Frost {
+                x: letters.x;
+                y: letters.y;
+                width: letters.width;
+                height: letters.height;
+                part: Skin.menu-frame;
+            }
+            letters := SpaceKeys {
+            is-from-top: true;
+            is-from-left: true;
+            x: Skin.menu-least-height > 0px ? Skin.menu-place.x : Skin.is-custom ? clamp(Skin.menu-button.x - 8px, 8px, max(8px, parent.width - self.width - 8px)) : 8px;
+            y: self.lift + (Skin.is-custom ? Skin.search.y + Skin.search.height + 8px : 44px);
+            room: parent.height - self.y - 8px;
             targets: root.space-keys;
             chosen(id) => { root.space-key-chosen(id); }
         }
+        }
 
-        if root.has-menu: Popover {
-            x: root.menu == MenuKind.lumos ? 8px : parent.width - self.width - 8px;
-            y: root.menu != MenuKind.actions ? 44px - self.lift
-                : self.lift + parent.height - self.height - (Results.is-grid ? 38px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 38px : 78px));
-            width: root.menu == MenuKind.filters ? 240px : 300px;
+        if root.has-menu: Rectangle {
+            if Skin.menu-frame.blurs: Frost {
+                x: popover.x + (popover.is-from-left ? 0px : popover.width * (1 - popover.scale));
+                y: popover.y + (popover.is-from-top ? 0px : popover.height * (1 - popover.scale));
+                width: popover.width * popover.scale;
+                height: popover.height * popover.scale;
+                part: Skin.menu-frame;
+            }
+            popover := Popover {
+            property <length> below-bar: max(Skin.search.y + Skin.search.height, Skin.filter-button.y + Skin.filter-button.height) + 8px;
+            is-at-bottom: root.menu == MenuKind.actions && (!self.is-own || !Skin.menu-is-placed || Skin.menu-goes-up);
+            is-from-top: !self.is-at-bottom;
+            is-from-left: root.menu == MenuKind.lumos;
+            // One that covers the results is the same for everything.
+            property <bool> is-own-place: root.menu == MenuKind.actions || Skin.menu-least-height > 0px;
+            x: self.slide + (Skin.menu-is-placed && self.is-own-place ? Skin.menu-place.x : root.menu == MenuKind.lumos ? (Skin.is-custom ? max(8px, Skin.menu-button.x - 8px) : 8px)
+                : root.menu == MenuKind.filters && Skin.is-custom ? clamp(Skin.filter-button.x + Skin.filter-button.width - self.width, 8px, parent.width - self.width - 8px)
+                : Skin.menu-is-placed ? Skin.menu-place.x : parent.width - self.width - 8px);
+            y: self.lift + (!self.is-own-place ? (Skin.is-custom ? self.below-bar : 44px)
+                : Skin.menu-is-placed ? Skin.menu-place.y - (Skin.menu-goes-up ? self.height : 0px)
+                : parent.height - self.height - (Skin.is-custom ? 46px : Results.is-grid ? 38px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 38px : 78px)));
+            width: Skin.menu-row-height > 0px ? Skin.menu-width : root.menu == MenuKind.filters ? 240px : 300px;
             placeholder: root.menu == MenuKind.filters ? "Search..." : "Find an action";
             nothing: root.menu == MenuKind.filters ? "Nothing with this name" : "No action with this name";
             key: root.menu == MenuKind.filters ? "p" : "k";
@@ -279,6 +369,7 @@ export component LauncherWindow inherits Window {
             closed => { root.menu = MenuKind.closed; }
             search-changed(text) => { root.menu-search-changed(text); }
             chosen(id) => { root.menu-chosen(id); }
+        }
         }
     }
 }

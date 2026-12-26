@@ -2705,6 +2705,8 @@ dependencies = [
  "raw-window-handle",
  "thiserror 2.0.20",
  "window-vibrancy",
+ "windows",
+ "windows-numerics",
  "windows-sys 0.61.2",
 ]
 

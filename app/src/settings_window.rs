@@ -4,11 +4,12 @@
 use crate::home_row::{self, Place as HomeRowPlace};
 use crate::hotkeys::{self, Hotkeys};
 use crate::icons;
-use crate::palette::{action, held_digit, lay_out, shown_action, split_at_match};
+use crate::palette::{action, held_digit, place_rows, shown_action, split_at_match};
+use crate::skin;
 use crate::theme;
 use crate::{
-    Action, ChoiceCard, Controls, Recording, ResultItem, Results, SettingKind, SettingRow,
-    SettingsWindow,
+    Action, ChoiceCard, Controls, LumosTheme, Recording, ResultItem, Results, SettingKind,
+    SettingRow, SettingsWindow,
 };
 use api::{
     CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
@@ -19,7 +20,7 @@ use platform::PlatformServices;
 use plugin_host::Permissions;
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
-use runtime::theme::{DEFAULT_THEME, Rgba, Theme};
+use runtime::theme::{DEFAULT_THEME, Mode, Rgba, Theme};
 use serde_json::{Value, json};
 use slint::platform::Key;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -75,7 +76,6 @@ enum Target {
     CheckForUpdates,
     OpenDataFolder,
     Themes,
-    Layouts,
     Mode,
     Motion,
     Progress,
@@ -549,7 +549,9 @@ impl State {
             .collect();
         let listed: Vec<Place> = found.iter().map(|item| item.place.clone()).collect();
         let results = self.window.global::<Results>();
-        lay_out(&self.window.global(), &results, &mut shown);
+        let tokens = self.window.global::<LumosTheme>();
+        let (row_height, section_height) = (tokens.get_row_height(), tokens.get_section_height());
+        results.set_height(place_rows(&mut shown, row_height, section_height, 1));
         let is_same_list = listed == self.listed;
         self.listed = listed;
         if is_same_list {
@@ -660,6 +662,7 @@ impl State {
             return "Show Settings";
         }
         match self.rows.row_data(0) {
+            Some(row) if row.is_fixed => "",
             Some(row) if row.kind == SettingKind::Cards => "Next",
             Some(row) if row.is_alone && row.kind == SettingKind::Choice => "Next",
             Some(row) if row.is_alone && row.kind == SettingKind::Button => "Open",
@@ -729,8 +732,7 @@ impl State {
             Some(Target::SuperKey) => self.host.hotkeys.super_key_choice() != 0,
             Some(Target::SuperKeyTap) => self.host.hotkeys.super_key_tap() != 0,
             Some(Target::Themes) => self.look().theme.name != DEFAULT_THEME,
-            Some(Target::Layouts) => theme::has_own_layout(settings),
-            Some(Target::Mode) => theme::mode(settings) != 0,
+            Some(Target::Mode) => self.look().theme.only.is_none() && theme::mode(settings) != 0,
             Some(Target::Motion) => theme::motion(settings) != 0,
             Some(Target::Progress) => theme::progress(settings) != 0,
             Some(Target::Field(field)) => self
@@ -757,7 +759,6 @@ impl State {
                 return;
             }
             Some(Target::Themes) => theme::choose_theme(settings.as_ref(), DEFAULT_THEME),
-            Some(Target::Layouts) => theme::reset_layout(settings.as_ref()),
             Some(Target::Mode) => theme::choose_mode(settings.as_ref(), 0),
             Some(Target::Motion) => theme::choose_motion(settings.as_ref(), 0),
             Some(Target::Progress) => theme::choose_progress(settings.as_ref(), 0),
@@ -1019,15 +1020,8 @@ impl State {
                 text: theme::color(palette.text),
                 accent: theme::color(look.accent_of(theme)),
                 edge: theme::edge(&palette.selection_edge),
-                ..ChoiceCard::default()
+                miniature: skin::miniature(&look.with(theme)),
             }
-        });
-        let layout_cards = theme::LAYOUTS.iter().map(|(layout, _, title)| ChoiceCard {
-            title: (*title).into(),
-            is_chosen: *layout == look.layout,
-            is_layout: true,
-            layout: theme::layout_kind(*layout),
-            ..ChoiceCard::default()
         });
         let cards = |target, title, description, cards: Vec<ChoiceCard>| {
             let mut row = Row::new(target, SettingKind::Cards, title, description);
@@ -1047,22 +1041,10 @@ impl State {
             cards(
                 Target::Themes,
                 "Theme",
-                "Colors, corners and fonts",
+                "How Lumos looks, and how it is arranged",
                 theme_cards.collect(),
             ),
-            cards(
-                Target::Layouts,
-                "Layout",
-                "How the launcher arranges results",
-                layout_cards.collect(),
-            ),
-            choice_row(
-                Target::Mode,
-                "Light or Dark",
-                "Which colors of the theme to use",
-                &theme::MODES,
-                theme::mode(settings),
-            ),
+            mode_row(&look.theme, settings),
             choice_row(
                 Target::Motion,
                 "Animations",
@@ -1089,11 +1071,6 @@ impl State {
                 let shown = self.rows.row_data(row);
                 if let Some(card) = shown.and_then(|row| row.cards.row_data(card)) {
                     theme::choose_theme(settings, &card.title);
-                }
-            }
-            Target::Layouts => {
-                if let Some((_, id, _)) = theme::LAYOUTS.get(card) {
-                    theme::choose_layout(settings, id);
                 }
             }
             _ => return,
@@ -1363,6 +1340,7 @@ impl State {
                 self.host.hotkeys.choose_super_key_tap(option);
                 return self.refresh();
             }
+            Target::Mode if self.look().theme.only.is_some() => return,
             Target::Mode => theme::choose_mode(settings, option),
             Target::Motion => theme::choose_motion(settings, option),
             Target::Progress => theme::choose_progress(settings, option),
@@ -1666,6 +1644,25 @@ fn choice_row(
     row.value(choices[chosen].1)
 }
 
+fn mode_row(theme: &Theme, settings: &dyn SettingsApi) -> Row {
+    const TITLE: &str = "Light or Dark";
+    let Some(only) = theme.only else {
+        let description = "Which colors of the theme to use";
+        let chosen = theme::mode(settings);
+        return choice_row(Target::Mode, TITLE, description, &theme::MODES, chosen);
+    };
+    let (id, version) = match only {
+        Mode::Dark => ("dark", "a dark"),
+        Mode::Light => ("light", "a light"),
+    };
+    let chosen = theme::MODES.iter().position(|(known, _)| *known == id);
+    let description = format!("{} only has {version} version", theme.name);
+    let chosen = chosen.unwrap_or_default();
+    let mut row = choice_row(Target::Mode, TITLE, &description, &theme::MODES, chosen);
+    row.view.is_fixed = true;
+    row
+}
+
 /// What to say about updates, and what the button beside it does.
 fn update_words(state: UpdateState) -> (String, String) {
     let check = "Check for Updates".to_string();
@@ -1694,7 +1691,6 @@ fn own_icon(target: &Target) -> &'static str {
         Target::LaunchAtLogin => "play",
         Target::TrayIcon => "monitor",
         Target::Themes => "color",
-        Target::Layouts => "window",
         Target::Mode => "eye",
         Target::Motion => "video",
         Target::Progress => "clock",

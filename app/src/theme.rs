@@ -1,31 +1,31 @@
 //! Applies the chosen theme, and follows Windows where the theme does.
 
+use crate::palette::{self, update_results};
+use crate::skin;
 use crate::{LauncherWindow, LayoutKind, LumosTheme, ProgressSign, SettingsWindow};
 use api::SettingsApi;
 use platform::{Corners, PlatformServices};
 use raw_window_handle::HasWindowHandle;
+use runtime::skin::Skin;
 use runtime::theme::{
-    self as themes, Accent, DEFAULT_THEME, GLASS, Layout, Palette, Rgba, Theme, WindowCorners,
+    self as themes, Accent, DEFAULT_THEME, GUIDE, Layout, Mode, Palette, Rgba, Theme, WindowCorners,
 };
 use serde_json::{Value, json};
 use slint::{Color, ComponentHandle, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 const SECTION: &str = "appearance";
 const THEME: &str = "theme";
-const LAYOUT: &str = "layout";
 const MODE: &str = "mode";
+const CHECK_EVERY: Duration = Duration::from_millis(400);
 const MOTION: &str = "animations";
 const PROGRESS: &str = "progress";
 const QUICK_MS: i64 = 90;
 const CALM_MS: i64 = 140;
 
-pub const LAYOUTS: [(Layout, &str, &str); 3] = [
-    (Layout::BestMatch, "best-match", "Best Match"),
-    (Layout::SideView, "side-view", "Side View"),
-    (Layout::Columns, "columns", "Columns"),
-];
 /// Stored value and name; the first follows Windows.
 pub const MODES: [(&str, &str); 3] = [
     ("system", "Match Windows"),
@@ -49,10 +49,10 @@ pub const PROGRESS_SIGNS: [(&str, &str); 5] = [
 #[derive(Clone, PartialEq)]
 pub struct Look {
     pub theme: Theme,
-    pub layout: Layout,
     progress: ProgressSign,
     pub is_dark: bool,
-    has_motion: bool,
+    pub has_motion: bool,
+    pub has_transparency: bool,
     system_accent: Option<[u8; 3]>,
 }
 
@@ -69,11 +69,7 @@ pub fn folder() -> PathBuf {
 pub fn prepare_folder() -> std::io::Result<PathBuf> {
     let folder = folder();
     std::fs::create_dir_all(&folder)?;
-    let help = format!(
-        "Put themes here as .toml files, then open the settings of Lumos again.\n\
-         This is the Glass theme, to copy from:\n\n{GLASS}"
-    );
-    std::fs::write(folder.join("README.txt"), help)?;
+    std::fs::write(folder.join("README.md"), GUIDE)?;
     Ok(folder)
 }
 
@@ -86,10 +82,8 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
     let theme = Theme::named(&chosen, &folder())
         .or_else(|| Theme::named(DEFAULT_THEME, &folder()))
         .expect("the default theme is built in");
-    let layout = text(LAYOUT).and_then(|id| LAYOUTS.iter().find(|(_, known, _)| *known == id));
     let system = platform.appearance();
     Look {
-        layout: layout.map_or(theme.layout, |(layout, ..)| *layout),
         progress: match text(PROGRESS).as_deref() {
             Some("circle") => ProgressSign::Circle,
             Some("outline") => ProgressSign::Outline,
@@ -102,9 +96,10 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
                 themes::ProgressSign::Number => ProgressSign::Number,
             },
         },
-        is_dark: match text(MODE).as_deref() {
-            Some("light") => false,
-            Some("dark") => true,
+        is_dark: match (theme.only, text(MODE).as_deref()) {
+            (Some(only), _) => only == Mode::Dark,
+            (None, Some("light")) => false,
+            (None, Some("dark")) => true,
             _ => system.is_dark,
         },
         has_motion: match text(MOTION).as_deref() {
@@ -112,6 +107,7 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
             Some("off") => false,
             _ => system.has_motion,
         },
+        has_transparency: system.has_transparency,
         system_accent: system.accent,
         theme,
     }
@@ -120,21 +116,6 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
 pub fn choose_theme(settings: &dyn SettingsApi, name: &str) {
     let value = (name != DEFAULT_THEME).then(|| json!(name));
     settings.set_value(SECTION, THEME, value);
-    // Each theme brings its own layout until the user picks one again.
-    settings.set_value(SECTION, LAYOUT, None);
-}
-
-pub fn choose_layout(settings: &dyn SettingsApi, id: &str) {
-    settings.set_value(SECTION, LAYOUT, Some(json!(id)));
-}
-
-/// Goes back to the layout of the theme.
-pub fn reset_layout(settings: &dyn SettingsApi) {
-    settings.set_value(SECTION, LAYOUT, None);
-}
-
-pub fn has_own_layout(settings: &dyn SettingsApi) -> bool {
-    settings.value(SECTION, LAYOUT).is_some()
 }
 
 /// Position of the stored value among `choices`, whose first is the default.
@@ -190,6 +171,35 @@ pub fn forget_applied() {
     APPLIED.set(None);
 }
 
+/// Shows what was changed in the file of a theme, while the launcher is open.
+pub fn follow_changes(palette: palette::Palette) -> slint::Timer {
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, CHECK_EVERY, move || {
+        if palette.is_visible.load(Ordering::SeqCst) {
+            follow(&palette);
+        }
+    });
+    timer
+}
+
+/// Follows a theme that somebody is writing, as long as the launcher is open.
+fn follow(palette: &palette::Palette) {
+    thread_local! {
+        static CHANGED: RefCell<Option<std::time::SystemTime>> = const { RefCell::new(None) };
+    }
+    let entries = std::fs::read_dir(folder()).into_iter().flatten().flatten();
+    let times = entries.filter_map(|entry| entry.metadata().ok()?.modified().ok());
+    let latest = times.max();
+    if CHANGED.replace(latest) == latest {
+        return;
+    }
+    let settings = crate::SETTINGS.with_borrow(Clone::clone);
+    if let (Some(window), Some(settings)) = (palette.window.upgrade(), settings) {
+        refresh(&window, settings.as_ref(), palette.platform.as_ref());
+        update_results(&window, &palette.core, &window.get_search_text());
+    }
+}
+
 /// Brings the launcher up to date.
 pub fn refresh(
     window: &LauncherWindow,
@@ -201,8 +211,21 @@ pub fn refresh(
         return;
     }
     set_tokens(&window.global::<LumosTheme>(), &look);
-    if let Ok(handle) = window.window().window_handle().window_handle() {
+    let window_handle = window.window().window_handle();
+    let handle = window_handle.window_handle().ok();
+    let (panes, motion) = skin::glass(&look);
+    let has_glass = handle.is_some_and(|handle| {
+        let made = platform.set_glass(handle.as_raw(), &panes, motion);
+        if let Err(e) = &made {
+            eprintln!("Failed to blur what is behind Lumos: {e}");
+        }
+        made.is_ok() && !panes.is_empty()
+    });
+    skin::apply(&window.global(), &look, &folder(), has_glass);
+    if let Some(handle) = handle {
         platform.style_window(handle.as_raw(), look.corners(), look.is_dark);
+        let is_clear = look.skin().is_some_and(|skin| skin.is_clear);
+        platform.set_window_clear(handle.as_raw(), is_clear);
         APPLIED.set(Some(look));
     }
 }
@@ -215,6 +238,17 @@ pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn Pl
 }
 
 impl Look {
+    pub fn skin(&self) -> Option<&Skin> {
+        self.theme.skin.as_ref()
+    }
+
+    /// The colour that a skin calls so.
+    pub fn color(&self, name: &str) -> Option<Rgba> {
+        let accent = self.accent_of(&self.theme);
+        let palette = self.palette_of(&self.theme);
+        palette.color(name, accent, on_accent(accent))
+    }
+
     pub fn corners(&self) -> Corners {
         match self.theme.window_corners {
             WindowCorners::Square => Corners::Square,
@@ -223,8 +257,21 @@ impl Look {
         }
     }
 
+    fn is_dark_in(&self, theme: &Theme) -> bool {
+        theme.only.map_or(self.is_dark, |only| only == Mode::Dark)
+    }
+
+    /// The same with another theme.
+    pub fn with(&self, theme: &Theme) -> Self {
+        Self {
+            is_dark: self.is_dark_in(theme),
+            theme: theme.clone(),
+            ..self.clone()
+        }
+    }
+
     pub fn palette_of<'a>(&self, theme: &'a Theme) -> &'a Palette {
-        if self.is_dark {
+        if self.is_dark_in(theme) {
             &theme.dark
         } else {
             &theme.light
@@ -254,7 +301,7 @@ impl Look {
     }
 }
 
-pub fn layout_kind(layout: Layout) -> LayoutKind {
+fn layout_kind(layout: Layout) -> LayoutKind {
     match layout {
         Layout::SideView => LayoutKind::SideView,
         Layout::BestMatch => LayoutKind::BestMatch,
@@ -267,7 +314,7 @@ pub fn set_tokens(tokens: &LumosTheme, look: &Look) {
     let palette = look.palette_of(theme);
     let accent = look.accent_of(theme);
     tokens.set_is_dark(look.is_dark);
-    tokens.set_layout(layout_kind(look.layout));
+    tokens.set_layout(layout_kind(theme.layout));
     tokens.set_progress(look.progress);
     tokens.set_background(color(palette.background));
     tokens.set_layer(color(palette.layer));
@@ -297,9 +344,6 @@ pub fn set_tokens(tokens: &LumosTheme, look: &Look) {
     tokens.set_row_height(f32::from(theme.row_height));
     tokens.set_body(f32::from(theme.font_size));
     tokens.set_selection_bar(theme.selection_bar);
-    let glow = theme.glow.as_ref().map(|file| folder().join(file));
-    let glow = glow.and_then(|file| slint::Image::load_from_path(&file).ok());
-    tokens.set_glow(glow.unwrap_or_default());
 }
 
 pub fn color(color: Rgba) -> Color {

@@ -1,0 +1,601 @@
+//! Draws the launcher the way a theme describes it. See `crates/config/src/skin.rs`.
+import { ScrollView } from "std-widgets.slint";
+import { LumosTheme, ProgressSign } from "../tokens.slint";
+import { Results, ResultItem, JobSign, ItemIcon, HeroKind, Action } from "Results.slint";
+import { Icons, KindIcon, CheckIcon } from "Icons.slint";
+import { Progress, Drawing } from "Progress.slint";
+import { Keys } from "Controls.slint";
+import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Clock, Spring, Scroller, Touched, Frost, Painted, Words } from "Paint.slint";
+
+// One part, for one result.
+export component PartView inherits Rectangle {
+    in property <Part> part;
+    // Of an entry in a menu.
+    in property <[string]> keys;
+    in property <string> short;
+    in property <ResultItem> item;
+    in property <int> index;
+    in property <bool> is-window;
+    in property <bool> is-chosen;
+    // Milliseconds since it could be seen.
+    in property <float> clock: 1000000;
+
+    property <float> shown: root.part.enter == PartEnter.none ? 1 : Skin.eased(root.clock - root.part.delay, Skin.motion-time);
+    property <length> away: (1 - root.shown) * Skin.motion-distance;
+    property <float> turn: root.part.loop == PartLoop.none ? 0 : mod(Skin.time, root.part.loop-time) / root.part.loop-time;
+
+    pure function content() -> string {
+        if (root.part.show == PartKind.title) {
+            return root.item.title;
+        } else if (root.part.show == PartKind.subtitle) {
+            return root.item.subtitle != "" ? root.item.subtitle : root.item.folder != "" ? root.item.folder : root.part.follows ? "" : root.item.kind;
+        } else if (root.part.show == PartKind.kind) {
+            return root.item.kind;
+        } else if (root.part.show == PartKind.index) {
+            return root.index + 1;
+        } else if (root.part.show == PartKind.count) {
+            return Results.items.length;
+        } else if (root.part.show == PartKind.message) {
+            return Results.message;
+        } else if (root.part.show == PartKind.state) {
+            return root.item.sign == JobSign.done || root.item.sign == JobSign.failed ? root.item.note : root.item.kind;
+        } else if (root.part.show == PartKind.progress) {
+            return root.item.sign == JobSign.done || root.item.sign == JobSign.failed ? root.item.note : "";
+        } else if (root.part.show == PartKind.short) {
+            return root.short;
+        } else if (root.part.show == PartKind.filter) {
+            return Skin.filter-title;
+        }
+        return root.part.text;
+    }
+    pure function cased(text: string) -> string {
+        return root.part.letters < 0 ? text.to-lowercase() : root.part.letters > 0 ? text.to-uppercase() : text;
+    }
+
+    property <string> words: root.content();
+    property <bool> is-text: root.part.show != PartKind.box && root.part.show != PartKind.picture && root.part.show != PartKind.icon
+        && root.part.show != PartKind.preview && root.part.show != PartKind.facts && root.part.show != PartKind.keys && root.part.show != PartKind.check && root.part.show != PartKind.handle && root.part.show != PartKind.menu;
+    property <bool> reports: root.part.show == PartKind.state || root.part.show == PartKind.progress;
+    property <bool> is-running: root.reports && root.item.sign == JobSign.running;
+    property <bool> is-shown: root.part.show == PartKind.check ? root.is-chosen : root.words != "" || !root.is-text || root.is-running;
+    property <length> lead: root.part.follows ? min(ahead.preferred-width, root.part.width * 0.7) : 0px;
+    property <length> hugged: min(root.part.width, measured.preferred-width + 2 * root.part.padding);
+
+    ahead := Text {
+        visible: false;
+        text: root.part.follows ? root.item.title : "";
+        font-family: root.part.lead-font;
+        font-size: root.part.lead-size;
+        font-weight: root.part.lead-weight;
+        letter-spacing: root.part.lead-spacing;
+    }
+
+    property <length> place: root.lead + root.beginning;
+    property <length> beginning: !root.part.hugs || root.part.align == PartAlign.left ? root.part.x
+        : root.part.align == PartAlign.right ? root.part.x + root.part.width - root.hugged : root.part.x + (root.part.width - root.hugged) / 2;
+    x: root.place + (root.part.enter == PartEnter.left ? -root.away : root.part.enter == PartEnter.right ? root.away : 0px);
+    y: root.part.y + (root.part.enter == PartEnter.rise ? root.away : root.part.enter == PartEnter.fall ? -root.away : 0px);
+    width: root.part.hugs ? root.hugged : root.part.width - root.lead;
+    height: root.part.height;
+    visible: root.is-shown;
+    opacity: root.part.opacity * (root.part.enter == PartEnter.wipe ? 1 : clamp(root.shown, 0, 1))
+        * (root.part.loop == PartLoop.blink ? (root.turn < 0.5 ? 1 : 0) : root.part.loop == PartLoop.pulse ? 0.7 + 0.3 * cos(root.turn * 360deg) : 1);
+    transform-scale: root.part.enter == PartEnter.grow ? 0.86 + 0.14 * root.shown : 1;
+    transform-rotation: root.part.loop == PartLoop.spin ? root.part.turn + root.turn * 360deg : root.part.turn;
+
+    measured := Words {
+        visible: false;
+        part: root.part;
+        text: root.part.hugs ? root.cased(root.part.before + root.words + root.part.after) : "";
+    }
+
+    if root.part.blurs && root.part.is-above: Frost {
+        width: 100%;
+        height: 100%;
+        part: root.part;
+    }
+    Painted {
+        width: 100%;
+        height: 100%;
+        part: root.part;
+    }
+
+    if root.is-text && !root.is-running: Words {
+        x: root.part.padding;
+        width: parent.width - 2 * root.part.padding;
+        height: parent.height;
+        part: root.part;
+        color: (root.reports && root.item.sign == JobSign.failed) || (root.part.show == PartKind.message && Results.is-failure) ? LumosTheme.error : root.part.color;
+        text: root.cased(root.part.before + root.words + root.part.after);
+    }
+    if root.is-running: HorizontalLayout {
+        alignment: root.part.align == PartAlign.right ? end : start;
+        Progress { part: root.item.part; }
+    }
+
+    if root.part.show == PartKind.icon && root.part.is-symbol && !root.has-picture(): Image {
+        width: 100%;
+        height: 100%;
+        source: Icons.symbol(root.is-window ? Results.detail.icon-name : root.item.icon-name);
+        colorize: root.part.color;
+        image-fit: contain;
+    }
+    pure function has-picture() -> bool {
+        return root.is-window ? Results.detail.has-image : root.item.has-icon;
+    }
+    if root.part.show == PartKind.icon && (!root.part.is-symbol || root.has-picture()): ItemIcon {
+        size: min(root.width, root.height);
+        has-image: root.has-picture();
+        image: root.is-window ? Results.detail.image : root.item.icon;
+        name: root.is-window ? Results.detail.icon-name : root.item.icon-name;
+    }
+
+    if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.text: Words {
+        x: root.part.padding;
+        y: root.part.padding;
+        width: parent.width - 2 * root.part.padding;
+        height: parent.height - 2 * root.part.padding;
+        part: root.part;
+        wrap: word-wrap;
+        vertical-alignment: top;
+        text: Results.detail.text;
+    }
+    if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.image: Image {
+        x: root.part.padding;
+        y: root.part.padding;
+        width: parent.width - 2 * root.part.padding;
+        height: parent.height - 2 * root.part.padding;
+        source: Results.detail.image;
+        image-fit: contain;
+    }
+    if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.color: Rectangle {
+        border-radius: root.part.radius;
+        background: Results.detail.color;
+    }
+    if root.part.show == PartKind.facts: VerticalLayout {
+        alignment: end;
+        for fact in Results.detail.facts: Words {
+            part: root.part;
+            height: root.part.size * 1.5;
+            text: root.cased(fact.label + "  " + fact.value);
+        }
+    }
+    if root.part.show == PartKind.check: CheckIcon { stroke: root.part.color; }
+    if root.part.show == PartKind.keys: HorizontalLayout {
+        alignment: root.part.align == PartAlign.left ? start : end;
+        Keys { keys: root.keys; }
+    }
+    if root.part.show == PartKind.menu: Image {
+        width: min(parent.width, 18px);
+        height: self.width;
+        source: Icons.symbol(Skin.has-back ? "arrow-left" : "lumos");
+        colorize: root.part.color;
+        image-fit: contain;
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <Action> action;
+    in property <Part> part;
+    callback clicked();
+    property <bool> hovered: touch.has-hover;
+
+    width: root.part.width > 0px ? root.part.width : words.preferred-width + 2 * root.part.padding + (root.action.is-running ? 24px : 0px) + root.keys-width;
+    property <bool> has-keys: Skin.actions-have-keys && root.action.keys.length > 0 && !root.action.is-running;
+    property <length> keys-width: root.has-keys ? caps.preferred-width + 8px : 0px;
+    height: root.part.height;
+
+    property <bool> has-box: root.part.background.to-hsv().alpha > 0 || root.part.hover-background.to-hsv().alpha > 0 || root.part.thickness > 0px;
+    property <bool> has-own-hover: root.part.hover-background != root.part.background;
+    opacity: touch.pressed && !root.has-box ? 0.5 : 1;
+    transform-scale: touch.pressed && root.has-box && root.part.edge == PartEdge.plain && Skin.motion-time > 0 ? 0.96 : 1;
+    animate transform-scale { duration: touch.pressed ? 60ms : 220ms; easing: ease-out; }
+
+    Painted {
+        width: 100%;
+        height: 100%;
+        part: {
+            show: PartKind.box, opacity: 1,
+            background: root.hovered ? root.part.hover-background : root.part.background,
+            background-end: root.hovered ? root.part.hover-background : root.part.background-end, angle: root.part.angle,
+            border: root.part.border, thickness: root.part.thickness, radius: root.part.radius,
+            edge: touch.pressed && root.part.edge == PartEdge.raised ? PartEdge.sunken : root.part.edge,
+            shadow: root.part.shadow, shadow-x: root.part.shadow-x, shadow-y: root.part.shadow-y, shadow-blur: root.part.shadow-blur,
+        };
+    }
+    if root.has-box: Touched {
+        width: 100%;
+        height: 100%;
+        border-radius: root.part.radius;
+        tint: root.part.color;
+        pressed: touch.pressed;
+        hovered: touch.has-hover && !root.has-own-hover;
+    }
+    words := Words {
+        x: root.part.padding;
+        width: root.width - 2 * root.part.padding - (root.action.is-running ? 24px : 0px) - root.keys-width;
+        part: root.part;
+        color: root.hovered ? root.part.hover-color : root.part.color;
+        text: root.part.letters < 0 ? root.action.label.to-lowercase() : root.part.letters > 0 ? root.action.label.to-uppercase() : root.action.label;
+    }
+    caps := Keys {
+        x: root.width - root.part.padding - self.preferred-width;
+        width: self.preferred-width;
+        visible: root.has-keys;
+        keys: Skin.actions-have-keys ? root.action.keys : [];
+    }
+    if root.action.is-running: Progress {
+        x: root.width - root.part.padding - 16px;
+        part: root.action.part;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Buttons inherits HorizontalLayout {
+    spacing: Skin.actions-gap;
+    alignment: Skin.actions-align == PartAlign.left ? start : Skin.actions-align == PartAlign.right ? end : center;
+    for action[index] in Results.actions: VerticalLayout {
+        alignment: center;
+        ActionButton {
+            action: action;
+            part: index == 0 && !action.is-running ? Skin.first-action : Skin.other-action;
+            clicked => { Results.run-action(action.id); }
+        }
+    }
+}
+
+// What a part is drawn in, which hides the rest of one that is wiped in.
+component Stage inherits Rectangle {
+    in property <Part> part;
+    in property <float> clock;
+    property <float> shown: root.part.enter == PartEnter.wipe ? Skin.eased(root.clock - root.part.delay, Skin.motion-time) : 1;
+
+    Rectangle {
+        x: 0px;
+        width: root.shown < 1 ? root.part.x + root.part.width * root.shown : root.width;
+        clip: root.shown < 1;
+        @children
+    }
+}
+
+// Where the selection is, drawn out on its way to another result.
+component Selection inherits Rectangle {
+    in property <length> column-width;
+    in property <Point> place;
+    property <length> nominal: Skin.row-height + Skin.growth;
+    x: across.value * 1px;
+    y: upper.value * 1px;
+    width: root.column-width;
+    height: max(4px, (lower.value - upper.value) * 1px);
+
+    across := Spring { }
+    upper := Spring { stretch: Skin.stretch; is-slow-up: false; }
+    lower := Spring { stretch: Skin.stretch; is-slow-up: true; }
+
+    changed place => { root.follow(); }
+    changed nominal => { root.follow(); }
+    init => { root.settle(); }
+    public function settle() {
+        across.jump(root.place.x / 1px);
+        upper.jump(root.place.y / 1px);
+        lower.jump((root.place.y + root.nominal) / 1px);
+    }
+    function follow() {
+        if (!Results.moves) {
+            root.settle();
+            return;
+        }
+        across.go(root.place.x / 1px);
+        upper.go(root.place.y / 1px);
+        lower.go((root.place.y + root.nominal) / 1px);
+    }
+
+    for part in Skin.row-parts: Rectangle {
+        width: 100%;
+        height: 100%;
+        if part.when == PartWhen.selected && part.show == PartKind.box: Painted {
+            x: part.x;
+            y: part.y;
+            width: part.width;
+            height: max(part.radius, part.height + root.height - root.nominal);
+            opacity: part.opacity;
+            part: part;
+        }
+    }
+}
+
+component SkinResults inherits Rectangle {
+    in property <float> clock;
+    property <int> selected: Results.selected;
+    property <[ResultItem]> items: Results.items;
+    changed selected => { root.show-selected(); }
+    changed items => { root.show-selected(); }
+
+    pure function place(index: int) -> Point {
+        let item = Results.items[index];
+        if (Skin.places.length > 0) {
+            return { x: Skin.places[mod(index, Skin.places.length)].x, y: Skin.places[mod(index, Skin.places.length)].y };
+        }
+        return {
+            x: mod(index, Skin.columns) * root.column-width,
+            y: item.top + (item.section == "" ? 0px : LumosTheme.section-height),
+        };
+    }
+    property <length> column-width: Skin.places.length > 0 ? Skin.places[0].width : list.width / Skin.columns;
+
+    scroller := Scroller { viewport <=> list.viewport-y; }
+    function scroll-to(target: length) {
+        scroller.go(target, Results.moves);
+    }
+
+    function show-selected() {
+        let index = Results.selected;
+        let hidden = Results.height + Skin.growth + Skin.results-end - list.visible-height;
+        if (index <= 0 || index >= Results.items.length || hidden <= 0px) {
+            root.scroll-to(0px);
+            return;
+        }
+        let item = Results.items[index];
+        let bottom = item.top + (item.section == "" ? 0px : LumosTheme.section-height) + Skin.row-height + Skin.growth + Skin.results-end;
+        if (item.top < -list.viewport-y) {
+            root.scroll-to(max(-item.top, -hidden));
+        } else if (bottom > list.visible-height - list.viewport-y) {
+            root.scroll-to(max(list.visible-height - bottom, -hidden));
+        }
+    }
+
+    list := ScrollView {
+        width: 100%;
+        height: 100%;
+        enabled: Results.interactive;
+        vertical-scrollbar-policy: Skin.hides-scrollbar ? always-off : as-needed;
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, Results.height + Skin.growth + Skin.results-end);
+
+        if Skin.glide > 0 && Results.items.length > 0: Selection {
+            column-width: root.column-width;
+            place: root.place(Results.selected);
+        }
+
+        for item[index] in Results.items: Rectangle {
+            property <bool> is-selected: index == Results.selected;
+            property <float> clock: root.clock - (Skin.places.length > 0 ? mod(index, Skin.places.length) : floor(max(0, (self.y + list.viewport-y) / Skin.row-height))) * Skin.cascade;
+            property <length> heading: item.section == "" ? 0px : LumosTheme.section-height;
+            property <Point> spot: root.place(index);
+            property <bool> is-on-page: Skin.places.length == 0 || floor(index / Skin.places.length) == floor(Results.selected / Skin.places.length);
+            // Below the selected one, which is taller.
+            property <bool> is-behind: Skin.growth > 0px && index > Results.selected;
+            changed is-behind => {
+                if (Results.moves) { down.go(self.is-behind ? 1 : 0); } else { down.jump(self.is-behind ? 1 : 0); }
+            }
+            changed is-selected => {
+                if (Results.moves) { chosen.go(self.is-selected ? 1 : 0); } else { chosen.jump(self.is-selected ? 1 : 0); }
+            }
+            init => {
+                down.jump(self.is-behind ? 1 : 0);
+                chosen.jump(self.is-selected ? 1 : 0);
+            }
+            down := Spring { }
+            chosen := Spring { }
+            x: self.spot.x;
+            y: Skin.places.length > 0 ? self.spot.y : item.top + down.value * Skin.growth;
+            width: root.column-width;
+            height: self.heading + Skin.row-height + chosen.value * Skin.growth;
+
+            if self.is-on-page && self.y + self.height > -list.viewport-y && self.y < list.visible-height - list.viewport-y: Rectangle {
+                property <float> amount: clamp(chosen.value, 0, 1);
+                if item.section != "": Text {
+                    x: Skin.section-x;
+                    y: 0px;
+                    height: LumosTheme.section-height;
+                    text: item.section;
+                    font-size: LumosTheme.small;
+                    color: LumosTheme.text-muted;
+                    vertical-alignment: center;
+                }
+                row := Rectangle {
+                    y: heading;
+                    height: parent.height - self.y;
+                    for part[position] in Skin.row-parts: Stage {
+                        property <float> share: part.when == PartWhen.selected ? max(0, 2 * amount - 1) : part.when == PartWhen.not-selected ? max(0, 1 - 2 * amount) : 1;
+                        part: part;
+                        clock: clock;
+                        opacity: self.share;
+                        if !(Skin.glide > 0 && part.show == PartKind.box && part.when == PartWhen.selected) && self.share > 0 && (part.when != PartWhen.hovered || (!is-selected && touch.has-hover)): PartView {
+                            part: !part.morphs || amount <= 0 ? part : amount >= 1 ? Skin.chosen-row-parts[position] : Skin.mixed(part, Skin.chosen-row-parts[position], amount);
+                            clock: clock;
+                            item: item;
+                            index: index;
+                        }
+                    }
+                    touch := TouchArea {
+                        clicked => {
+                            if (Results.interactive) {
+                                Results.select(index);
+                            }
+                        }
+                        double-clicked => {
+                            if (Results.interactive) {
+                                Results.activate(index);
+                            }
+                        }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && Results.interactive) {
+                                Results.select(index);
+                                Results.open-actions();
+                            }
+                        }
+                    }
+                    if is-selected && Skin.actions-in-result: Buttons {
+                        x: Skin.actions.x;
+                        y: Skin.actions.y;
+                        width: Skin.actions.width;
+                        height: Skin.actions.height;
+                        opacity: max(0, 2 * amount - 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Everything of the theme that is not a result.
+component Drawn inherits Rectangle {
+    in property <[Part]> parts;
+    in property <bool> has-page;
+    in property <float> opened;
+    callback menu-clicked();
+    callback filter-clicked();
+    callback closed();
+    callback dragged();
+    property <bool> has-current: !root.has-page && Results.items.length > 0;
+
+    for part in root.parts: Stage {
+        part: part;
+        clock: root.opened;
+        property <int> index: part.place == 0 ? Results.selected : floor(Results.selected / max(1, Skin.places.length)) * Skin.places.length + part.place - 1;
+        property <bool> is-of-result: part.place > 0 || part.show == PartKind.icon || part.show == PartKind.title || part.show == PartKind.subtitle || part.show == PartKind.kind || part.show == PartKind.index || part.show == PartKind.state || part.show == PartKind.progress || part.show == PartKind.preview || part.show == PartKind.facts;
+        property <bool> has-preview: Results.detail.hero != HeroKind.icon && Results.detail.hero != HeroKind.answer;
+        // While there is a preview, it takes the place of what else belongs to a result
+        // and is only for when there is none.
+        if (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter)
+            && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list) || part.when == ((part.place > 0 ? self.index == Results.selected : root.has-current && self.has-preview) ? PartWhen.selected : PartWhen.not-selected)): PartView {
+            part: part;
+            clock: root.opened;
+            item: root.has-page ? { title: Results.detail.title } : Results.items[index];
+            index: index;
+            is-window: part.place == 0;
+            if part.show == PartKind.menu || part.show == PartKind.filter || part.show == PartKind.close || part.show == PartKind.handle: TouchArea {
+                if part.show != PartKind.handle: Touched {
+                    x: part.show == PartKind.menu ? -6px : 0px;
+                    y: part.show == PartKind.menu ? -6px : 0px;
+                    width: parent.width + (part.show == PartKind.menu ? 12px : 0px);
+                    height: parent.height + (part.show == PartKind.menu ? 12px : 0px);
+                    border-radius: part.show == PartKind.menu ? min(LumosTheme.radius, self.height / 2) : part.radius;
+                    pressed: parent.pressed;
+                    hovered: parent.has-hover;
+                }
+                clicked => {
+                    if (part.show == PartKind.menu) {
+                        root.menu-clicked();
+                    } else if (part.show == PartKind.filter) {
+                        root.filter-clicked();
+                    } else if (part.show == PartKind.close) {
+                        root.closed();
+                    }
+                }
+                pointer-event(event) => {
+                    if (part.show == PartKind.handle && event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        root.dragged();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What floats above results, grids and forms.
+export component SkinAbove inherits Rectangle {
+    in property <bool> has-page;
+    in property <bool> has-form;
+    in property <float> opened;
+
+    Drawn {
+        parts: Skin.above-parts;
+        has-page: root.has-page;
+        opened: root.opened;
+    }
+    if Skin.actions-frame.is-set && !root.has-form && Results.items.length > 0: Rectangle {
+        x: Skin.actions.x;
+        y: Skin.actions.y;
+        width: Skin.actions.width;
+        height: Skin.actions.height;
+
+        Rectangle {
+            property <length> wide: buttons.preferred-width + 2 * Skin.actions-frame.padding;
+            animate wide { duration: Skin.glide * 1ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            x: Skin.actions-align == PartAlign.left ? 0px : Skin.actions-align == PartAlign.right ? parent.width - self.width : (parent.width - self.width) / 2;
+            width: self.wide;
+            if Skin.actions-frame.blurs: Frost { width: 100%; height: 100%; part: Skin.actions-frame; }
+            Painted { width: 100%; height: 100%; part: Skin.actions-frame; }
+            // The buttons are there at once, and the surface follows them.
+            Rectangle {
+                border-radius: Skin.actions-frame.radius;
+                clip: true;
+                buttons := Buttons {
+                    x: Skin.actions-align == PartAlign.left ? Skin.actions-frame.padding : Skin.actions-align == PartAlign.right ? parent.width - self.width - Skin.actions-frame.padding : (parent.width - self.width) / 2;
+                    width: self.preferred-width;
+                    height: 100%;
+                }
+            }
+        }
+    }
+}
+
+export component SkinView inherits Rectangle {
+    // A grid or a form is there instead of results.
+    in property <bool> has-page;
+    // Since the window opened, and since this page did.
+    in property <float> opened;
+    in property <float> turned;
+    callback menu-clicked();
+    callback filter-clicked();
+    callback closed();
+    callback dragged();
+    property <bool> has-current: !root.has-page && Results.items.length > 0;
+
+    // Every refresh of the screen would be too much work for something without end.
+    Timer {
+        interval: 33ms;
+        running: Skin.has-loops && Drawing.is-visible;
+        triggered => { Skin.time += 33; }
+    }
+
+    Drawn {
+        parts: Skin.parts;
+        has-page: root.has-page;
+        opened: root.opened;
+        menu-clicked => { root.menu-clicked(); }
+        filter-clicked => { root.filter-clicked(); }
+        closed => { root.closed(); }
+        dragged => { root.dragged(); }
+    }
+
+    if !root.has-page && Results.items.length == 0: Text {
+        x: Skin.results.x;
+        y: Skin.results.y;
+        width: Skin.results.width;
+        height: Skin.results.height;
+        text: Results.empty-title;
+        color: LumosTheme.text-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if !root.has-page: SkinResults {
+        clock: root.turned;
+        x: Skin.results.x;
+        y: Skin.results.y;
+        width: Skin.results.width;
+        height: Skin.results.height;
+    }
+    if root.has-current && !Skin.actions-frame.is-set && !Skin.actions-in-result && !Skin.actions-are-column: Buttons {
+        x: Skin.actions.x;
+        y: Skin.actions.y;
+        width: Skin.actions.width;
+        height: Skin.actions.height;
+    }
+    if root.has-current && !Skin.actions-frame.is-set && !Skin.actions-in-result && Skin.actions-are-column: VerticalLayout {
+        x: Skin.actions.x;
+        y: Skin.actions.y;
+        width: Skin.actions.width;
+        height: Skin.actions.height;
+        spacing: Skin.actions-gap;
+        alignment: end;
+        for action[index] in Results.actions: ActionButton {
+            action: action;
+            part: index == 0 && !action.is-running ? Skin.first-action : Skin.other-action;
+            width: parent.width;
+            clicked => { Results.run-action(action.id); }
+        }
+    }
+}

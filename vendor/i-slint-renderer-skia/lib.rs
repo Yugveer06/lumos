@@ -679,6 +679,7 @@ impl SkiaRenderer {
         let window_adapter = window_inner.window_adapter();
 
         let mut box_shadow_cache = Default::default();
+        let blurs_backdrop = std::cell::Cell::new(false);
 
         self.image_cache.clear_cache_if_scale_factor_changed(window);
         self.path_cache.clear_cache_if_scale_factor_changed(window);
@@ -693,6 +694,7 @@ impl SkiaRenderer {
             &self.path_cache,
             &self.text_layout_cache,
             &mut box_shadow_cache,
+            &blurs_backdrop,
         );
 
         let scale_factor = ScaleFactor::new(window_inner.scale_factor());
@@ -833,6 +835,13 @@ impl SkiaRenderer {
             if let Some(cb) = post_render_cb.as_ref() {
                 cb(item_renderer)
             }
+        }
+
+        // Drawn again in part, it would also blur itself from the frame before.
+        if blurs_backdrop.get()
+            && let Some(partial_rendering_state) = self.partial_rendering_state()
+        {
+            partial_rendering_state.force_screen_refresh();
         }
 
         if let Some(ctx) = gr_context.as_mut() {

@@ -89,6 +89,7 @@ pub fn appearance() -> SystemAppearance {
             [red, green, blue]
         }),
         has_motion: has_motion(),
+        has_transparency: number(PERSONALIZE, "EnableTransparency") != Some(0),
     }
 }
 
