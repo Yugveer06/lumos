@@ -21,6 +21,8 @@ pub struct Modifiers {
     pub super_key: bool,
 }
 
+/// With `VK_LWIN` as its key and no modifiers, it is either Windows key, pressed
+/// and let go of alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chord {
     pub modifiers: Modifiers,
@@ -62,6 +64,8 @@ pub struct Chords {
     super_key: Option<SuperKey>,
     chords: Vec<Chord>,
     held: Option<HeldSuper>,
+    /// The Windows key is down, and nothing else was pressed since.
+    is_win_alone: bool,
     /// Keys whose press nobody saw, so nobody must see their release.
     swallowed: Vec<u16>,
 }
@@ -103,6 +107,12 @@ impl Chords {
     }
 
     pub fn judge(&mut self, event: KeyEvent) -> Verdict {
+        if [VK_LWIN, VK_RWIN].contains(&event.key) {
+            return self.judge_win(event);
+        }
+        if event.is_down {
+            self.is_win_alone = false;
+        }
         match self.super_key {
             Some(super_key) if super_key.key == event.key => self.judge_super(super_key, event),
             _ if is_modifier(event.key) => Verdict::default(),
@@ -136,6 +146,35 @@ impl Chords {
             is_swallowed: true,
             fires: None,
             sends,
+        }
+    }
+
+    /// Others see the press, which they need for shortcuts of their own.
+    fn judge_win(&mut self, event: KeyEvent) -> Verdict {
+        if event.is_down {
+            let is_first = !event.held.win;
+            let others = Modifiers {
+                win: false,
+                ..event.held
+            };
+            if is_first {
+                self.is_win_alone = others == Modifiers::default() && self.held.is_none();
+            }
+            return Verdict::default();
+        }
+        let was_alone = std::mem::take(&mut self.is_win_alone);
+        let tap = Chord {
+            modifiers: Modifiers::default(),
+            key: VK_LWIN,
+        };
+        let fires = self.chords.iter().position(|chord| *chord == tap);
+        let Some(fires) = fires.filter(|_| was_alone) else {
+            return Verdict::default();
+        };
+        Verdict {
+            is_swallowed: true,
+            fires: Some(fires),
+            sends: vec![(NO_KEY, true), (NO_KEY, false), (event.key, false)],
         }
     }
 
@@ -200,6 +239,7 @@ impl Chords {
     /// locked. Returns what other programs still believe to be down.
     pub fn reset(&mut self) -> Vec<Stroke> {
         self.swallowed.clear();
+        self.is_win_alone = false;
         let held = self.held.take().filter(|held| held.is_passed_on);
         held.map_or_else(Vec::new, |_| {
             ALL.iter().rev().map(|key| (*key, false)).collect()
@@ -324,6 +364,45 @@ mod tests {
         assert_eq!(press(&mut chords, V, true, 30, NONE), Verdict::default());
         assert_eq!(
             press(&mut chords, VK_LWIN, true, 40, NONE),
+            Verdict::default()
+        );
+    }
+
+    #[test]
+    fn the_windows_key_alone_can_be_a_shortcut() {
+        let tap = Chord {
+            modifiers: NONE,
+            key: VK_LWIN,
+        };
+        let mut with_tap = Chords::new(None, vec![tap]);
+        for key in [VK_LWIN, VK_RWIN] {
+            assert_eq!(press(&mut with_tap, key, true, 0, NONE), Verdict::default());
+            assert_eq!(press(&mut with_tap, key, true, 9, WIN), Verdict::default());
+            let opened = press(&mut with_tap, key, false, 900, WIN);
+            assert_eq!((opened.is_swallowed, opened.fires), (true, Some(0)));
+            assert_eq!(
+                opened.sends,
+                [(NO_KEY, true), (NO_KEY, false), (key, false)]
+            );
+        }
+        press(&mut with_tap, VK_LWIN, true, 0, NONE);
+        assert_eq!(press(&mut with_tap, X, true, 5, WIN), Verdict::default());
+        press(&mut with_tap, X, false, 9, WIN);
+        assert_eq!(
+            press(&mut with_tap, VK_LWIN, false, 20, WIN),
+            Verdict::default()
+        );
+        let ctrl = Modifiers { ctrl: true, ..NONE };
+        press(&mut with_tap, VK_LWIN, true, 0, ctrl);
+        assert_eq!(
+            press(&mut with_tap, VK_LWIN, false, 5, WIN),
+            Verdict::default()
+        );
+
+        let mut without = chords();
+        press(&mut without, VK_LWIN, true, 0, NONE);
+        assert_eq!(
+            press(&mut without, VK_LWIN, false, 5, WIN),
             Verdict::default()
         );
     }
