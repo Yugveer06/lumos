@@ -323,8 +323,13 @@ fn open(palette: &Palette, window: &LauncherWindow, item_id: Option<&str>) {
 
 /// Name of a pressed combination, or why it cannot be a global shortcut.
 ///
+/// `key` is its name if the system knows it, which text cannot always tell.
 /// `modifiers` are the names of those held, in the order to show them.
-pub fn describe(text: &str, modifiers: &[&str]) -> Option<Result<String, String>> {
+pub fn describe(
+    text: &str,
+    key: Option<String>,
+    modifiers: &[&str],
+) -> Option<Result<String, String>> {
     use slint::platform::Key;
     const FUNCTION_KEYS: [Key; 12] = [
         Key::F1,
@@ -355,18 +360,23 @@ pub fn describe(text: &str, modifiers: &[&str]) -> Option<Result<String, String>
         return None;
     }
     let function_key = FUNCTION_KEYS.iter().position(is);
-    let key = if let Some(index) = function_key {
+    let is_function_key = function_key.is_some()
+        || key.as_ref().is_some_and(|key| {
+            let number = key.strip_prefix('F');
+            number.is_some_and(|number| number.parse::<u8>().is_ok())
+        });
+    let key = if let Some(key) = key {
+        key
+    } else if let Some(index) = function_key {
         format!("F{}", index + 1)
     } else if text == " " {
         "Space".to_string()
     } else if text.len() == 1 && text.chars().all(|c| c.is_ascii_alphanumeric()) {
         text.to_uppercase()
     } else {
-        return Some(Err(
-            "Use a letter, a number, Space or F1 to F12 with your modifier keys".to_string(),
-        ));
+        return Some(Err("This key cannot be part of a shortcut".to_string()));
     };
-    if function_key.is_none() && modifiers.iter().all(|name| *name == "Shift") {
+    if !is_function_key && modifiers.iter().all(|name| *name == "Shift") {
         return Some(Err("Add Ctrl, Alt or Win to the shortcut".to_string()));
     }
     let mut parts = modifiers.to_vec();
@@ -383,13 +393,23 @@ mod tests {
         let f5 = slint::SharedString::from(slint::platform::Key::F5);
         let shift = slint::SharedString::from(slint::platform::Key::Shift);
         assert_eq!(
-            describe("v", &["Ctrl", "Shift"]),
+            describe("v", None, &["Ctrl", "Shift"]),
             Some(Ok("Ctrl+Shift+V".into()))
         );
-        assert_eq!(describe(" ", &["Alt"]), Some(Ok("Alt+Space".into())));
-        assert_eq!(describe(&f5, &[]), Some(Ok("F5".into())));
-        assert_eq!(describe(&shift, &["Ctrl", "Shift"]), None);
-        assert!(matches!(describe("v", &["Shift"]), Some(Err(_))));
-        assert!(matches!(describe("ü", &["Ctrl"]), Some(Err(_))));
+        assert_eq!(describe(" ", None, &["Alt"]), Some(Ok("Alt+Space".into())));
+        assert_eq!(describe(&f5, None, &[]), Some(Ok("F5".into())));
+        let period = Some(".".to_string());
+        assert_eq!(
+            describe(".", period.clone(), &["Ctrl", "Shift"]),
+            Some(Ok("Ctrl+Shift+.".into()))
+        );
+        assert!(matches!(describe(".", period, &[]), Some(Err(_))));
+        assert_eq!(
+            describe("", Some("F13".into()), &[]),
+            Some(Ok("F13".into()))
+        );
+        assert_eq!(describe(&shift, None, &["Ctrl", "Shift"]), None);
+        assert!(matches!(describe("v", None, &["Shift"]), Some(Err(_))));
+        assert!(matches!(describe("ü", None, &["Ctrl"]), Some(Err(_))));
     }
 }

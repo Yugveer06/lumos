@@ -1683,7 +1683,7 @@ pub fn held_digit(text: &str) -> Option<i32> {
     #[cfg(target_os = "windows")]
     if !text.starts_with(|c: char| c.is_ascii_alphanumeric() || c.is_control()) {
         let (_, held) = platform::windows::hotkey::held_keys();
-        return held?.to_digit(10).map(|digit| digit as i32);
+        return held?.parse().ok();
     }
     text.parse().ok()
 }

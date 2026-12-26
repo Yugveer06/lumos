@@ -425,9 +425,8 @@ fn connect_rows(window: &SettingsWindow) {
         });
     });
     window.on_key_pressed(|row, text| {
-        let (held, character) = held_keys();
-        let text = character.map_or(text, |character| character.to_string().into());
-        hotkeys::describe(&text, &held)
+        let (held, key) = held_keys();
+        hotkeys::describe(&text, key, &held)
             .and_then(|hotkey| with_state(|state| state.record_hotkey(index(row), hotkey)))
             .unwrap_or(false)
     });
@@ -446,7 +445,7 @@ fn connect_rows(window: &SettingsWindow) {
 use platform::windows::hotkey::held_keys;
 
 #[cfg(not(target_os = "windows"))]
-fn held_keys() -> (Vec<&'static str>, Option<char>) {
+fn held_keys() -> (Vec<&'static str>, Option<String>) {
     (Vec::new(), None)
 }
 

@@ -31,7 +31,6 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 <a href=".github/images/emoji.webp"><img src=".github/images/emoji.webp" width="49%" alt="Say it with a sunflower: the emoji grid"></a>
 <a href=".github/images/plugins.webp"><img src=".github/images/plugins.webp" width="49%" alt="Plugins that ask first: what a plugin may do, before it is turned on"></a>
 <a href=".github/images/snippets.webp"><img src=".github/images/snippets.webp" width="49%" alt="Write it once: a snippet with placeholders"></a>
-<a href=".github/images/themes.webp"><img src=".github/images/themes.webp" width="99%" alt="Pick your light: the Slate, Ember and Glass themes"></a>
 </p>
 
 ## Keys
@@ -41,6 +40,8 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 | `Alt J`, `Alt K` | Down, up |
 | `Alt L`, `Alt H` | Open, back |
 | `Ctrl K` | All actions for the selected result |
+| `Ctrl Shift K` | What its plugin offers |
+| `Ctrl Shift ,` | Set it up: shortcut, alias, on or off |
 | `Ctrl P` | Choose what the list shows |
 | `Ctrl 1` to `Ctrl 9` | Open that result |
 | `Space`, then a letter | Open a command from the empty search box |

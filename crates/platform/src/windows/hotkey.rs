@@ -8,8 +8,12 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
-    VK_BACK, VK_CAPITAL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F1, VK_F12, VK_LEFT, VK_LWIN,
-    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RSHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_ADD, VK_BACK, VK_CAPITAL, VK_DECIMAL, VK_DELETE, VK_DIVIDE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_F1, VK_F24, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MULTIPLY, VK_NEXT, VK_NUMPAD0,
+    VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8,
+    VK_NUMPAD9, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_8,
+    VK_OEM_102, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RSHIFT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
@@ -18,6 +22,57 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// Unique per thread is enough, and every shortcut has its own.
 const HOTKEY_ID: i32 = 1;
+
+const NAMED: [(u16, &str); 31] = [
+    (VK_SPACE, "Space"),
+    (VK_TAB, "Tab"),
+    (VK_ESCAPE, "Esc"),
+    (VK_RETURN, "Enter"),
+    (VK_BACK, "Backspace"),
+    (VK_DELETE, "Delete"),
+    (VK_INSERT, "Insert"),
+    (VK_LEFT, "Left"),
+    (VK_RIGHT, "Right"),
+    (VK_UP, "Up"),
+    (VK_DOWN, "Down"),
+    (VK_HOME, "Home"),
+    (VK_END, "End"),
+    (VK_PRIOR, "PageUp"),
+    (VK_NEXT, "PageDown"),
+    (VK_SNAPSHOT, "PrintScreen"),
+    (VK_PAUSE, "Pause"),
+    (VK_NUMPAD0, "Num0"),
+    (VK_NUMPAD1, "Num1"),
+    (VK_NUMPAD2, "Num2"),
+    (VK_NUMPAD3, "Num3"),
+    (VK_NUMPAD4, "Num4"),
+    (VK_NUMPAD5, "Num5"),
+    (VK_NUMPAD6, "Num6"),
+    (VK_NUMPAD7, "Num7"),
+    (VK_NUMPAD8, "Num8"),
+    (VK_NUMPAD9, "Num9"),
+    (VK_MULTIPLY, "NumTimes"),
+    (VK_ADD, "NumPlus"),
+    (VK_SUBTRACT, "NumMinus"),
+    (VK_DIVIDE, "NumDivide"),
+];
+/// What is on these depends on the keyboard layout.
+const SYMBOL_KEYS: [u16; 14] = [
+    VK_OEM_1,
+    VK_OEM_PLUS,
+    VK_OEM_COMMA,
+    VK_OEM_MINUS,
+    VK_OEM_PERIOD,
+    VK_OEM_2,
+    VK_OEM_3,
+    VK_OEM_4,
+    VK_OEM_5,
+    VK_OEM_6,
+    VK_OEM_7,
+    VK_OEM_8,
+    VK_OEM_102,
+    VK_DECIMAL,
+];
 
 /// A shortcut that works until this is dropped.
 #[derive(Debug)]
@@ -134,11 +189,11 @@ fn register_with_windows(
 }
 
 /// Keys held down as of the message being handled: the modifiers in the order
-/// shortcuts name them, and the letter or digit.
+/// shortcuts name them, and the name of the other key.
 ///
 /// Text input cannot tell: Ctrl+Alt doubles as `AltGr`, which hides both and
 /// types another character, and Shift turns digits into symbols.
-pub fn held_keys() -> (Vec<&'static str>, Option<char>) {
+pub fn held_keys() -> (Vec<&'static str>, Option<String>) {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
     };
@@ -150,15 +205,16 @@ pub fn held_keys() -> (Vec<&'static str>, Option<char>) {
         ("Shift", is_held(VK_SHIFT)),
         ("Win", is_held(VK_LWIN) || is_held(VK_RWIN)),
     ];
-    // Virtual-key codes of letters and digits equal their ASCII characters.
-    let character = (b'0'..=b'9')
-        .chain(b'A'..=b'Z')
-        .find(|key| is_held(u16::from(*key)));
+    let codes = (b'0'..=b'9').chain(b'A'..=b'Z').map(u16::from);
+    let named = NAMED.iter().map(|(code, _)| *code);
+    let numbered = VK_F1..=VK_F24;
+    let key = codes
+        .chain(numbered)
+        .chain(named)
+        .chain(SYMBOL_KEYS)
+        .find(|code| is_held(*code));
     let held = modifiers.into_iter().filter(|(_, is_held)| *is_held);
-    (
-        held.map(|(name, _)| name).collect(),
-        character.map(char::from),
-    )
+    (held.map(|(name, _)| name).collect(), key.and_then(key_name))
 }
 
 fn flags(modifiers: Modifiers) -> u32 {
@@ -206,17 +262,7 @@ fn parse(hotkey: &str) -> Result<Chord, String> {
                 modifiers = modifiers.with(Modifiers::SUPER);
                 continue;
             }
-            "SPACE" => VK_SPACE,
-            "TAB" => VK_TAB,
-            "ESC" | "ESCAPE" => VK_ESCAPE,
-            "ENTER" | "RETURN" => VK_RETURN,
-            "BACKSPACE" => VK_BACK,
-            "DELETE" => VK_DELETE,
-            "LEFT" => VK_LEFT,
-            "RIGHT" => VK_RIGHT,
-            "UP" => VK_UP,
-            "DOWN" => VK_DOWN,
-            other => character(other).ok_or_else(|| format!("{part} cannot be used"))?,
+            other => key_code(other).ok_or_else(|| format!("{part} cannot be used"))?,
         };
         key = Some(code);
     }
@@ -229,24 +275,7 @@ pub(super) fn name(chord: Chord) -> Option<String> {
     if chord.modifiers == Modifiers::NONE && chord.key == VK_LWIN {
         return Some("Win".to_string());
     }
-    let key = match chord.key {
-        VK_SPACE => "Space".to_string(),
-        VK_TAB => "Tab".to_string(),
-        VK_ESCAPE => "Esc".to_string(),
-        VK_RETURN => "Enter".to_string(),
-        VK_BACK => "Backspace".to_string(),
-        VK_DELETE => "Delete".to_string(),
-        VK_LEFT => "Left".to_string(),
-        VK_RIGHT => "Right".to_string(),
-        VK_UP => "Up".to_string(),
-        VK_DOWN => "Down".to_string(),
-        key @ VK_F1..=VK_F12 => format!("F{}", key - VK_F1 + 1),
-        key => {
-            let character = char::from(u8::try_from(key).ok()?);
-            let is_plain = character.is_ascii_uppercase() || character.is_ascii_digit();
-            is_plain.then(|| character.to_string())?
-        }
-    };
+    let key = key_name(chord.key)?;
     let names = [
         (Modifiers::SUPER, "Super+"),
         (Modifiers::CTRL, "Ctrl+"),
@@ -261,12 +290,60 @@ pub(super) fn name(chord: Chord) -> Option<String> {
 }
 
 /// Codes of letters and digits equal their ASCII characters.
-fn character(name: &str) -> Option<u16> {
-    if let [key] = name.as_bytes() {
-        return key.is_ascii_alphanumeric().then(|| u16::from(*key));
+fn key_name(code: u16) -> Option<String> {
+    if let Some((_, name)) = NAMED.iter().find(|(named, _)| *named == code) {
+        return Some((*name).to_string());
     }
-    let number: u16 = name.strip_prefix('F')?.parse().ok()?;
-    (1..=12).contains(&number).then(|| VK_F1 + number - 1)
+    if (VK_F1..=VK_F24).contains(&code) {
+        return Some(format!("F{}", code - VK_F1 + 1));
+    }
+    if SYMBOL_KEYS.contains(&code) {
+        return symbol(code).map(|symbol| match symbol {
+            // Between the names of a shortcut.
+            '+' => "Plus".to_string(),
+            symbol => symbol.to_string(),
+        });
+    }
+    let character = char::from(u8::try_from(code).ok()?);
+    let is_plain = character.is_ascii_uppercase() || character.is_ascii_digit();
+    is_plain.then(|| character.to_string())
+}
+
+/// `name` is in capital letters.
+fn key_code(name: &str) -> Option<u16> {
+    let is = |other: &str| other.to_uppercase() == name;
+    if let Some((code, _)) = NAMED.iter().find(|(_, known)| is(known)) {
+        return Some(*code);
+    }
+    match name {
+        "ESCAPE" => return Some(VK_ESCAPE),
+        "RETURN" => return Some(VK_RETURN),
+        _ => {}
+    }
+    if let [key] = name.as_bytes()
+        && key.is_ascii_alphanumeric()
+    {
+        return Some(u16::from(*key));
+    }
+    if let Some(number) = name
+        .strip_prefix('F')
+        .and_then(|text| text.parse::<u16>().ok())
+        && (1..=24).contains(&number)
+    {
+        return Some(VK_F1 + number - 1);
+    }
+    let mut symbols = SYMBOL_KEYS.into_iter();
+    symbols.find(|code| key_name(*code).is_some_and(|known| is(&known)))
+}
+
+/// What the keyboard layout of the user has on this key.
+fn symbol(code: u16) -> Option<char> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyW};
+    // SAFETY: Plain query.
+    let found = unsafe { MapVirtualKeyW(u32::from(code), MAPVK_VK_TO_CHAR) };
+    // The highest bit marks accents that wait for a letter.
+    let symbol = char::from_u32(found & 0xFFFF)?;
+    (!symbol.is_control() && !symbol.is_whitespace()).then_some(symbol)
 }
 
 impl From<SuperKey> for chords::SuperKey {
@@ -307,10 +384,22 @@ mod tests {
             "Ctrl+Alt+Shift+Win+F12",
             "Alt+Space",
             "Win+Left",
+            "Win+.",
+            "Ctrl+,",
+            "Alt+PageUp",
+            "Ctrl+F13",
+            "Ctrl+NumPlus",
         ] {
             assert_eq!(name(parse(text).unwrap()).as_deref(), Some(text));
         }
-        for text in ["Ctrl", "Ctrl+Alt", "Alt+F13", "Alt+F0", "Alt+ü", ""] {
+        for code in SYMBOL_KEYS {
+            let Some(name) = key_name(code) else {
+                continue;
+            };
+            let found = parse(&format!("Win+{name}")).unwrap().key;
+            assert_eq!(key_name(found), Some(name));
+        }
+        for text in ["Ctrl", "Ctrl+Alt", "Alt+F25", "Alt+F0", "Alt+€", ""] {
             assert!(parse(text).is_err(), "{text}");
         }
     }

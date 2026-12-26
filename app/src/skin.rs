@@ -504,6 +504,7 @@ fn narrowed(part: &skin::Part) -> skin::Part {
 }
 
 /// What the launcher shares with its other windows.
+#[cfg(target_os = "windows")]
 pub fn apply_to_menu(target: &Skin<'_>, look: &Look, folder: &Path) {
     if let Some(skin) = look.skin() {
         let window = Room {
