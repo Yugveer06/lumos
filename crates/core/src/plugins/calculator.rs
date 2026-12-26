@@ -118,6 +118,7 @@ impl CommandProvider for CalculatorPlugin {
 pub struct CalculatorWidget {
     history: Arc<History>,
     exchange_rates: Arc<ExchangeRates>,
+    time_limit: Duration,
 }
 
 impl CalculatorWidget {
@@ -126,6 +127,7 @@ impl CalculatorWidget {
         Self {
             history,
             exchange_rates,
+            time_limit: TIME_LIMIT,
         }
     }
 
@@ -133,9 +135,9 @@ impl CalculatorWidget {
         let query = phrases::normalize(query);
         let conversion = phrases::conversion(&query);
         let expression = conversion.as_deref().unwrap_or(&query);
-        currency::evaluate(expression, &self.exchange_rates, TIME_LIMIT)
+        currency::evaluate(expression, &self.exchange_rates, self.time_limit)
             .or_else(|| date_time::evaluate(&query, &jiff::ZonedDateTime::now()))
-            .or_else(|| evaluate(expression, TIME_LIMIT))
+            .or_else(|| evaluate(expression, self.time_limit))
     }
 }
 
@@ -820,10 +822,11 @@ mod tests {
 
     #[test]
     fn answers_whole_questions() {
-        let widget = CalculatorWidget::new(
-            Arc::new(History::open(Arc::new(MemoryStorage::default()))),
-            Arc::default(),
-        );
+        let widget = CalculatorWidget {
+            history: Arc::new(History::open(Arc::new(MemoryStorage::default()))),
+            exchange_rates: Arc::default(),
+            time_limit: Duration::from_secs(5),
+        };
         for (query, expected) in [
             ("what is 2 + 2?", "4"),
             ("two plus two", "4"),
