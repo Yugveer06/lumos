@@ -16,6 +16,7 @@ mod little_window;
 mod messages;
 mod page;
 mod palette;
+mod place;
 mod plugins;
 mod progress;
 mod settings_window;
@@ -305,6 +306,10 @@ fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInf
             runtime.apply_discovered(apps);
         }
     });
+    // An application can have a shortcut, which was unknown until now.
+    if let Some(hotkeys) = HOTKEYS.with_borrow(Clone::clone) {
+        hotkeys.follow_commands();
+    }
     if let Some(w) = window.upgrade() {
         CORE_STATE.with(|core_cell| {
             if let Some(core) = core_cell.borrow().as_ref() {

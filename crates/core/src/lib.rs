@@ -65,6 +65,11 @@ impl ListView {
         &self.plugin_id
     }
 
+    #[must_use]
+    pub fn command_id(&self) -> &str {
+        &self.command_id
+    }
+
     fn of(manifest: &PluginManifest, command: &CommandManifest) -> Self {
         Self {
             plugin_id: manifest.id.clone(),
@@ -371,7 +376,7 @@ impl LauncherCore {
             }
             let is_gone = used.id.starts_with("lumos.")
                 || used.kind == COMMAND
-                || plugin_id.is_some_and(|id| !self.is_enabled(id));
+                || plugin_id.is_some_and(|id| !self.is_command_on(id, &used.id));
             (!is_gone).then(|| used.clone())
         });
         if recent.is_empty() {
@@ -382,6 +387,13 @@ impl LauncherCore {
         recent = in_section("Recent", recent).collect();
         recent.extend(in_section("Everything Else", others));
         recent
+    }
+
+    fn is_command_on(&self, plugin_id: &str, command_id: &str) -> bool {
+        self.manifest(plugin_id).is_some_and(|manifest| {
+            let settings = self.settings_of(manifest);
+            settings.is_command_enabled(command_id)
+        })
     }
 
     /// Remembers that the user opened the shown result with this id.
@@ -428,6 +440,26 @@ impl LauncherCore {
         })
     }
 
+    /// What the user chose for single results that are commands: some are turned
+    /// off, others have an alias.
+    fn apply_choices(&self, plugin: &RegisteredPlugin, text: &str, found: &mut Vec<Command>) {
+        let settings = self.settings_of(&plugin.manifest);
+        let (disabled, aliases) = (settings.disabled_commands(), settings.aliases());
+        found.retain(|command| !disabled.contains(&command.id));
+        let query = text.trim().to_lowercase();
+        let named = aliases.iter();
+        let named = named.filter(|(id, alias)| {
+            !query.is_empty() && alias.to_lowercase() == query && !disabled.contains(id)
+        });
+        for (id, _) in named {
+            let listed = plugin.provider.listed_commands().into_iter();
+            if let Some(command) = listed.into_iter().find(|command| command.id == *id) {
+                found.retain(|other| other.id != *id);
+                found.insert(0, command);
+            }
+        }
+    }
+
     fn find(&self, scope: Scope, text: &str, max_results: usize) -> Vec<Command> {
         let plugins = self.registry.plugins();
         if plugins.is_empty() || max_results == 0 {
@@ -443,7 +475,8 @@ impl LauncherCore {
             if !self.is_enabled(&plugin.manifest.id) || !scope.includes(&plugin.manifest.id) {
                 continue;
             }
-            let found = plugin.provider.query(text, remaining);
+            let mut found = plugin.provider.query(text, remaining);
+            self.apply_choices(plugin, text, &mut found);
             let ids = found.iter().map(|command| command.id.clone());
             sources.extend(ids.map(|id| (id, plugin.manifest.id.clone())));
             commands.extend(found);
@@ -754,6 +787,60 @@ impl LauncherCore {
         commands
             .find(|command| command.result.id == id)
             .map(|command| command.result)
+    }
+
+    /// The plugin that a result is from.
+    #[must_use]
+    pub fn owner_of(&self, item_id: &str) -> Option<&PluginManifest> {
+        let owner = self.plugin_of(item_id).map(String::from);
+        let owner = owner.or_else(|| self.sources.borrow().get(item_id).cloned());
+        self.manifest(&owner.or_else(|| self.usage.plugin_of(item_id))?)
+    }
+
+    /// The plugin of a result that is a command, and its id there. Those that a
+    /// plugin lists, such as applications, have ids without the plugin.
+    #[must_use]
+    pub fn command_behind(&self, item_id: &str) -> Option<(&PluginManifest, String)> {
+        let owner = self.owner_of(item_id)?;
+        if let Some(id) = item_id
+            .strip_prefix(owner.id.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            self.root_command(item_id)?;
+            return Some((owner, id.to_string()));
+        }
+        let mut listed = self.listed_commands(&owner.id).into_iter();
+        listed.find(|command| command.id == item_id)?;
+        Some((owner, item_id.to_string()))
+    }
+
+    /// The id that a command of a plugin has among all results.
+    #[must_use]
+    pub fn item_id(&self, plugin_id: &str, command_id: &str) -> String {
+        let listed = self.listed_commands(plugin_id);
+        if listed.iter().any(|command| command.id == command_id) {
+            command_id.to_string()
+        } else {
+            format!("{plugin_id}/{command_id}")
+        }
+    }
+
+    /// Results of a plugin that are commands of their own.
+    #[must_use]
+    pub fn listed_commands(&self, plugin_id: &str) -> Vec<Command> {
+        self.plugin(plugin_id)
+            .map_or_else(Vec::new, |plugin| plugin.provider.listed_commands())
+    }
+
+    /// The commands of a plugin that can be opened by name.
+    #[must_use]
+    pub fn commands_of(&self, plugin_id: &str) -> Vec<Command> {
+        let commands = self.root_commands();
+        commands
+            .filter(|command| !command.is_made_by_user)
+            .map(|command| command.result)
+            .filter(|command| self.plugin_of(&command.id) == Some(plugin_id))
+            .collect()
     }
 
     /// The plugin that a result with this id belongs to, if its id says so.
@@ -1510,6 +1597,38 @@ mod tests {
     }
 
     #[test]
+    fn every_application_is_a_command_of_its_plugin() {
+        let core = core();
+        let owner = |id: &str| core.owner_of(id).map(|plugin| plugin.name.clone());
+        assert_eq!(owner("app-3"), None);
+        core.query("app 0", 20);
+        assert_eq!(owner("app-3").as_deref(), Some("Applications"));
+        let (plugin, command) = core.command_behind("app-3").unwrap();
+        assert_eq!(
+            (plugin.id.as_str(), &*command),
+            ("lumos.applications", "app-3")
+        );
+        assert_eq!(core.item_id("lumos.applications", "app-3"), "app-3");
+        assert_eq!(core.item_id("lumos.windows", "x"), "lumos.windows/x");
+
+        let apps = core.settings_of(plugin);
+        apps.set_alias("app-3", "Third");
+        assert_eq!(core.query("third", 20)[0].title, "App 3");
+        core.record_use("app-3");
+        assert_eq!(core.query("", 20)[0].title, "App 3");
+        apps.set_command_enabled("app-3", false);
+        for text in ["third", "app 0", ""] {
+            let found = core.query(text, 20);
+            assert!(!titles(&found).contains(&"App 3"), "{text}");
+        }
+        assert!(titles(&core.query("app 0", 20)).contains(&"App 4"));
+
+        core.query("google rust", 20);
+        assert!(core.owner_of("C:\\google rust.txt").is_some());
+        assert!(core.command_behind("C:\\google rust.txt").is_none());
+    }
+
+    #[test]
     fn results_of_plugins_that_are_off_are_not_offered_again() {
         let core = core();
         for (text, id) in [("google rust", "C:\\google rust.txt"), ("app 0", "app-3")] {
@@ -1580,7 +1699,7 @@ mod tests {
     struct MockApps;
     impl ApplicationsApi for MockApps {
         fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
-            Ok(Vec::new())
+            self.search_apps("only-apps", 10)
         }
         fn search_apps(
             &self,

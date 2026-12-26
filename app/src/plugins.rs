@@ -11,6 +11,7 @@ use plugin_host::{HostActions, Permissions, ScriptPlugin};
 use serde_json::json;
 use slint::ComponentHandle;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
@@ -21,6 +22,7 @@ use std::time::SystemTime;
 type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
 
 thread_local! {
+    static FOLDERS: RefCell<HashMap<String, PathBuf>> = RefCell::new(HashMap::new());
     static HOST: RefCell<Option<Rc<HostActions>>> = const { RefCell::new(None) };
     /// The plugin folders as they were when they were read last.
     static KNOWN: RefCell<Option<Stamp>> = const { RefCell::new(None) };
@@ -28,6 +30,11 @@ thread_local! {
 
 pub fn folder() -> PathBuf {
     runtime::data_folder().join("plugins")
+}
+
+/// Of an installed plugin.
+pub fn folder_of(plugin_id: &str) -> Option<PathBuf> {
+    FOLDERS.with_borrow(|folders| folders.get(plugin_id).cloned())
 }
 
 pub fn check_permissions(names: &[String]) -> Result<(), String> {
@@ -137,6 +144,9 @@ pub fn rescan() {
                 .manifest
                 .inspect_err(|e| eprintln!("{}: {e}", installed.folder.display()))
                 .ok()?;
+            FOLDERS.with_borrow_mut(|folders| {
+                folders.insert(manifest.id.clone(), installed.folder.clone());
+            });
             let storage = format!("plugin-{}.json", manifest.id);
             let provider = ScriptPlugin::new(
                 manifest.clone(),

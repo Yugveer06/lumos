@@ -87,6 +87,7 @@ fn kind(show: Content) -> PartKind {
         Content::Filter => PartKind::Filter,
         Content::Close => PartKind::Close,
         Content::Handle => PartKind::Handle,
+        Content::Location => PartKind::Location,
     }
 }
 
@@ -210,6 +211,7 @@ impl Source<'_> {
             shadow_y: part.shadow_y,
             shadow_blur: part.shadow_blur,
             padding: part.padding,
+            inset: part.inset,
             hugs: part.hugs,
             is_symbol: part.is_symbol,
             picture: picture.unwrap_or_default(),
@@ -397,7 +399,10 @@ fn apply_parts(
     window: Room,
     has_glass: bool,
 ) {
-    let own = source.readable(&skin.parts, has_glass);
+    let mut own = source.readable(&skin.parts, has_glass);
+    if !own.iter().any(|part| part.show == Content::Location) {
+        own.push(usual_location());
+    }
     let (above, own): (Vec<_>, Vec<_>) =
         own.into_iter().partition(|part| part.layer == Layer::Above);
     let place_of = |show| {
@@ -416,6 +421,7 @@ fn apply_parts(
     };
     target.set_menu_button(place_of(Content::Menu));
     target.set_filter_button(place_of(Content::Filter));
+    target.set_location(place_of(Content::Location));
     target.set_parts(source.parts(&own, |_| window));
     target.set_above_parts(source.parts(&above, |_| window));
 }
@@ -466,6 +472,20 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     target.set_section_x(results.section_x);
 
     row_width
+}
+
+/// So that nobody is lost in a theme that forgot about it.
+fn usual_location() -> skin::Part {
+    skin::Part {
+        show: Content::Location,
+        when: When::List,
+        x: 8.0,
+        y: -34.0,
+        width: 220.0,
+        height: 26.0,
+        padding: 6.0,
+        ..skin::Part::default()
+    }
 }
 
 /// Leaves the title enough room beside a single key.
@@ -568,6 +588,15 @@ fn apply_controls(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, win
     target.set_menu_row_height(menu.row_height);
     target.set_menu_least_height(menu.height);
     target.set_menu_search_is_below(menu.search_is_below);
+    target.set_menu_hides_lines(menu.hides_lines);
+    let named = menu.parts.iter();
+    let named = named.filter(|part| matches!(part.show, Content::Icon | Content::Title));
+    target.set_menu_section_x(
+        named
+            .map(|part| part.x)
+            .fold(f32::INFINITY, f32::min)
+            .min(40.0),
+    );
     target.set_menu_head(menu.head);
     target.set_menu_padding(menu.padding);
     let frame = source.readable(

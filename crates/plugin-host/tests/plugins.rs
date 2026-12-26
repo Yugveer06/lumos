@@ -53,6 +53,7 @@ impl Bench {
             author: "test".into(),
             version: "1".into(),
             icon: None,
+            website: None,
             source: PluginSource::Script {
                 folder: String::new(),
             },

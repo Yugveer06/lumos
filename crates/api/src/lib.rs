@@ -151,6 +151,12 @@ pub trait CommandProvider {
         Vec::new()
     }
 
+    /// Everything that [`Self::query`] can find, if each of it is a command with
+    /// its own switch, alias and shortcut, such as every application.
+    fn listed_commands(&self) -> Vec<Command> {
+        Vec::new()
+    }
+
     /// Whether a user command needs words typed after its title.
     fn takes_query(&self, _command_id: &str) -> bool {
         false

@@ -119,6 +119,7 @@ Everything is made of parts: a box, with something in it.
 | `font`, `size`, `weight`, `slant`, `spacing`, `color` | `slant = "italic"`; `spacing` is between letters |
 | `align`, `padding`, `wraps` | `left`, `center` or `right` |
 | `after_title` | It begins this far behind the title, instead of at `x` |
+| `inset` | Room between the edge of `filter` or `location` and the button inside, which lights up |
 | `hugs` | The box is only as wide as its text |
 | `before`, `after`, `letters` | Text around it; `letters = "small"` or `"large"` |
 | `is_symbol` | Draws icons of Lumos in `color` alone, and Enter and Shift on keys as arrows |
@@ -136,7 +137,8 @@ Everything is made of parts: a box, with something in it.
 | `state`, `progress` | How an action is doing; until then `state` is the kind, `progress` nothing |
 | `preview`, `facts` | More about the selected result |
 | `count`, `message`, `filter` | Number of results, what Lumos has to say, the chosen filter |
-| `menu`, `filter`, `close`, `handle` | Can be clicked; `handle` moves the window |
+| `location` | The open page, or the plugin that the selected result is from, and how an action goes. Opens the menu of that plugin. Without one, Lumos puts it at the bottom left |
+| `menu`, `filter`, `close`, `handle` | Can be clicked; `menu` is the logo and goes back inside pages, `handle` moves the window |
 | `keys`, `short`, `check` | In menus: the keys as caps, or in a word such as `^K`, and a tick on what is chosen |
 
 | `when` | In a result or menu | Elsewhere |
@@ -183,6 +185,7 @@ into the selected result.
 | `width`, `row_height` | 120 to 800, and 14 to 80 |
 | `height` | At least this high |
 | `head`, `padding` | Height of its search, and space around its entries |
+| `hides_lines` | No lines between groups, if your entries have lines anyway |
 | `search_is_below` | The search is below the entries |
 | `frame`, `search` | Parts |
 | `parts` | Drawn for every entry |

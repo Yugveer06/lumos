@@ -33,8 +33,7 @@ parts = [
   { show = "filter", hugs = true, padding = 9, before = "[", after = "]", x = -207, y = 11, width = 200, height = 24, align = "right", letters = "small", color = "text-muted" },
   { y = 45, height = 1, background = "line" },
   { when = "list", y = -38, height = 1, background = "line" },
-  { show = "message", when = "list", x = 380, y = -37, width = 300, height = 36, align = "right", letters = "small" },
-  { show = "count", when = "list", x = -66, y = -37, width = 50, height = 36, align = "right", color = "text-muted" },
+  { show = "location", when = "list", x = 9, y = -32, width = 230, height = 26, padding = 7, is_symbol = true, letters = "small", size = 14, weight = 700, color = "#d6ffd6" },
 ]
 
 [skin.search]
@@ -66,10 +65,11 @@ parts = [
 ]
 
 [skin.actions]
-x = 16
+x = 250
 y = -37
-width = 560
+width = -16
 height = 36
+align = "right"
 gap = 20
 text = "[{short}] {title}"
 first = { height = 24, letters = "small", weight = 700, color = "#d6ffd6" }

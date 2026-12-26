@@ -10,7 +10,7 @@ code_font = "Geist Mono"
 
 [dark]
 accent = "#ff6363"
-background = "#1614138c"
+background = "#161413b8"
 layer = "#ffffff0a"
 raised = "#ffffff16"
 line = "#ffffff1f"
@@ -45,11 +45,9 @@ parts = [
   { radius = 24, behind = "blurred", background = "background", border = "line", thickness = 1 },
   { show = "handle", height = 14 },
   { show = "menu", x = 18, y = 23, width = 18, height = 18, color = "text-secondary" },
-  { show = "filter", hugs = true, padding = 9, radius = 9, x = -217, y = 20, width = 200, height = 24, align = "right", weight = 500, color = "text-secondary" },
+  { show = "filter", hugs = true, padding = 16, inset = 4, radius = 19, x = -212, y = 12, width = 200, height = 38, align = "right", background = "menu 55%", border = "line", thickness = 1, size = 13, weight = 500, color = "text-secondary" },
   # floating above the results
-  { show = "count", when = "list", layer = "above", after = " results", x = 12, y = -50, width = 110, height = 38, radius = 19, behind = "blurred", background = "menu 55%", border = "line", thickness = 1, size = 13, weight = 500, align = "center", color = "text-secondary" },
-  { show = "title", when = "page", layer = "above", x = 12, y = -50, width = 250, height = 38, hugs = true, padding = 16, radius = 19, behind = "blurred", background = "menu 55%", border = "line", thickness = 1, size = 13, weight = 500, color = "text-secondary" },
-  { show = "message", when = "list", layer = "above", x = 130, y = -50, width = 260, height = 38, hugs = true, padding = 16, radius = 19, behind = "blurred", background = "menu 55%", size = 13 },
+  { show = "location", layer = "above", x = 12, y = -50, width = 300, height = 38, padding = 13, inset = 4, radius = 19, behind = "blurred", background = "menu 55%", border = "line", thickness = 1, size = 13, weight = 500, color = "text-secondary" },
 ]
 
 [skin.search]
@@ -109,7 +107,8 @@ frame = { radius = 18, behind = "blurred", background = "menu 62%", border = "li
 search = { x = 17, width = -17, height = 40 }
 parts = [
   { when = "selected", radius = 11, background = "selection" },
-  { show = "title", x = 10, width = -130, weight = 500 },
+  { show = "icon", is_symbol = true, x = 10, y = 10, width = 16, height = 16, color = "text-secondary" },
+  { show = "title", x = 36, width = -130, weight = 500 },
   { show = "keys", x = -150, width = 141, align = "right" },
   { show = "check", when = "not-selected", x = -30, width = 18 },
   { show = "check", when = "selected", x = -30, width = 18, color = "text" },

@@ -1,9 +1,9 @@
 //! What the launcher shows, and the parts its layouts arrange.
 import { ScrollView } from "std-widgets.slint";
 import { LumosTheme, ProgressSign } from "../tokens.slint";
-import { KindIcon, CheckIcon } from "Icons.slint";
+import { Icons, KindIcon, CheckIcon } from "Icons.slint";
 import { Progress, ProgressOutline } from "Progress.slint";
-import { Skin, Painted, Touched, Spring, Scroller } from "Paint.slint";
+import { Skin, Part, Painted, Touched, Spring, Scroller, Frost, Tip } from "Paint.slint";
 import { Heading, Caption, Line, Selectable, Keys, Button, Entrance, Hint } from "Controls.slint";
 
 // What an action of an item is doing, or what came of it.
@@ -46,6 +46,13 @@ export struct Action {
     // Shown instead of an icon.
     glyph: string,
     is-chosen: bool,
+    // Something is lost with it.
+    is-dangerous: bool,
+    // In a menu: a name above it, a line above that, and the room that all of
+    // them take up to here.
+    section: string,
+    has-line: bool,
+    room-above: length,
     // The title, and perhaps the keys, as the theme wants to write them.
     label: string,
     // Its keys in one word, such as `^K`.
@@ -89,6 +96,19 @@ export struct GridRow {
     section: string,
     section-size: int,
     tiles: [GridTile],
+}
+
+// The page that is open, or the plugin that the selected result is from.
+// Without either, the name of the icon is empty.
+export global Location {
+    in property <string> icon-name;
+    in property <string> title;
+    // What is selected, where that has no name of its own.
+    in property <string> detail;
+    // How an action goes or went, in place of the rest.
+    in property <string> message;
+    callback open();
+    callback configure();
 }
 
 export global Results {
@@ -526,6 +546,73 @@ component Message inherits Text {
     overflow: elide;
 }
 
+// Shows where the user is, and opens the menu that belongs there.
+export component LocationButton inherits Rectangle {
+    in property <bool> has-message: true;
+    visible: Location.icon-name != "" || Location.message != "";
+    // Of the theme, if it draws this itself.
+    in property <Part> part;
+    property <bool> says-something: root.has-message && Location.message != "";
+    property <length> side: root.part.is-set ? root.part.padding : 8px;
+    preferred-width: content.preferred-width;
+    min-width: 0px;
+    horizontal-stretch: 0;
+
+    Touched {
+        width: parent.width - 2 * root.part.inset;
+        height: root.part.is-set ? parent.height - 2 * root.part.inset : min(parent.height, 26px);
+        border-radius: root.part.is-set ? max(0px, root.part.radius - root.part.inset) : LumosTheme.radius;
+        pressed: touch.pressed;
+        hovered: touch.has-hover;
+    }
+    content := HorizontalLayout {
+        x: 0px;
+        padding-left: root.side;
+        padding-right: root.side;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            if Location.icon-name != "" && root.part.is-symbol: Image {
+                width: 16px;
+                height: 16px;
+                source: Icons.symbol(Location.icon-name);
+                colorize: root.part.is-set ? root.part.color : LumosTheme.text-secondary;
+            }
+            if Location.icon-name != "" && !root.part.is-symbol: KindIcon {
+                name: Location.icon-name;
+                size: 18px;
+            }
+        }
+        if Location.title != "" || root.says-something: Text {
+            min-width: 0px;
+            text: root.says-something ? Location.message : root.part.letters < 0 ? Location.title.to-lowercase() : root.part.letters > 0 ? Location.title.to-uppercase() : Location.title;
+            font-family: root.part.is-set ? root.part.font : LumosTheme.font;
+            font-size: root.part.is-set ? root.part.size : LumosTheme.small;
+            font-weight: root.part.is-set ? root.part.weight : 500;
+            font-italic: root.part.is-italic;
+            color: root.says-something && Results.is-failure ? LumosTheme.error : root.part.is-set ? root.part.color : LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if Location.detail != "" && !root.says-something: Text {
+            min-width: 0px;
+            text: Location.detail;
+            font-family: root.part.is-set ? root.part.font : LumosTheme.font;
+            font-size: root.part.is-set ? root.part.size : LumosTheme.small;
+            color: LumosTheme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea { clicked => { Location.open(); } }
+    Tip {
+        text: Location.title;
+        keys: ["Ctrl", "Shift", "K"];
+        hovered: touch.has-hover;
+    }
+}
+
 component Nothing inherits VerticalLayout {
     alignment: center;
     spacing: 4px;
@@ -548,7 +635,20 @@ export component SideView inherits Rectangle {
         x: LumosTheme.inset;
         y: 4px;
         width: 300px - 2 * LumosTheme.inset;
-        height: parent.height - 8px;
+        height: parent.height - 8px - 34px;
+    }
+    Line {
+        x: 0px;
+        y: parent.height - 34px;
+        width: 300px;
+    }
+    HorizontalLayout {
+        x: LumosTheme.inset;
+        y: parent.height - 33px;
+        width: 300px - 2 * LumosTheme.inset;
+        height: 33px;
+        alignment: start;
+        LocationButton { has-message: Results.items.length == 0; }
     }
 
     if Results.items.length > 0: Rectangle {
@@ -592,28 +692,16 @@ export component SideView inherits Rectangle {
 }
 
 component ActionBar inherits Rectangle {
-    // Shown before the actions, which then move to the end.
-    in property <string> title;
-    height: 32px;
+    height: 34px;
     background: LumosTheme.layer;
     Line { y: 0px; }
 
     HorizontalLayout {
-        padding-left: 13px;
+        padding-left: 6px;
         padding-right: 7px;
         spacing: 3px;
-        if Results.message != "": Message {
-            horizontal-stretch: 1;
-            min-width: 0px;
-        }
-        if root.title != "" && Results.message == "": Text {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            text: root.title;
-            color: LumosTheme.text;
-            vertical-alignment: center;
-            overflow: elide;
-        }
+        LocationButton { }
+        Rectangle { horizontal-stretch: 1; }
         for action in Results.actions: Hint {
             horizontal-stretch: 0;
             text: action.title;
@@ -622,7 +710,6 @@ component ActionBar inherits Rectangle {
             part: action.part;
             clicked => { Results.run-action(action.id); }
         }
-        if root.title == "" && Results.message == "": Rectangle { }
     }
 }
 
@@ -701,7 +788,7 @@ export component Grid inherits Rectangle {
         x: 12px;
         y: 0px;
         width: parent.width - 24px;
-        height: parent.height - (Skin.actions-frame.is-set ? 0px : 32px);
+        height: parent.height - (Skin.actions-frame.is-set ? 0px : 34px);
         enabled: Results.interactive;
         viewport-width: self.width;
         viewport-height: max(self.visible-height, Results.height + root.end);
@@ -779,6 +866,10 @@ export component Grid inherits Rectangle {
                         color: LumosTheme.text;
                     }
 
+                    Tip {
+                        text: touch.has-hover ? Results.items[row.first + column].title : "";
+                        hovered: touch.has-hover;
+                    }
                     touch := TouchArea {
                         clicked => {
                             if (Results.interactive) {
@@ -814,7 +905,6 @@ export component Grid inherits Rectangle {
 
     if !Skin.actions-frame.is-set: ActionBar {
         y: parent.height - self.height;
-        title: Results.items.length > 0 ? Results.detail.title : "";
     }
 }
 
@@ -945,10 +1035,11 @@ export component Columns inherits Rectangle {
         Line { y: 0px; }
 
         HorizontalLayout {
-            padding-left: 14px;
+            padding-left: 8px;
             padding-right: 14px;
             spacing: 13px;
 
+            LocationButton { has-message: false; max-width: 190px; }
             VerticalLayout {
                 alignment: center;
                 ItemIcon {

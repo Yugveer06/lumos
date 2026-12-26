@@ -44,8 +44,7 @@ parts = [
   { show = "text", when = "list", text = "Name", x = 14, y = 69, width = 256, height = 19, padding = 6, background = "background", edge = "raised" },
   { show = "text", when = "list", text = "In Folder", x = 270, y = 69, width = 296, height = 19, padding = 6, background = "background", edge = "raised" },
   { show = "text", when = "list", text = "Type", x = 566, y = 69, width = -14, height = 19, padding = 6, background = "background", edge = "raised" },
-  { show = "count", when = "list", after = " object(s)", x = 14, y = -38, width = 120, height = 25 },
-  { show = "message", when = "list", x = 120, y = -38, width = 230, height = 25 },
+  { show = "location", when = "list", x = 12, y = -40, width = 250, height = 26, padding = 6, is_symbol = true },
 ]
 
 [skin.search]
@@ -93,8 +92,10 @@ frame = { background = "background", edge = "raised" }
 search = { x = 5, y = 5, width = -5, height = 21, padding = 5, background = "#ffffff", edge = "sunken" }
 parts = [
   { when = "selected", background = "accent" },
-  { show = "title", when = "not-selected", x = 12, width = -80 },
-  { show = "title", when = "selected", x = 12, width = -80, color = "on-accent" },
+  { show = "icon", is_symbol = true, when = "not-selected", x = 5, y = 3, width = 14, height = 14 },
+  { show = "icon", is_symbol = true, when = "selected", x = 5, y = 3, width = 14, height = 14, color = "on-accent" },
+  { show = "title", when = "not-selected", x = 26, width = -80 },
+  { show = "title", when = "selected", x = 26, width = -80, color = "on-accent" },
   { show = "short", when = "not-selected", x = -80, width = 72, align = "right" },
   { show = "short", when = "selected", x = -80, width = 72, align = "right", color = "on-accent" },
   { show = "check", when = "not-selected", x = -30, width = 18 },

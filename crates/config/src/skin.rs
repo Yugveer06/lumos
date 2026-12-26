@@ -131,6 +131,8 @@ pub struct Menu {
     /// Height of the search above its entries.
     pub head: f32,
     pub padding: f32,
+    /// No lines between groups of entries, for those that have lines anyway.
+    pub hides_lines: bool,
     /// The search is below the entries.
     pub search_is_below: bool,
     pub frame: Part,
@@ -303,6 +305,9 @@ pub enum Content {
     Close,
     /// Moves the window.
     Handle,
+    /// Where the user is, and how an action goes. Opens the menu that belongs
+    /// there. If a skin has none, Lumos puts one at the bottom left.
+    Location,
 }
 
 /// Something drawn. Colours are names of the palette, `accent`, `on-accent`,
@@ -344,6 +349,9 @@ pub struct Part {
     pub shadow_y: f32,
     pub shadow_blur: f32,
     pub padding: f32,
+    /// Between its edge and the button inside, which shows that it is pointed
+    /// at. For `filter` and `location`.
+    pub inset: f32,
     /// Only as wide as its text.
     pub hugs: bool,
     /// Draws the icons of Lumos as a plain symbol in `color`.
@@ -412,6 +420,7 @@ impl Default for Part {
             shadow_y: 0.0,
             shadow_blur: 0.0,
             padding: 0.0,
+            inset: 0.0,
             hugs: false,
             is_symbol: false,
             file: String::new(),

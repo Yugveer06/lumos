@@ -2,7 +2,9 @@
 
 use crate::home_row::{self, Place};
 use crate::palette::Palette;
-use crate::{HOTKEYS, LauncherWindow, MenuRow, TrayMenu, UPDATES, little_window, skin, theme};
+use crate::{
+    HOTKEYS, LauncherWindow, MenuRow, TrayMenu, UPDATES, little_window, place, skin, theme,
+};
 use api::{UpdateState, UpdatesApi};
 use platform::Corners;
 use platform::windows::window as native;
@@ -181,15 +183,14 @@ fn choose(palette: &Palette, window: &LauncherWindow, id: &str) {
                 updates.install();
             }
         }
-        NEWS => visit(palette, &format!("releases/tag/lumos-v{VERSION}")),
-        PROBLEM => visit(palette, "issues/new"),
+        NEWS => visit(palette, &place::news()),
+        PROBLEM => visit(palette, &place::own_page("issues/new")),
         command => palette.run_by_id(window, command),
     }
 }
 
-fn visit(palette: &Palette, page: &str) {
-    let address = format!("https://github.com/{}/{page}", updater::REPOSITORY);
-    if let Err(e) = palette.platform.launch_path(Path::new(&address)) {
+fn visit(palette: &Palette, address: &str) {
+    if let Err(e) = palette.platform.launch_path(Path::new(address)) {
         eprintln!("Failed to open {address}: {e}");
     }
 }

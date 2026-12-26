@@ -52,6 +52,9 @@ pub struct PluginManifest {
     pub author: String,
     pub version: String,
     pub icon: Option<IconSource>,
+    /// Where its code is, and where problems can be reported.
+    #[serde(default)]
+    pub website: Option<String>,
     #[serde(default)]
     pub source: PluginSource,
     #[serde(default)]
@@ -109,6 +112,13 @@ impl PageFilter {
 }
 
 impl PluginManifest {
+    /// Only an address that a browser opens.
+    #[must_use]
+    pub fn website(&self) -> Option<&str> {
+        let website = self.website.as_deref();
+        website.filter(|address| address.starts_with("https://"))
+    }
+
     /// Name of the icon for this plugin or one of its commands.
     #[must_use]
     pub fn icon_name(&self, command_id: Option<&str>) -> &'static str {

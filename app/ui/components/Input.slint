@@ -3,7 +3,7 @@ import { LumosTheme } from "../tokens.slint";
 import { Mark, ArrowLeftIcon, ChevronDownIcon, KindIcon } from "Icons.slint";
 import { Action } from "Results.slint";
 import { LineInput } from "Controls.slint";
-import { Touched } from "Paint.slint";
+import { Touched, Tip } from "Paint.slint";
 
 // Shows the chosen filter, and opens the list of all.
 component FilterButton inherits Rectangle {
@@ -48,6 +48,7 @@ component FilterButton inherits Rectangle {
     }
 
     Touched { border-radius: root.border-radius; pressed: touch.pressed; }
+    Tip { text: "Show Only"; keys: ["Ctrl", "P"]; hovered: touch.has-hover; }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
@@ -116,7 +117,14 @@ export component SearchBar inherits Rectangle {
                 animate background { duration: mark-touch.has-hover ? 0ms : LumosTheme.quick; }
                 if root.has-back: ArrowLeftIcon { }
                 if !root.has-back: Mark { }
-                mark-touch := TouchArea { clicked => { root.mark-clicked(); } }
+                mark-touch := TouchArea {
+                    clicked => { root.mark-clicked(); }
+                }
+                Tip {
+                    text: root.has-back ? "Back" : "Lumos Menu";
+                    keys: root.has-back ? ["Esc"] : [];
+                    hovered: mark-touch.has-hover;
+                }
             }
         }
 

@@ -30,6 +30,8 @@ parts = [
   { show = "handle", height = 24 },
   { show = "filter", hugs = true, padding = 9, x = -225, y = 40, width = 200, height = 24, align = "right", slant = "italic", color = "text-muted" },
   { x = 34, y = 78, width = -34, height = 2, background = "text", enter = "wipe" },
+  { when = "list", x = 34, y = -42, width = -34, height = 1, background = "text" },
+  { show = "location", when = "list", x = 26, y = -36, width = 300, height = 28, padding = 8, is_symbol = true, size = 14, color = "text-secondary" },
 ]
 
 [skin.search]
@@ -43,7 +45,7 @@ font = "Sitka Display"
 
 [skin.results]
 y = 80
-height = -12
+height = -42
 row_height = 37
 growth = 42
 section_x = 34
@@ -83,6 +85,7 @@ width = 360
 row_height = 36
 head = 52
 padding = 18
+hides_lines = true
 frame = { background = "menu", border = "text", thickness = 1, shadow = "#201c1640", shadow_y = 8, shadow_blur = 30, enter = "rise" }
 search = { x = 20, y = 14, width = -20, height = 32, size = 21, font = "Sitka Display", slant = "italic" }
 parts = [

@@ -1,11 +1,11 @@
 //! Draws the launcher the way a theme describes it. See `crates/config/src/skin.rs`.
 import { ScrollView } from "std-widgets.slint";
 import { LumosTheme, ProgressSign } from "../tokens.slint";
-import { Results, ResultItem, JobSign, ItemIcon, HeroKind, Action } from "Results.slint";
+import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton } from "Results.slint";
 import { Icons, KindIcon, CheckIcon } from "Icons.slint";
 import { Progress, Drawing } from "Progress.slint";
 import { Keys } from "Controls.slint";
-import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Clock, Spring, Scroller, Touched, Frost, Painted, Words } from "Paint.slint";
+import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Clock, Spring, Scroller, Touched, Frost, Tip, Painted, Words } from "Paint.slint";
 
 // One part, for one result.
 export component PartView inherits Rectangle {
@@ -17,6 +17,8 @@ export component PartView inherits Rectangle {
     in property <int> index;
     in property <bool> is-window;
     in property <bool> is-chosen;
+    in property <bool> is-dangerous;
+    in property <string> glyph;
     // Milliseconds since it could be seen.
     in property <float> clock: 1000000;
 
@@ -105,7 +107,7 @@ export component PartView inherits Rectangle {
         width: parent.width - 2 * root.part.padding;
         height: parent.height;
         part: root.part;
-        color: (root.reports && root.item.sign == JobSign.failed) || (root.part.show == PartKind.message && Results.is-failure) ? LumosTheme.error : root.part.color;
+        color: (root.reports && root.item.sign == JobSign.failed) || (root.part.show == PartKind.message && Results.is-failure) || (root.is-dangerous && root.part.show == PartKind.title) ? LumosTheme.error : root.part.color;
         text: root.cased(root.part.before + root.words + root.part.after);
     }
     if root.is-running: HorizontalLayout {
@@ -117,8 +119,16 @@ export component PartView inherits Rectangle {
         width: 100%;
         height: 100%;
         source: Icons.symbol(root.is-window ? Results.detail.icon-name : root.item.icon-name);
-        colorize: root.part.color;
+        colorize: root.is-dangerous ? LumosTheme.error : root.part.color;
         image-fit: contain;
+    }
+    if root.part.show == PartKind.icon && root.glyph != "": Text {
+        width: 100%;
+        height: 100%;
+        text: root.glyph;
+        font-size: root.height * 0.8;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
     pure function has-picture() -> bool {
         return root.is-window ? Results.detail.has-image : root.item.has-icon;
@@ -180,8 +190,9 @@ component ActionButton inherits Rectangle {
     callback clicked();
     property <bool> hovered: touch.has-hover;
 
-    width: root.part.width > 0px ? root.part.width : words.preferred-width + 2 * root.part.padding + (root.action.is-running ? 24px : 0px) + root.keys-width;
+    width: root.part.width > 0px ? root.part.width : words.preferred-width + root.part.padding + root.ending + (root.action.is-running ? 24px : 0px) + root.keys-width;
     property <bool> has-keys: Skin.actions-have-keys && root.action.keys.length > 0 && !root.action.is-running;
+    property <length> ending: root.has-keys ? Skin.room-after-keys(root.part.height, root.part.padding) : root.part.padding;
     property <length> keys-width: root.has-keys ? caps.preferred-width + 8px : 0px;
     height: root.part.height;
 
@@ -213,13 +224,13 @@ component ActionButton inherits Rectangle {
     }
     words := Words {
         x: root.part.padding;
-        width: root.width - 2 * root.part.padding - (root.action.is-running ? 24px : 0px) - root.keys-width;
+        width: root.width - root.part.padding - root.ending - (root.action.is-running ? 24px : 0px) - root.keys-width;
         part: root.part;
         color: root.hovered ? root.part.hover-color : root.part.color;
         text: root.part.letters < 0 ? root.action.label.to-lowercase() : root.part.letters > 0 ? root.action.label.to-uppercase() : root.action.label;
     }
     caps := Keys {
-        x: root.width - root.part.padding - self.preferred-width;
+        x: root.width - root.ending - self.preferred-width;
         width: self.preferred-width;
         visible: root.has-keys;
         keys: Skin.actions-have-keys ? root.action.keys : [];
@@ -229,6 +240,11 @@ component ActionButton inherits Rectangle {
         part: root.action.part;
     }
     touch := TouchArea { clicked => { root.clicked(); } }
+    Tip {
+        text: root.action.title;
+        keys: root.action.keys;
+        hovered: touch.has-hover && !root.has-keys && root.action.keys.length > 0;
+    }
 }
 
 component Buttons inherits HorizontalLayout {
@@ -458,7 +474,21 @@ component Drawn inherits Rectangle {
         property <bool> has-preview: Results.detail.hero != HeroKind.icon && Results.detail.hero != HeroKind.answer;
         // While there is a preview, it takes the place of what else belongs to a result
         // and is only for when there is none.
-        if (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter)
+        if part.show == PartKind.location && (Location.icon-name != "" || Location.message != "") && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list)): Rectangle {
+            x: part.align == PartAlign.right ? part.x + part.width - self.width : part.x;
+            y: part.y;
+            width: min(part.width, place.preferred-width);
+            height: part.height;
+            animate width { duration: Skin.glide * 1ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            if part.blurs && part.is-above: Frost { width: 100%; height: 100%; part: part; }
+            Painted { width: 100%; height: 100%; part: part; }
+            place := LocationButton {
+                width: 100%;
+                height: 100%;
+                part: part;
+            }
+        }
+        if part.show != PartKind.location && (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter)
             && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list) || part.when == ((part.place > 0 ? self.index == Results.selected : root.has-current && self.has-preview) ? PartWhen.selected : PartWhen.not-selected)): PartView {
             part: part;
             clock: root.opened;
@@ -466,12 +496,19 @@ component Drawn inherits Rectangle {
             index: index;
             is-window: part.place == 0;
             if part.show == PartKind.menu || part.show == PartKind.filter || part.show == PartKind.close || part.show == PartKind.handle: TouchArea {
+                Tip {
+                    text: part.show == PartKind.menu ? (Skin.has-back ? "Back" : "Lumos Menu") : part.show == PartKind.filter ? "Show Only" : part.show == PartKind.close ? "Close" : "";
+                    keys: part.show == PartKind.filter ? ["Ctrl", "P"] : part.show == PartKind.menu && !Skin.has-back ? [] : ["Esc"];
+                    hovered: parent.has-hover;
+                }
                 if part.show != PartKind.handle: Touched {
-                    x: part.show == PartKind.menu ? -6px : 0px;
-                    y: part.show == PartKind.menu ? -6px : 0px;
-                    width: parent.width + (part.show == PartKind.menu ? 12px : 0px);
-                    height: parent.height + (part.show == PartKind.menu ? 12px : 0px);
-                    border-radius: part.show == PartKind.menu ? min(LumosTheme.radius, self.height / 2) : part.radius;
+                    // The logo is smaller than what reacts around it.
+                    property <length> inset: part.show == PartKind.menu ? -6px : part.inset;
+                    x: self.inset;
+                    y: self.inset;
+                    width: parent.width - 2 * self.inset;
+                    height: parent.height - 2 * self.inset;
+                    border-radius: part.show == PartKind.menu ? min(LumosTheme.radius, self.height / 2) : max(0px, part.radius - part.inset);
                     pressed: parent.pressed;
                     hovered: parent.has-hover;
                 }

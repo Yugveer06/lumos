@@ -1,7 +1,7 @@
 //! What a theme can describe, and how it is drawn.
 import { LumosTheme } from "../tokens.slint";
 
-export enum PartKind { box, text, picture, icon, title, subtitle, kind, index, count, message, state, progress, keys, short, check, preview, facts, menu, filter, close, handle }
+export enum PartKind { box, text, picture, icon, title, subtitle, kind, index, count, message, state, progress, keys, short, check, preview, facts, menu, filter, close, handle, location }
 export enum PartWhen { always, selected, not-selected, hovered, list, page }
 export enum PartEdge { plain, raised, sunken }
 export enum PartAlign { left, center, right }
@@ -44,6 +44,7 @@ export struct Part {
     shadow-y: length,
     shadow-blur: length,
     padding: length,
+    inset: length,
     hugs: bool,
     is-symbol: bool,
     picture: image,
@@ -115,6 +116,12 @@ export global Skin {
 
     // Empty parts for what the theme leaves as it is; see `is-set`.
     in property <Part> key;
+    // Keys at the end of a button have an edge of their own, which looks right
+    // about as far from its end as from its top. Bare letters do not.
+    public pure function room-after-keys(height: length, usual: length) -> length {
+        let has-edge = !root.key.is-set || root.key.thickness > 0px || root.key.edge != PartEdge.plain || root.key.background.to-hsv().alpha > 0;
+        return has-edge ? min(usual, (height - (root.key.is-set ? root.key.height : 18px)) / 2 + 2px) : usual;
+    }
     in property <Part> button;
     in property <Part> first-button;
     in property <Part> field;
@@ -130,10 +137,14 @@ export global Skin {
     in property <length> menu-head;
     in property <length> menu-padding;
     in property <bool> menu-search-is-below;
+    in property <bool> menu-hides-lines;
+    // Of the names of groups.
+    in property <length> menu-section-x: 11px;
     in property <bool> menu-is-placed;
     in property <Place> menu-place;
     // The place is where it ends instead of where it begins.
     in property <bool> menu-goes-up;
+    in property <Place> location;
     // What opens the menu of Lumos, and that of filters.
     in property <Place> menu-button;
     in property <Place> filter-button;
@@ -208,9 +219,60 @@ export component Clock {
 // Blurs what is below it. Our copy of the renderer takes a blur below zero that way.
 export component Frost inherits Rectangle {
     in property <Part> part;
+    in property <float> strength: 1;
     border-radius: root.part.radius;
     drop-shadow-blur: -22px;
-    drop-shadow-color: black;
+    drop-shadow-color: black.with-alpha(root.strength);
+}
+
+// Keeps something for a moment after it is no longer wanted, so that it can leave.
+export component Lingering {
+    in property <bool> is-wanted;
+    in property <duration> time;
+    out property <bool> is-there;
+    out property <bool> is-leaving;
+    changed is-wanted => {
+        root.is-leaving = !root.is-wanted && root.is-there && root.time > 0ms;
+        root.is-there = root.is-wanted || root.is-leaving;
+    }
+    init => { root.is-there = root.is-wanted; }
+    Timer {
+        interval: max(1ms, root.time);
+        running: root.is-leaving;
+        triggered => {
+            root.is-leaving = false;
+            root.is-there = root.is-wanted;
+        }
+    }
+}
+
+// What the pointer rests on, and its keys. Drawn by `TipView`.
+export global Tips {
+    in-out property <string> text;
+    in-out property <[string]> keys;
+    in-out property <Point> at;
+    in-out property <length> width;
+    in-out property <length> height;
+    in-out property <bool> is-wanted;
+}
+
+// Fills whatever it explains.
+export component Tip inherits Rectangle {
+    in property <string> text;
+    in property <[string]> keys;
+    in property <bool> hovered;
+    changed hovered => {
+        if (root.hovered) {
+            Tips.text = root.text;
+            Tips.keys = root.keys;
+            Tips.at = root.absolute-position;
+            Tips.width = root.width;
+            Tips.height = root.height;
+            Tips.is-wanted = root.text != "";
+        } else if (Tips.text == root.text) {
+            Tips.is-wanted = false;
+        }
+    }
 }
 
 // Something on a spring. It can be sent elsewhere at any time, and keeps its speed.

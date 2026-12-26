@@ -55,6 +55,12 @@ impl Usage {
         self.save(&entries);
     }
 
+    pub fn plugin_of(&self, id: &str) -> Option<String> {
+        let entries = self.entries.borrow();
+        let used = entries.iter().find(|used| used.command.id == id)?;
+        used.plugin_id.clone()
+    }
+
     pub fn forget(&self, id: &str) {
         let mut entries = self.entries.borrow_mut();
         let before = entries.len();

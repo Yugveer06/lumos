@@ -6,13 +6,14 @@ use crate::home_row;
 #[cfg(target_os = "windows")]
 use crate::messages;
 use crate::page::{self, FormTarget};
+use crate::place::{self, Group};
 use crate::plugins;
 use crate::progress;
 use crate::skin;
 use crate::{
     Action, CORE_STATE, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest,
-    LARGE_ICON_SIZE, LauncherWindow, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem, Results,
-    SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications, theme,
+    LARGE_ICON_SIZE, LauncherWindow, Location, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem,
+    Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications, theme,
 };
 use api::{
     ActionTarget, AfterAction, Command, ItemDetail, PageAction, PageFilter, PageStatus, Preview,
@@ -42,7 +43,7 @@ const MAX_PAGE_ITEMS: usize = 200;
 #[cfg(target_os = "windows")]
 const CLICK_TIME: Duration = Duration::from_millis(500);
 /// Id of the row that shows what a widget such as the calculator answers.
-const ANSWER: &str = "answer";
+pub const ANSWER: &str = "answer";
 /// Prefix of actions carried out by the page an item comes from.
 const ON_PAGE: &str = "page:";
 const SCOPES: [(&str, &str, Scope); 4] = [
@@ -120,7 +121,8 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
         .global::<Skin>()
         .on_mixed(|from, to, amount| skin::mixed(&from, &to, amount));
     window.on_page_changed(move |is_page| platform.show_glass_of_page(is_page));
-    window.on_open_lumos_menu(on(|_, window| open_lumos_menu(window)));
+    place::connect(window, palette);
+    window.on_open_lumos_menu(on(|_, window| place::open_lumos_menu(window)));
     window.on_selection_changed(on(Palette::follow_selection));
     window.on_escape_pressed(on(Palette::escape));
     window.on_leave_page(on(|palette, window| {
@@ -166,7 +168,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     let weak = window.as_weak();
     window.on_home_row_pressed(move |text| {
         weak.upgrade()
-            .is_some_and(|window| home_row::press(&window, &text, place(&window)))
+            .is_some_and(|window| home_row::press(&window, &text, moved_place(&window)))
     });
     let weak = window.as_weak();
     window.on_menu_search_changed(move |text| {
@@ -183,7 +185,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
 }
 
 /// What the home row moves in.
-fn place(window: &LauncherWindow) -> home_row::Place {
+fn moved_place(window: &LauncherWindow) -> home_row::Place {
     if window.get_menu() != MenuKind::Closed {
         home_row::Place::List { can_leave: true }
     } else if page::is_form_open() {
@@ -303,6 +305,7 @@ pub fn search_for(window: &LauncherWindow, core: &Core, text: &str) {
 pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     progress::take_question();
     if page::is_form_open() {
+        place::refresh(window, &core.borrow());
         let results = window.global::<Results>();
         results.set_items(ModelRc::default());
         return;
@@ -349,7 +352,8 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
     let query = query.trim().to_lowercase();
     let page = current_page();
     let items = commands.into_iter().map(|command| {
-        let mut item = result_item(command, page.as_ref(), &query);
+        let plugin = plugin_beside(&core.borrow(), &command);
+        let mut item = result_item(command, page.as_ref(), plugin, &query);
         progress::mark(core, &mut item);
         item
     });
@@ -444,10 +448,19 @@ fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
     results.set_empty_hint(hint.into());
 }
 
-fn result_item(command: Command, page: Option<&ListView>, query: &str) -> ResultItem {
+fn result_item(
+    command: Command,
+    page: Option<&ListView>,
+    plugin: Option<String>,
+    query: &str,
+) -> ResultItem {
     let (before, matching, after) = split_at_match(&command.title, query);
     let (icon, has_icon) = small_icon(&command);
-    let folder = folder_of(&command);
+    let folder = if page.is_none() {
+        plugin.unwrap_or_else(|| folder_of(&command))
+    } else {
+        folder_of(&command)
+    };
     ResultItem {
         about: about(page, &command).into(),
         id: command.id.into(),
@@ -469,6 +482,15 @@ fn result_item(command: Command, page: Option<&ListView>, query: &str) -> Result
 }
 
 /// For results that say nothing else about themselves.
+/// The name of the plugin that a command is from, unless it says the same.
+fn plugin_beside(core: &LauncherCore, command: &Command) -> Option<String> {
+    if command.kind != "Command" || !command.subtitle.is_empty() {
+        return None;
+    }
+    let plugin = core.manifest(core.plugin_of(&command.id)?)?;
+    (plugin.name != command.title).then(|| plugin.name.clone())
+}
+
 fn folder_of(command: &Command) -> String {
     if !command.subtitle.is_empty() {
         return String::new();
@@ -641,7 +663,7 @@ pub fn place_rows(
     }
 }
 
-fn selected_item(window: &LauncherWindow) -> Option<ResultItem> {
+pub fn selected_item(window: &LauncherWindow) -> Option<ResultItem> {
     let results = window.global::<Results>();
     let index = usize::try_from(results.get_selected()).ok()?;
     results.get_items().row_data(index)
@@ -652,9 +674,13 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
     let results = window.global::<Results>();
     let selected = usize::try_from(results.get_selected()).unwrap_or(0);
     results.set_selected_row(grid::row_of(selected) as i32);
+    place::refresh(window, &core.borrow());
     let Some(item) = selected_item(window) else {
         results.set_actions(ModelRc::default());
         results.set_message(SharedString::default());
+        window
+            .global::<Location>()
+            .set_message(SharedString::default());
         return;
     };
     let core = core.borrow();
@@ -663,16 +689,31 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
         let jobs = core.jobs();
         let job = jobs.of(&item.about);
         let (message, is_failure) = progress::message(&item.about, job);
+        let location = window.global::<Location>();
+        location.set_message(progress::state(job, &message).into());
+        location.set_detail(if is_grid_open() {
+            item.title.clone()
+        } else {
+            SharedString::default()
+        });
         results.set_message(message.into());
         results.set_is_failure(is_failure);
         job.map(progress::part)
     };
 
     let mut actions = actions(&core, &item);
-    let most = skin::most_actions().min(2);
-    if actions.len() > most {
+    let is_asked = progress::is_asked(&item.about);
+    let has_more =
+        !is_asked && current_page().is_none() && !place::command_groups(&core, &item.id).is_empty();
+    // Both answers to a question can be seen, whatever the theme leaves out.
+    let most = if is_asked {
+        2
+    } else {
+        skin::most_actions().min(2)
+    };
+    if actions.len() > most || has_more {
         actions.truncate(most);
-        actions.push(action("more", "More Actions", "Ctrl K"));
+        actions.push(action("more", "Actions", "Ctrl K"));
     }
     let actions: Vec<Action> = actions
         .iter()
@@ -866,6 +907,15 @@ fn actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
     progress::offered(&item.about, usual, core.jobs().of(&item.about))
 }
 
+/// Everything that can be done with an item, as its menu shows it.
+fn action_groups(core: &LauncherCore, item: &ResultItem) -> Vec<Group> {
+    let mut groups = vec![Group::new(&item.title, actions(core, item))];
+    if current_page().is_none() && !is_of_job(item) && !progress::is_asked(&item.about) {
+        groups.extend(place::command_groups(core, &item.id));
+    }
+    groups
+}
+
 fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
     if let Some(view) = current_page() {
         let actions = core.view_actions(&view, &item.id);
@@ -1021,8 +1071,9 @@ impl Palette {
         if self.answer_job(window, &item, id) || self.is_busy_with(&item.about, id) {
             return;
         }
-        let offered = actions(&self.core.borrow(), &item);
-        let Some(mut action) = offered.into_iter().find(|action| action.id == id) else {
+        let offered = action_groups(&self.core.borrow(), &item).into_iter();
+        let mut offered = offered.flat_map(|group| group.actions);
+        let Some(mut action) = offered.find(|action| action.id == id) else {
             return;
         };
         if action.id == "open" && current_page().is_none() {
@@ -1133,6 +1184,9 @@ impl Palette {
 
     fn run_now(&self, window: &LauncherWindow, item: &ResultItem, action: &PageAction) {
         let id = action.id.as_str();
+        if place::run(self, window, id, Some(&item.id)) {
+            return;
+        }
         if let Some(view) = current_page() {
             let has_own_actions = !self.core.borrow().view_actions(&view, &item.id).is_empty();
             if has_own_actions {
@@ -1414,8 +1468,9 @@ impl Palette {
             _ => text.to_uppercase(),
         };
         let shortcut = format!("Ctrl {}{key}", if shift { "Shift " } else { "" });
-        let actions = actions(&self.core.borrow(), &item);
-        let Some(action) = actions.iter().find(|action| action.shortcut == shortcut) else {
+        let groups = action_groups(&self.core.borrow(), &item).into_iter();
+        let mut actions = groups.flat_map(|group| group.actions);
+        let Some(action) = actions.find(|action| action.shortcut == shortcut) else {
             return false;
         };
         self.run_action(window, &action.id);
@@ -1424,9 +1479,8 @@ impl Palette {
 
     fn open_actions_menu(&self, window: &LauncherWindow) {
         if let Some(item) = selected_item(window) {
-            let actions = actions(&self.core.borrow(), &item);
-            let actions = actions.iter().map(shown_action).collect();
-            open_menu(window, MenuKind::Actions, actions);
+            let groups = action_groups(&self.core.borrow(), &item);
+            open_menu(window, MenuKind::Actions, place::shown_groups(groups));
         }
     }
 
@@ -1441,16 +1495,14 @@ impl Palette {
             choose_filter(window, &self.core, id.parse().unwrap_or(0));
             return;
         }
-        match id {
-            "copy-version" => {
-                let version = concat!("Lumos v", env!("CARGO_PKG_VERSION"));
-                if let Err(e) = self.platform.set_clipboard_text(version) {
-                    eprintln!("Failed to copy the version: {e}");
+        if !place::run(self, window, id, None) && !self.run_host_command(window, id) {
+            let command = self.core.borrow().root_command(id);
+            if let Some(command) = command {
+                close_pages(window);
+                search_for(window, &self.core, "");
+                if !self.ask_first(window, id) {
+                    self.activate(window, id, &command.title);
                 }
-                self.hide(window);
-            }
-            _ => {
-                self.run_host_command(window, id);
             }
         }
     }
@@ -1636,17 +1688,7 @@ pub fn held_digit(text: &str) -> Option<i32> {
     text.parse().ok()
 }
 
-fn open_lumos_menu(window: &LauncherWindow) {
-    let actions = [
-        action("lumos.system/settings", "Settings", "Ctrl ,"),
-        action("copy-version", "Copy Version", ""),
-        action("lumos.system/quit", "Quit Lumos", ""),
-    ];
-    let actions = actions.iter().map(shown_action).collect();
-    open_menu(window, MenuKind::Lumos, actions);
-}
-
-fn open_menu(window: &LauncherWindow, kind: MenuKind, actions: Vec<Action>) {
+pub fn open_menu(window: &LauncherWindow, kind: MenuKind, actions: Vec<Action>) {
     MENU.set(actions);
     window.set_menu_search(SharedString::default());
     show_menu_matches(window, "");
@@ -1655,12 +1697,19 @@ fn open_menu(window: &LauncherWindow, kind: MenuKind, actions: Vec<Action>) {
 
 fn show_menu_matches(window: &LauncherWindow, text: &str) {
     let text = text.trim().to_lowercase();
-    let matches: Vec<Action> = MENU.with_borrow(|actions| {
+    let mut matches: Vec<Action> = MENU.with_borrow(|actions| {
         let matching = actions
             .iter()
             .filter(|a| a.title.to_lowercase().contains(&text));
         matching.cloned().collect()
     });
+    if !text.is_empty() {
+        for entry in &mut matches {
+            entry.section = SharedString::default();
+            entry.has_line = false;
+        }
+    }
+    place::lay_out(&mut matches);
     window.set_menu_actions(ModelRc::new(VecModel::from(matches)));
     window.set_menu_selected(0);
 }

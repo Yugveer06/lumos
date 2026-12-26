@@ -206,6 +206,44 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
     Ok(())
 }
 
+/// Goes to a plugin in the open window, or to one of its commands.
+/// `records` waits for a shortcut of it.
+pub fn show_plugin(page: &str, command: Option<String>, records: bool) {
+    let only = command.map(Target::Command);
+    let shown = with_state(|state| {
+        state.go_to(page, only);
+        state.window.as_weak()
+    });
+    if let Some(window) = shown.filter(|_| records) {
+        // What takes the focus is only there once the window was drawn.
+        const DRAWN: Duration = Duration::from_millis(150);
+        slint::Timer::single_shot(DRAWN, move || {
+            if let Some(window) = window.upgrade() {
+                move_focus(&window, 1);
+                home_row::send(&window, Key::Return);
+            }
+        });
+    }
+}
+
+pub fn show_updates() {
+    with_state(|state| state.go_to(LUMOS, Some(Target::CheckForUpdates)));
+}
+
+/// Whether a command of a plugin can be opened from anywhere.
+pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
+    let mut commands = plugin.commands.iter();
+    let declared = commands.find(|declared| declared.id == command);
+    declared.is_none_or(has_shortcut)
+}
+
+fn has_shortcut(command: &CommandManifest) -> bool {
+    matches!(
+        command.mode,
+        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
+    )
+}
+
 /// What Windows has to know the window for, which is some time after it is shown.
 fn finish_window(window: &SettingsWindow) {
     const RETRY: Duration = Duration::from_millis(5);
@@ -623,6 +661,19 @@ impl State {
         self.show_items();
     }
 
+    fn go_to(&mut self, page: &str, only: Option<Target>) {
+        self.items.clear();
+        self.place = Place {
+            page: page.to_string(),
+            only,
+        };
+        self.error = None;
+        self.rows.set_vec(Vec::new());
+        self.listed.clear();
+        self.set_filter(Some(page.to_string()));
+        self.refresh();
+    }
+
     /// Goes back to all settings, at the plugin that was looked at.
     fn leave_filter(&mut self) {
         let Some(page) = self.filter.take() else {
@@ -771,7 +822,22 @@ impl State {
     fn place_rows(&self) -> Vec<Row> {
         let plugin = self.plugin();
         match (&plugin, &self.place.only) {
-            (Some((manifest, settings)), None) => self.plugin_rows(manifest, settings),
+            (Some((manifest, settings)), None) => {
+                let mut rows = self.plugin_rows(manifest, settings);
+                let listed = self.host.core.borrow().listed_commands(&manifest.id);
+                // There can be hundreds, and each is in the list on the left.
+                let is_usual = |id: &str| {
+                    listed.iter().any(|command| command.id == id)
+                        && settings.is_command_enabled(id)
+                        && settings.alias(id).is_empty()
+                        && settings.hotkey(id).is_empty()
+                };
+                rows.retain(|row| match &row.target {
+                    Target::Command(id) => !is_usual(id),
+                    _ => true,
+                });
+                rows
+            }
             (Some((manifest, settings)), Some(Target::Command(id))) => {
                 self.command_rows(manifest, settings, id)
             }
@@ -1125,16 +1191,12 @@ impl State {
             rows.push(Row::heading("Commands"));
         }
         for command in commands {
-            let has_hotkey = matches!(
-                command.mode,
-                CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
-            );
             let description = command.description.as_deref().unwrap_or_default();
             rows.push(command_row(
                 &command.id,
                 &command.title,
                 description,
-                has_hotkey,
+                has_shortcut(command),
             ));
         }
 
@@ -1150,6 +1212,10 @@ impl State {
                 &command.action,
                 true,
             ));
+        }
+
+        for command in core.listed_commands(&manifest.id) {
+            rows.push(command_row(&command.id, &command.title, "", true));
         }
 
         let mut plugins = core.registry().plugins().iter();
@@ -1461,7 +1527,7 @@ impl State {
     fn record_hotkey(&mut self, row: usize, hotkey: Result<String, String>) -> bool {
         let owner = match self.target(row) {
             Target::Command(id) | Target::CommandHotkey(id) => {
-                Some(format!("{}/{id}", self.place.page))
+                Some(self.host.core.borrow().item_id(&self.place.page, &id))
             }
             _ => None,
         };

@@ -5,22 +5,22 @@ export { SettingsWindow, Controls, Recording, CardShape, Miniature } from "setti
 import { SearchBar } from "components/Input.slint";
 export { MessageWindow } from "message.slint";
 export { TrayMenu } from "tray-menu.slint";
-import { Results, JobSign, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
-export { Results, JobSign }
+import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
+export { Results, Location, JobSign }
 import { Drawing } from "components/Progress.slint";
 export { Drawing }
 import { FormPage, FormInput } from "components/FormPage.slint";
 import { SkinView, SkinAbove } from "components/Skin.slint";
-import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase, Clock, Frost } from "components/Paint.slint";
+import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase, Clock, Frost, Lingering, Tips } from "components/Paint.slint";
 export { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase }
 import { Popover } from "components/Popover.slint";
 import { Icons } from "components/Icons.slint";
 export { Icons }
 import { SpaceKeys } from "components/SpaceKeys.slint";
-import { Button, Line, Entrance } from "components/Controls.slint";
+import { Button, Line, Entrance, TipView } from "components/Controls.slint";
 import { Action } from "components/Results.slint";
 
-export enum MenuKind { closed, actions, lumos, filters }
+export enum MenuKind { closed, actions, place, lumos, filters }
 
 export component LauncherWindow inherits Window {
     title: "Lumos";
@@ -80,12 +80,19 @@ export component LauncherWindow inherits Window {
     callback drag-window();
     callback form-submitted();
     callback open-settings();
-    callback open-lumos-menu();
     callback page-changed(bool);
+    callback open-lumos-menu();
     callback menu-search-changed(string);
     callback menu-chosen(string);
 
     property <bool> has-menu: root.menu != MenuKind.closed;
+    // Also while it leaves.
+    property <MenuKind> shown-menu;
+    changed menu => {
+        if (root.menu != MenuKind.closed) {
+            root.shown-menu = root.menu;
+        }
+    }
     property <int> selected: Results.selected;
 
     // Content moves in after the window is there, so it never waits for motion.
@@ -106,6 +113,7 @@ export component LauncherWindow inherits Window {
     // The focused input disappears together with the form or menu.
     changed form-open => { search.focus-search(); }
     changed has-menu => {
+        Tips.is-wanted = false;
         Results.interactive = !root.has-menu;
         if (!root.has-menu) {
             search.focus-search();
@@ -145,7 +153,13 @@ export component LauncherWindow inherits Window {
             reject
         }
         key-pressed(event) => {
-            if (event.modifiers.control && event.text == ",") {
+            if (event.modifiers.control && event.modifiers.shift && (event.text == "k" || event.text == "K")) {
+                Location.open();
+                return accept;
+            } else if (event.modifiers.control && event.modifiers.shift && (event.text == "," || event.text == "<" || event.text == ";")) {
+                Location.configure();
+                return accept;
+            } else if (event.modifiers.control && event.text == ",") {
                 root.open-settings();
                 return accept;
             } else if (event.modifiers.control && event.text == "k" && !root.form-open) {
@@ -169,11 +183,7 @@ export component LauncherWindow inherits Window {
             opened: opened.now;
             turned: turned.now;
             menu-clicked => {
-                if (root.page-title != "") {
-                    root.leave-page();
-                } else {
-                    root.open-lumos-menu();
-                }
+                if (root.page-title != "") { root.leave-page(); } else { root.open-lumos-menu(); }
             }
             filter-clicked => { root.open-filters(); }
             closed => { root.escape-pressed(); }
@@ -204,6 +214,7 @@ export component LauncherWindow inherits Window {
                 awaits-letter: root.awaits-letter;
 
                 edited(text) => {
+                    Tips.is-wanted = false;
                     root.query-changed(text);
                 }
                 accepted => { Results.activate(Results.selected); }
@@ -225,11 +236,7 @@ export component LauncherWindow inherits Window {
                 escaped => { root.escape-pressed(); }
                 backspace-on-empty => { root.leave-page(); }
                 mark-clicked => {
-                    if (root.page-title != "") {
-                        root.leave-page();
-                    } else {
-                        root.open-lumos-menu();
-                    }
+                    if (root.page-title != "") { root.leave-page(); } else { root.open-lumos-menu(); }
                 }
                 filters-clicked => { root.open-filters(); }
                 space-pressed => { root.space-pressed() }
@@ -263,9 +270,19 @@ export component LauncherWindow inherits Window {
                         background: Skin.actions-frame.is-set ? transparent : LumosTheme.layer;
                         if !Skin.actions-frame.is-set: Line { y: 0px; }
                         HorizontalLayout {
-                            padding-left: 12px;
+                            padding-left: 6px;
+                            padding-right: 12px;
                             spacing: 6px;
-                            alignment: start;
+                            if !Skin.actions-frame.is-set: LocationButton { }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: "Cancel";
+                                    keys: ["Esc"];
+                                    clicked => { root.leave-page(); }
+                                }
+                            }
                             VerticalLayout {
                                 alignment: center;
                                 Button {
@@ -273,14 +290,6 @@ export component LauncherWindow inherits Window {
                                     keys: root.form-has-text ? ["Ctrl", "Enter"] : ["Enter"];
                                     primary: true;
                                     clicked => { root.form-submitted(); }
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: "Cancel";
-                                    keys: ["Esc"];
-                                    clicked => { root.leave-page(); }
                                 }
                             }
                         }
@@ -319,17 +328,23 @@ export component LauncherWindow inherits Window {
             clicked => { root.awaits-letter = false; }
         }
 
-        if root.awaits-letter && root.shows-space-keys: Rectangle {
+        property <duration> leaving-time: (Skin.menu-row-height > 0px ? Skin.motion-time * 1ms : LumosTheme.calm) * 0.6;
+        letters-stay := Lingering { is-wanted: root.awaits-letter && root.shows-space-keys; time: parent.leaving-time; }
+        menu-stays := Lingering { is-wanted: root.has-menu; time: parent.leaving-time; }
+
+        if letters-stay.is-there: Rectangle {
             if Skin.menu-frame.blurs: Frost {
                 x: letters.x;
                 y: letters.y;
                 width: letters.width;
                 height: letters.height;
                 part: Skin.menu-frame;
+                strength: letters.strength;
             }
             letters := SpaceKeys {
             is-from-top: true;
             is-from-left: true;
+            is-leaving: letters-stay.is-leaving;
             x: Skin.menu-least-height > 0px ? Skin.menu-place.x : Skin.is-custom ? clamp(Skin.menu-button.x - 8px, 8px, max(8px, parent.width - self.width - 8px)) : 8px;
             y: self.lift + (Skin.is-custom ? Skin.search.y + Skin.search.height + 8px : 44px);
             room: parent.height - self.y - 8px;
@@ -338,31 +353,44 @@ export component LauncherWindow inherits Window {
         }
         }
 
-        if root.has-menu: Rectangle {
+        if menu-stays.is-there: Rectangle {
             if Skin.menu-frame.blurs: Frost {
                 x: popover.x + (popover.is-from-left ? 0px : popover.width * (1 - popover.scale));
                 y: popover.y + (popover.is-from-top ? 0px : popover.height * (1 - popover.scale));
                 width: popover.width * popover.scale;
                 height: popover.height * popover.scale;
                 part: Skin.menu-frame;
+                strength: popover.strength;
             }
             popover := Popover {
+            is-leaving: menu-stays.is-leaving;
             property <length> below-bar: max(Skin.search.y + Skin.search.height, Skin.filter-button.y + Skin.filter-button.height) + 8px;
-            is-at-bottom: root.menu == MenuKind.actions && (!self.is-own || !Skin.menu-is-placed || Skin.menu-goes-up);
+            // Where the button is that shows the place.
+            property <Place> location: Skin.is-custom ? Skin.location : { x: 6px, y: root.height - 34px, width: 200px, height: 34px };
+            property <bool> is-location-low: self.location.y > root.height / 2;
+            property <bool> is-covering: Skin.menu-least-height > 0px;
+            property <length> bottom: root.shown-menu == MenuKind.place ? self.location.y - 6px
+                : Skin.menu-is-placed ? Skin.menu-place.y
+                : root.height - (Skin.is-custom ? 46px : Results.is-grid ? 40px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 40px : 78px));
+            is-at-bottom: root.shown-menu == MenuKind.place ? self.is-location-low : root.shown-menu == MenuKind.actions && (!self.is-own || !Skin.menu-is-placed || Skin.menu-goes-up);
             is-from-top: !self.is-at-bottom;
-            is-from-left: root.menu == MenuKind.lumos;
-            // One that covers the results is the same for everything.
-            property <bool> is-own-place: root.menu == MenuKind.actions || Skin.menu-least-height > 0px;
-            x: self.slide + (Skin.menu-is-placed && self.is-own-place ? Skin.menu-place.x : root.menu == MenuKind.lumos ? (Skin.is-custom ? max(8px, Skin.menu-button.x - 8px) : 8px)
-                : root.menu == MenuKind.filters && Skin.is-custom ? clamp(Skin.filter-button.x + Skin.filter-button.width - self.width, 8px, parent.width - self.width - 8px)
-                : Skin.menu-is-placed ? Skin.menu-place.x : parent.width - self.width - 8px);
-            y: self.lift + (!self.is-own-place ? (Skin.is-custom ? self.below-bar : 44px)
-                : Skin.menu-is-placed ? Skin.menu-place.y - (Skin.menu-goes-up ? self.height : 0px)
-                : parent.height - self.height - (Skin.is-custom ? 46px : Results.is-grid ? 38px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 38px : 78px)));
-            width: Skin.menu-row-height > 0px ? Skin.menu-width : root.menu == MenuKind.filters ? 240px : 300px;
-            placeholder: root.menu == MenuKind.filters ? "Search..." : "Find an action";
-            nothing: root.menu == MenuKind.filters ? "Nothing with this name" : "No action with this name";
-            key: root.menu == MenuKind.filters ? "p" : "k";
+            is-from-left: root.shown-menu == MenuKind.place || root.shown-menu == MenuKind.lumos;
+            has-symbols: root.menu != MenuKind.filters;
+            room: self.is-at-bottom ? self.bottom - 8px : root.height - self.below-bar - 8px;
+            x: self.slide + (self.is-covering ? Skin.menu-place.x
+                : root.shown-menu == MenuKind.lumos ? (Skin.is-custom ? max(8px, Skin.menu-button.x - 8px) : 8px)
+                : root.shown-menu == MenuKind.place ? clamp(self.location.x, 8px, max(8px, parent.width - self.width - 8px))
+                : root.shown-menu == MenuKind.filters && Skin.is-custom ? clamp(Skin.filter-button.x + Skin.filter-button.width - self.width, 8px, parent.width - self.width - 8px)
+                : Skin.menu-is-placed && root.shown-menu == MenuKind.actions ? Skin.menu-place.x : parent.width - self.width - 8px);
+            y: self.lift + (self.is-covering ? Skin.menu-place.y
+                : self.is-at-bottom ? self.bottom - self.height
+                : root.shown-menu == MenuKind.place ? self.location.y + self.location.height + 6px
+                : root.shown-menu == MenuKind.actions && Skin.menu-is-placed ? Skin.menu-place.y
+                : Skin.is-custom ? self.below-bar : 44px);
+            width: Skin.menu-row-height > 0px ? Skin.menu-width : root.shown-menu == MenuKind.filters ? 240px : 300px;
+            placeholder: root.shown-menu == MenuKind.filters ? "Search..." : "Find an action";
+            nothing: root.shown-menu == MenuKind.filters ? "Nothing with this name" : "No action with this name";
+            key: root.shown-menu == MenuKind.filters ? "p" : root.shown-menu == MenuKind.place ? "K" : "k";
             actions: root.menu-actions;
             selected <=> root.menu-selected;
             search <=> root.menu-search;
@@ -370,6 +398,12 @@ export component LauncherWindow inherits Window {
             search-changed(text) => { root.menu-search-changed(text); }
             chosen(id) => { root.menu-chosen(id); }
         }
+        }
+        // What leaves cannot be clicked any more.
+        if menu-stays.is-leaving || letters-stay.is-leaving: TouchArea { }
+        TipView {
+            width: 100%;
+            height: 100%;
         }
     }
 }

@@ -15,7 +15,7 @@ destroyed component. Without that, a new component at the same address showed th
 picture of the old one, such as another emoji. Upstream fixed it after 1.17.1.
 
 A `drop-shadow-blur` below zero blurs what was drawn before the element inside of its
-shape, which Slint has no property for. `itemrenderer.rs` draws it, and as long as there is
+shape, which Slint has no property for, as much as the opacity of `drop-shadow-color` says. `itemrenderer.rs` draws it, and as long as there is
 one, `lib.rs` redraws the whole window.
 
 Licensed under the Slint licenses in `i-slint-renderer-skia/LICENSES`.

@@ -3,7 +3,7 @@ import { ScrollView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
 import { Line, Selectable, Keys, MenuSurface } from "Controls.slint";
 import { Action } from "Results.slint";
-import { KindIcon, CheckIcon } from "Icons.slint";
+import { Icons, KindIcon, CheckIcon } from "Icons.slint";
 import { Skin, PartWhen, PartKind, Painted, Spring, Touched, Words } from "Paint.slint";
 import { PartView } from "Skin.slint";
 
@@ -13,6 +13,10 @@ export component Popover inherits MenuSurface {
     // With Ctrl, closes the menu that it opened.
     in property <string> key;
     in property <[Action]> actions;
+    // Icons as plain drawings instead of coloured tiles.
+    in property <bool> has-symbols;
+    // How high it can be.
+    in property <length> room: 1000px;
     in-out property <int> selected;
     in-out property <string> search;
 
@@ -29,15 +33,24 @@ export component Popover inherits MenuSurface {
     property <length> gap: root.is-own ? Skin.menu-padding : 5px;
     property <length> row-height: root.is-own ? Skin.menu-row-height : max(LumosTheme.row-height, 26px);
 
-    height: max(root.is-own ? Skin.menu-least-height : 0px, min(max(root.actions.length, 1), 8) * root.row-height + root.head + 2 * root.gap + (root.is-own ? 0px : 1px));
+    property <length> content: root.actions.length == 0 ? root.row-height : root.actions.length * root.row-height + root.actions[root.actions.length - 1].room-above;
+    property <length> around: root.head + 2 * root.gap + (root.is-own ? 0px : 1px);
+    height: max(root.is-own ? Skin.menu-least-height : 0px, min(min(root.content, 9.5 * root.row-height) + root.around, max(root.room, 3 * root.row-height + root.around)));
+    pure function top-of(index: int) -> length {
+        return index < 0 || index >= root.actions.length ? 0px : index * root.row-height + root.actions[index].room-above;
+    }
     function move(delta: int) {
-        root.selected = clamp(root.selected + delta, 0, max(root.actions.length - 1, 0));
-        pane.go(root.selected);
-        let top = root.selected * root.row-height;
+        let last = root.actions.length - 1;
+        let target = root.selected + delta;
+        root.selected = target < 0 ? last : target > last ? 0 : target;
+        pane.go(root.top-of(root.selected) / 1px);
+        // With the name above the first one, or whatever is left below the last.
+        let top = root.selected == 0 ? 0px : root.top-of(root.selected);
+        let bottom = root.top-of(root.selected) + root.row-height;
         if (top < -list.viewport-y) {
             list.viewport-y = -top;
-        } else if (top + root.row-height > list.visible-height - list.viewport-y) {
-            list.viewport-y = list.visible-height - top - root.row-height;
+        } else if (bottom > list.visible-height - list.viewport-y) {
+            list.viewport-y = list.visible-height - bottom;
         }
     }
 
@@ -116,11 +129,11 @@ export component Popover inherits MenuSurface {
     }
 
     pane := Spring { }
-    init => { pane.jump(root.selected); }
-    changed actions => { pane.jump(root.selected); }
+    init => { pane.jump(root.top-of(root.selected) / 1px); }
+    changed actions => { pane.jump(root.top-of(root.selected) / 1px); }
     function point-at(index: int) {
         root.selected = index;
-        pane.jump(index);
+        pane.jump(root.top-of(index) / 1px);
     }
 
     list := ScrollView {
@@ -129,17 +142,40 @@ export component Popover inherits MenuSurface {
         width: parent.width - 2 * root.gap;
         height: parent.height - root.head - 2 * root.gap;
         viewport-width: self.visible-width;
-        viewport-height: max(self.visible-height, root.actions.length * root.row-height);
+        viewport-height: max(self.visible-height, root.content);
+
+        for action[index] in root.actions: Rectangle {
+            y: root.top-of(index) - 24px - 9px;
+            height: 33px;
+            if action.has-line && !(root.is-own && Skin.menu-hides-lines): Rectangle {
+                x: 4px;
+                y: action.section == "" ? 28px : 4px;
+                width: parent.width - 8px;
+                height: 1px;
+                background: LumosTheme.line;
+            }
+            if action.section != "": Text {
+                x: root.is-own ? Skin.menu-section-x : 11px;
+                y: 9px;
+                width: parent.width - 2 * self.x;
+                height: 24px;
+                text: action.section;
+                font-size: LumosTheme.small;
+                color: LumosTheme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
 
         for part in root.is-own && Skin.glide > 0 && root.actions.length > 0 ? Skin.menu-parts : []: Rectangle {
-            y: pane.value * root.row-height;
+            y: pane.value * 1px;
             width: list.visible-width;
             height: root.row-height;
             if part.when == PartWhen.selected && part.show == PartKind.box: PartView { part: part; }
         }
 
         for action[index] in root.actions: Selectable {
-            y: index * root.row-height;
+            y: root.top-of(index);
             width: list.visible-width;
             height: root.row-height;
             selected: index == root.selected && !root.is-own;
@@ -154,6 +190,8 @@ export component Popover inherits MenuSurface {
                     short: action.short;
                     item: { title: action.title, icon-name: action.icon-name };
                     is-chosen: action.is-chosen;
+                    is-dangerous: action.is-dangerous;
+                    glyph: action.glyph;
                 }
             }
 
@@ -163,7 +201,13 @@ export component Popover inherits MenuSurface {
                 if action.icon-name != "" || action.glyph != "": VerticalLayout {
                     alignment: center;
                     padding-right: 9px;
-                    if action.icon-name != "": KindIcon {
+                    if action.icon-name != "" && root.has-symbols: Image {
+                        width: 16px;
+                        height: 16px;
+                        source: Icons.symbol(action.icon-name);
+                        colorize: action.is-dangerous ? LumosTheme.error : LumosTheme.text-secondary;
+                    }
+                    if action.icon-name != "" && !root.has-symbols: KindIcon {
                         name: action.icon-name;
                         size: 18px;
                     }
@@ -179,7 +223,7 @@ export component Popover inherits MenuSurface {
                     horizontal-stretch: 1;
                     text: action.title;
                     font-size: LumosTheme.body;
-                    color: action.id == "delete" || action.id == "clear" ? LumosTheme.error : LumosTheme.text;
+                    color: action.is-dangerous ? LumosTheme.error : LumosTheme.text;
                     vertical-alignment: center;
                     overflow: elide;
                 }

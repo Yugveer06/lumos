@@ -1,7 +1,7 @@
 //! Small parts that every screen is made of.
 import { LumosTheme } from "../tokens.slint";
 import { Progress } from "Progress.slint";
-import { Skin, PartEnter, Painted, Touched, Words } from "Paint.slint";
+import { Skin, PartEnter, Painted, Touched, Tips, Tip, Lingering, Frost, Words } from "Paint.slint";
 
 // Lets a scrolling page keep what has the focus in view.
 export global FocusKeeper {
@@ -182,7 +182,7 @@ export component Hint inherits Rectangle {
     }
     content := HorizontalLayout {
         padding-left: 8px;
-        padding-right: 6px;
+        padding-right: root.keys.length > 0 && !root.is-running ? Skin.room-after-keys(24px, 8px) : 8px;
         spacing: 7px;
         Text {
             text: root.text;
@@ -194,6 +194,65 @@ export component Hint inherits Rectangle {
         if !root.is-running: Keys { keys: root.keys; }
     }
     touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Explains what the pointer rests on, after a moment.
+export component TipView inherits Rectangle {
+    property <bool> is-shown;
+    lingering := Lingering { is-wanted: root.is-shown; time: LumosTheme.quick; }
+    property <bool> is-wanted: Tips.is-wanted;
+    property <string> about: Tips.text;
+    changed is-wanted => { root.is-shown = false; }
+    changed about => { root.is-shown = false; }
+    Timer {
+        interval: 450ms;
+        running: Tips.is-wanted && !root.is-shown;
+        triggered => { root.is-shown = true; }
+    }
+
+    if lingering.is-there: Rectangle {
+        property <float> strength: 0;
+        property <bool> is-leaving: lingering.is-leaving;
+        init => { self.strength = 1; }
+        changed is-leaving => { self.strength = self.is-leaving ? 0 : 1; }
+        animate strength { duration: LumosTheme.quick; easing: ease-out; }
+        x: clamp(Tips.at.x + (Tips.width - self.width) / 2, 6px, max(6px, root.width - self.width - 6px));
+        y: Tips.at.y > self.height + 12px ? Tips.at.y - self.height - 6px : Tips.at.y + Tips.height + 6px;
+        width: content.preferred-width;
+        height: max(26px, Tips.keys.length > 0 && Skin.key.is-set ? Skin.key.height + 8px : 0px);
+        property <bool> is-own: Skin.menu-row-height > 0px;
+        property <bool> blurs: self.is-own && Skin.menu-frame.blurs;
+        border-radius: min(LumosTheme.radius, 9px);
+        if self.blurs: Frost {
+            width: 100%;
+            height: 100%;
+            part: { radius: parent.border-radius };
+            strength: parent.strength;
+        }
+        Rectangle {
+            opacity: parent.strength;
+            border-radius: parent.border-radius;
+            border-width: max(1px, parent.is-own ? Skin.menu-frame.thickness : 1px);
+            border-color: parent.is-own ? Skin.menu-frame.border : LumosTheme.line;
+            background: parent.is-own ? Skin.menu-frame.background : LumosTheme.menu.with-alpha(1);
+            drop-shadow-blur: parent.blurs ? 0px : 12px;
+            drop-shadow-offset-y: parent.blurs ? 0px : 3px;
+            drop-shadow-color: parent.blurs ? transparent : #00000059;
+        }
+        content := HorizontalLayout {
+            opacity: parent.strength;
+            padding-left: 9px;
+            padding-right: Tips.keys.length > 0 ? Skin.room-after-keys(parent.height, self.padding-left) : self.padding-left;
+            spacing: 8px;
+            Text {
+                text: Tips.text;
+                font-size: LumosTheme.small;
+                color: LumosTheme.text;
+                vertical-alignment: center;
+            }
+            if Tips.keys.length > 0: Keys { keys: Tips.keys; }
+        }
+    }
 }
 
 // Floats above everything else, and appears gently.
@@ -208,16 +267,21 @@ export component MenuSurface inherits Rectangle {
     out property <length> slide: !root.is-own ? 0px : root.enters == PartEnter.left ? -root.away : root.enters == PartEnter.right ? root.away : 0px;
     out property <bool> is-own: Skin.menu-row-height > 0px;
     property <PartEnter> enters: Skin.menu-frame.enter;
-    property <float> come: root.enters == PartEnter.none ? 1 : Skin.eased(root.shown, 1);
+    property <float> come: root.enters == PartEnter.none ? 1 : root.is-leaving ? root.shown : Skin.eased(root.shown, 1);
     property <length> away: (1 - root.come) * Skin.motion-distance;
 
     property <float> shown: 0;
     init => { root.shown = 1; }
+    // It goes the way it came, only faster.
+    in property <bool> is-leaving;
+    changed is-leaving => { root.shown = root.is-leaving ? 0 : 1; }
+    out property <duration> leaves-in: (root.is-own ? Skin.motion-time * 1ms : root.appears-in) * 0.6;
+    out property <float> strength: root.is-own ? clamp(root.come, 0, 1) : root.shown;
     animate shown {
-        duration: root.is-own ? Skin.motion-time * 1ms : root.appears-in;
+        duration: root.is-leaving ? root.leaves-in : root.is-own ? Skin.motion-time * 1ms : root.appears-in;
         easing: root.is-own ? linear : ease-out;
     }
-    opacity: root.is-own ? clamp(root.come, 0, 1) : root.shown;
+    opacity: root.strength;
     transform-scale: root.scale;
     transform-origin: { x: root.is-from-left ? 0px : self.width, y: root.is-from-top ? 0px : self.height };
 
@@ -265,7 +329,7 @@ export component Button inherits Rectangle {
     }
     content := HorizontalLayout {
         padding-left: root.is-own ? Skin.button.padding : 11px;
-        padding-right: self.padding-left;
+        padding-right: root.keys.length > 0 && !root.is-running ? Skin.room-after-keys(root.height, self.padding-left) : self.padding-left;
         spacing: 8px;
         Text {
             text: root.text;

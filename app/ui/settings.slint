@@ -1,5 +1,5 @@
 //! Settings window: a list of every setting, and the chosen one to change.
-import { Touched } from "components/Paint.slint";
+import { Touched, Lingering } from "components/Paint.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
 import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
@@ -1148,7 +1148,9 @@ export component SettingsWindow inherits Window {
             scroll-event(event) => { accept }
         }
 
-        if root.are-filters-open: Popover {
+        filters-stay := Lingering { is-wanted: root.are-filters-open; time: LumosTheme.calm * 0.6; }
+        if filters-stay.is-there: Popover {
+            is-leaving: filters-stay.is-leaving;
             x: parent.width - self.width - 8px;
             y: (root.has-title-bar ? root.title-height : 0px) + 44px - self.lift;
             width: 240px;

@@ -80,8 +80,11 @@ impl<'a> SkiaItemRenderer<'a> {
     }
 
     /// Replaces what was drawn inside of a rounded rectangle by the same, blurred.
-    fn blur_backdrop(&self, size: PhysicalSize, radius: PhysicalBorderRadius, blur: PhysicalLength) {
+    fn blur_backdrop(&self, size: PhysicalSize, radius: PhysicalBorderRadius, blur: PhysicalLength, strength: f32) {
         self.blurs_backdrop.set(true);
+        if strength <= 0. {
+            return;
+        }
         let shape = to_skia_rrect(&PhysicalRect::from_size(size), &radius);
         let bounds = *shape.rect();
         let sigma = blur.get() / 2.;
@@ -96,7 +99,11 @@ impl<'a> SkiaItemRenderer<'a> {
         };
         // What is there may be see-through, and would show below the blurred copy.
         let mut replaces = skia_safe::Paint::default();
-        replaces.set_blend_mode(skia_safe::BlendMode::Src);
+        if strength < 1. {
+            replaces.set_alpha_f(strength);
+        } else {
+            replaces.set_blend_mode(skia_safe::BlendMode::Src);
+        }
         self.canvas.save();
         self.canvas.clip_rrect(shape, None, true);
         let layer = skia_safe::canvas::SaveLayerRec::default()
@@ -863,6 +870,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
                 size * self.scale_factor,
                 radius,
                 -box_shadow.blur() * self.scale_factor,
+                f32::from(box_shadow.color().alpha()) / 255.,
             );
             return;
         }
