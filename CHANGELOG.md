@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.5.1 - 2026-12-26
+
+- Added game mode: while you play, Lumos uses no shortcuts and listens to no keys. Games are recognized by themselves ([#16](https://github.com/Yugveer06/lumos/pull/16))
+- Improved the search for commands: `shutdown`, `reboot`, `sign out` or `empty trash` find what they mean ([#16](https://github.com/Yugveer06/lumos/pull/16))
+- Added other names for commands of plugins ([#16](https://github.com/Yugveer06/lumos/pull/16))
+- Fixed Settings jumping to the first entry after a click on Check for Updates ([#16](https://github.com/Yugveer06/lumos/pull/16))
+
 ## 0.5.0 - 2026-12-26
 
 - Added shortcuts that Windows keeps for itself, such as `Win+V`, which Lumos now takes over
