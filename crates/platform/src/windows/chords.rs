@@ -12,13 +12,24 @@ const TAP_MS: u32 = 350;
 const NO_KEY: u16 = 0xE8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Modifiers {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub win: bool,
+pub struct Modifiers(u8);
+
+impl Modifiers {
+    pub const NONE: Self = Self(0);
+    pub const CTRL: Self = Self(1);
+    pub const ALT: Self = Self(2);
+    pub const SHIFT: Self = Self(4);
+    pub const WIN: Self = Self(8);
     /// The key that stands for all others.
-    pub super_key: bool,
+    pub const SUPER: Self = Self(16);
+
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn has(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
 }
 
 /// With `VK_LWIN` as its key and no modifiers, it is either Windows key, pressed
@@ -62,7 +73,7 @@ pub struct Verdict {
 #[derive(Debug, Default)]
 pub struct Chords {
     super_key: Option<SuperKey>,
-    chords: Vec<Chord>,
+    known: Vec<Chord>,
     held: Option<HeldSuper>,
     /// The Windows key is down, and nothing else was pressed since.
     is_win_alone: bool,
@@ -101,7 +112,7 @@ impl Chords {
     pub fn new(super_key: Option<SuperKey>, chords: Vec<Chord>) -> Self {
         Self {
             super_key,
-            chords,
+            known: chords,
             ..Self::default()
         }
     }
@@ -152,22 +163,18 @@ impl Chords {
     /// Others see the press, which they need for shortcuts of their own.
     fn judge_win(&mut self, event: KeyEvent) -> Verdict {
         if event.is_down {
-            let is_first = !event.held.win;
-            let others = Modifiers {
-                win: false,
-                ..event.held
-            };
-            if is_first {
-                self.is_win_alone = others == Modifiers::default() && self.held.is_none();
+            // Held keys repeat their press.
+            if !event.held.has(Modifiers::WIN) {
+                self.is_win_alone = event.held == Modifiers::NONE && self.held.is_none();
             }
             return Verdict::default();
         }
         let was_alone = std::mem::take(&mut self.is_win_alone);
         let tap = Chord {
-            modifiers: Modifiers::default(),
+            modifiers: Modifiers::NONE,
             key: VK_LWIN,
         };
-        let fires = self.chords.iter().position(|chord| *chord == tap);
+        let fires = self.known.iter().position(|chord| *chord == tap);
         let Some(fires) = fires.filter(|_| was_alone) else {
             return Verdict::default();
         };
@@ -188,18 +195,13 @@ impl Chords {
         let pressed = Chord {
             modifiers: match self.held {
                 // Those that are down were pressed on behalf of the super key.
-                Some(held) if held.is_passed_on => Modifiers {
-                    super_key: true,
-                    ..Modifiers::default()
-                },
-                held => Modifiers {
-                    super_key: held.is_some(),
-                    ..event.held
-                },
+                Some(held) if held.is_passed_on => Modifiers::SUPER,
+                Some(_) => event.held.with(Modifiers::SUPER),
+                None => event.held,
             },
             key: event.key,
         };
-        let fires = self.chords.iter().position(|chord| *chord == pressed);
+        let fires = self.known.iter().position(|chord| *chord == pressed);
         let mut sends = Vec::new();
         if let Some(held) = &mut self.held {
             held.was_used = true;
@@ -219,7 +221,7 @@ impl Chords {
         }
         if fires.is_some() {
             self.swallowed.push(event.key);
-            if event.held.win {
+            if event.held.has(Modifiers::WIN) {
                 sends.extend([(NO_KEY, true), (NO_KEY, false)]);
             }
         }
@@ -256,14 +258,8 @@ mod tests {
     const C: u16 = b'C' as u16;
     const V: u16 = b'V' as u16;
     const X: u16 = b'X' as u16;
-    const NONE: Modifiers = Modifiers {
-        ctrl: false,
-        alt: false,
-        shift: false,
-        win: false,
-        super_key: false,
-    };
-    const WIN: Modifiers = Modifiers { win: true, ..NONE };
+    const NONE: Modifiers = Modifiers::NONE;
+    const WIN: Modifiers = Modifiers::WIN;
 
     /// Super+C is the first chord, Win+V the second.
     fn chords() -> Chords {
@@ -271,12 +267,11 @@ mod tests {
             key: CAPS,
             tap: Some(ESCAPE),
         };
-        let with_super = Modifiers {
-            super_key: true,
-            ..NONE
-        };
         let chord = |modifiers, key| Chord { modifiers, key };
-        Chords::new(Some(super_key), vec![chord(with_super, C), chord(WIN, V)])
+        Chords::new(
+            Some(super_key),
+            vec![chord(Modifiers::SUPER, C), chord(WIN, V)],
+        )
     }
 
     fn press(chords: &mut Chords, key: u16, is_down: bool, time: u32, held: Modifiers) -> Verdict {
@@ -340,12 +335,10 @@ mod tests {
         assert_eq!((first.is_swallowed, first.sends), (true, sent));
         assert_eq!(press(&mut chords, X, false, 20, NONE), Verdict::default());
         assert_eq!(press(&mut chords, X, true, 30, NONE), Verdict::default());
-        let all = Modifiers {
-            ctrl: true,
-            alt: true,
-            shift: true,
-            ..WIN
-        };
+        let all = WIN
+            .with(Modifiers::CTRL)
+            .with(Modifiers::ALT)
+            .with(Modifiers::SHIFT);
         assert_eq!(press(&mut chords, C, true, 35, all).fires, Some(0));
         let end = press(&mut chords, CAPS, false, 40, all);
         let released: Vec<Stroke> = ALL.iter().rev().map(|key| (*key, false)).collect();
@@ -359,7 +352,7 @@ mod tests {
         assert_eq!((fired.is_swallowed, fired.fires), (true, Some(1)));
         assert_eq!(fired.sends, [(NO_KEY, true), (NO_KEY, false)]);
         assert_eq!(press(&mut chords, V, false, 10, NONE), swallowed());
-        let with_ctrl = Modifiers { ctrl: true, ..WIN };
+        let with_ctrl = WIN.with(Modifiers::CTRL);
         assert_eq!(press(&mut chords, V, true, 20, with_ctrl).fires, None);
         assert_eq!(press(&mut chords, V, true, 30, NONE), Verdict::default());
         assert_eq!(
@@ -392,7 +385,7 @@ mod tests {
             press(&mut with_tap, VK_LWIN, false, 20, WIN),
             Verdict::default()
         );
-        let ctrl = Modifiers { ctrl: true, ..NONE };
+        let ctrl = Modifiers::CTRL;
         press(&mut with_tap, VK_LWIN, true, 0, ctrl);
         assert_eq!(
             press(&mut with_tap, VK_LWIN, false, 5, WIN),

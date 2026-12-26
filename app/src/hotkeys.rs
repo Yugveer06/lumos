@@ -4,7 +4,7 @@ use crate::LauncherWindow;
 use crate::palette::{Palette, close_pages, current_page};
 use api::SettingsApi;
 use launcher::Activation;
-use platform::{HotkeyHandle, PlatformServices};
+use platform::{HotkeyHandle, PlatformServices, SuperKey, SuperKeyChoice, SuperKeyTap};
 use serde_json::{Value, json};
 use slint::Weak;
 use std::cell::{Cell, RefCell};
@@ -13,6 +13,8 @@ use std::sync::atomic::Ordering;
 
 const SECTION: &str = "general";
 const KEY: &str = "hotkey";
+const SUPER_KEY: &str = "super_key";
+const SUPER_KEY_TAP: &str = "super_key_tap";
 /// Tried in order until the user picks one; other launchers often hold the first.
 const DEFAULTS: [&str; 2] = ["Alt+Space", "Ctrl+Space"];
 
@@ -52,6 +54,7 @@ impl Hotkeys {
     /// Waits for the threads behind the shortcuts. Windows ends them without a
     /// word when the program does, and waiting then would fail.
     pub fn release(&self) {
+        self.platform.set_super_key(None);
         self.registered.borrow_mut().clear();
     }
 
@@ -65,6 +68,8 @@ impl Hotkeys {
     /// Register everything anew from the settings.
     pub fn reload(&self) {
         self.registered.borrow_mut().clear();
+        let super_key = self.super_key().filter(|_| !self.is_paused.get());
+        self.platform.set_super_key(super_key);
         if self.is_paused.get() {
             return;
         }
@@ -85,6 +90,25 @@ impl Hotkeys {
             self.register(hotkey, Some(item_id.clone()));
         }
         self.followed.replace(commands);
+    }
+
+    fn super_key(&self) -> Option<SuperKey> {
+        let text = |key| {
+            let value = self.settings.value(SECTION, key);
+            value.and_then(|value| value.as_str().map(String::from))
+        };
+        let key = match text(SUPER_KEY)?.as_str() {
+            "caps-lock" => SuperKeyChoice::CapsLock,
+            "right-ctrl" => SuperKeyChoice::RightCtrl,
+            "right-shift" => SuperKeyChoice::RightShift,
+            _ => return None,
+        };
+        let tap = match text(SUPER_KEY_TAP).as_deref() {
+            Some("nothing") => SuperKeyTap::Nothing,
+            Some("caps-lock") => SuperKeyTap::CapsLock,
+            _ => SuperKeyTap::Escape,
+        };
+        Some(SuperKey { key, tap })
     }
 
     /// Register anew only if a command with a shortcut came or went.

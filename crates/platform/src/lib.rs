@@ -77,48 +77,42 @@ pub struct OpenWindowInfo {
     pub exec_path: PathBuf,
 }
 
+/// The shortcut works until this is dropped.
 #[derive(Debug)]
 pub struct HotkeyHandle {
-    thread_id: u32,
-    thread: Option<std::thread::JoinHandle<()>>,
+    #[cfg(target_os = "windows")]
+    _registration: windows::hotkey::Registration,
 }
 
+#[cfg(target_os = "windows")]
 impl HotkeyHandle {
-    #[cfg(target_os = "windows")]
-    pub(crate) fn new(thread_id: u32, thread: std::thread::JoinHandle<()>) -> Self {
+    pub(crate) fn new(registration: windows::hotkey::Registration) -> Self {
         Self {
-            thread_id,
-            thread: Some(thread),
+            _registration: registration,
         }
-    }
-
-    #[cfg(target_os = "windows")]
-    fn request_quit(&self) {
-        // SAFETY: PostThreadMessageW posts WM_QUIT to the hotkey message loop thread.
-        // Thread ID is valid as long as the hotkey thread is alive.
-        unsafe {
-            windows_sys::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
-                self.thread_id,
-                windows_sys::Win32::UI::WindowsAndMessaging::WM_QUIT,
-                0,
-                0,
-            );
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn request_quit(&self) {
-        let _ = self.thread_id;
     }
 }
 
-impl Drop for HotkeyHandle {
-    fn drop(&mut self) {
-        self.request_quit();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
+/// The key that stands for Ctrl, Alt, Shift and Win together while it is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuperKey {
+    pub key: SuperKeyChoice,
+    pub tap: SuperKeyTap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuperKeyChoice {
+    CapsLock,
+    RightCtrl,
+    RightShift,
+}
+
+/// What the super key does when it is pressed alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuperKeyTap {
+    Nothing,
+    Escape,
+    CapsLock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,12 +140,15 @@ pub trait PlatformServices: Send + Sync {
     /// this system (or the platform does not define it).
     fn known_folder_path(&self, folder: KnownFolder) -> Option<PathBuf>;
 
-    /// Register global activation hotkey (e.g. Alt+Space).
+    /// Register a global shortcut, such as `Alt+Space`, `Super+C` or only `Win`.
     fn register_global_hotkey(
         &self,
         hotkey: &str,
         callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<HotkeyHandle, PlatformError>;
+
+    /// `None` makes it an ordinary key again.
+    fn set_super_key(&self, _super_key: Option<SuperKey>) {}
 
     /// Launch arbitrary executable or file path.
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError>;

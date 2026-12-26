@@ -5,6 +5,7 @@ mod audio;
 mod chords;
 mod clipboard;
 mod desktop;
+mod hook;
 pub mod hotkey;
 pub mod icon_extractor;
 mod keyboard;
@@ -17,7 +18,7 @@ pub mod window;
 
 use crate::{
     ClipboardCapture, ClipboardData, Corners, DiscoveredApp, HotkeyHandle, KnownFolder,
-    OpenWindowInfo, PlatformError, PlatformServices, SystemAppearance, WindowBackdrop,
+    OpenWindowInfo, PlatformError, PlatformServices, SuperKey, SystemAppearance, WindowBackdrop,
 };
 use api::SystemAction;
 use raw_window_handle::RawWindowHandle;
@@ -81,7 +82,11 @@ impl PlatformServices for WindowsPlatformServices {
         hotkey: &str,
         callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<HotkeyHandle, PlatformError> {
-        hotkey::register_hotkey(hotkey, callback).map_err(PlatformError::HotkeyFailed)
+        hotkey::register(hotkey, callback.into()).map_err(PlatformError::HotkeyFailed)
+    }
+
+    fn set_super_key(&self, super_key: Option<SuperKey>) {
+        hook::set_super_key(super_key.map(chords::SuperKey::from));
     }
 
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError> {
