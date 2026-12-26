@@ -149,6 +149,8 @@ work out. `action` is what Enter does next, and can be anything from the table a
 is Try Again unless you say otherwise. A word or two are enough for `done` and `failed`. Where all this
 appears, also while Lumos is closed, is up to Lumos and the theme of the user.
 
+After `done`, the items are asked for again, so new ones appear by themselves.
+
 ### Icons
 
 Plugins, commands, items and filters use the same names; filters also take an emoji:
@@ -167,6 +169,7 @@ Plugins, commands, items and filters use the same names; filters also take an em
 |---|---|
 | `lumos.getJson(url, options?)` | The decoded answer; an error if the website reports one |
 | `lumos.fetch(options)` | `{ status, text }` |
+| `lumos.measureSpeed(options)` | `{ milliseconds, jitter }` for `kind = "ping"`, `{ megabits, megabytes }` for `"download"` and `"upload"` |
 | `lumos.filter(items, query)` | The items that contain every word |
 | `lumos.lower(text)` | In small letters, also for letters such as `Ü`, which `string.lower` leaves alone |
 | `lumos.progress(text?, part?)` | Says what an action is doing, and how far it is from 0 to 1 |
@@ -178,6 +181,10 @@ Plugins, commands, items and filters use the same names; filters also take an em
 | `lumos.folders` | `home`, `localAppData`, `appData`, `programFiles`, `windows` |
 | `lumos.encode(value)`, `lumos.decode(text)` | To and from JSON; an empty table is written as `{}` |
 | `lumos.encodeUrl(text)` | Safe to put into an address |
+
+`measureSpeed` takes a `url` that answers with, or accepts, a lot of data, and perhaps `seconds` and
+`connections`. It shows the speed while it measures; `from` and `to` say which part of the whole action it
+is. See the `speed-test` plugin.
 
 Options of a request: `url`, `method`, `query`, `headers` and `body`. A table as `body` is sent as
 JSON. Only `https://` works. `require("./other")` loads `other.luau` from the same folder.

@@ -281,6 +281,12 @@ fn failure(text: String) -> AfterAction {
 }
 
 fn say(state: &mut State, run: u64, told: Told) -> AfterAction {
+    if !told.is_failure {
+        // What it did can change what its pages show.
+        for page in state.pages.values_mut() {
+            page.shown = None;
+        }
+    }
     let next = told.next.map(|action| {
         state.next.insert(run, action.effect);
         action.title

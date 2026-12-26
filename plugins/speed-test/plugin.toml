@@ -1,0 +1,28 @@
+[plugin]
+id = "yugveer.speed-test"
+name = "Speed Test"
+description = "Measure your internet connection with Cloudflare"
+author = "Yugveer Singh"
+version = "1.0.0"
+icon = "zap"
+
+[capabilities]
+required = ["network:speed.cloudflare.com"]
+
+[[commands]]
+id = "speed"
+title = "Speed Test"
+keyword = "speed"
+description = "Measure ping, download and upload, and look at earlier results"
+mode = "ListView"
+icon = "zap"
+
+[settings]
+has_reset = false
+
+[[settings.fields]]
+key = "light"
+label = "Use Less Data"
+description = "Shorter tests, for connections where data costs money. Fast ones are measured less exactly"
+type = "Boolean"
+default = false

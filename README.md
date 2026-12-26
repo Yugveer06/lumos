@@ -56,7 +56,7 @@ rates, which you can turn off. Plugins reach only the websites you allow.
 
 ## Plugins
 
-[`plugins/`](plugins) holds plugins for GitHub, browser bookmarks, recent projects, packages and Steam games.
+[`plugins/`](plugins) holds plugins for GitHub, browser bookmarks, recent projects, packages, Steam games and a speed test.
 To add one:
 
 1. Run **Open Plugins Folder** in Lumos and copy the plugin's folder there.

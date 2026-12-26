@@ -1,7 +1,7 @@
 //! The plugin's side: a process that runs one script and nothing else.
 
 use crate::engine::{Engine, Step, Waiting};
-use crate::http::WebResponse;
+use crate::outside::Answer;
 use crate::permissions::Permissions;
 use protocol::{Call, Reply, Request, Response, Start, read_line, write_line};
 use std::collections::HashMap;
@@ -18,7 +18,9 @@ const TYPING_PAUSE: Duration = Duration::from_millis(150);
 
 enum Event {
     Request(Request),
-    Answer(u64, Result<WebResponse, String>),
+    Answer(u64, Result<Answer, String>),
+    /// Of the task that a request waits for.
+    Progress(u64, Reply),
     Gone,
 }
 
@@ -64,6 +66,7 @@ pub fn run() -> io::Result<()> {
         match inbox.recv_timeout(patience) {
             Ok(Event::Request(request)) => worker.begin(request)?,
             Ok(Event::Answer(id, answer)) => worker.go_on(id, answer)?,
+            Ok(Event::Progress(id, reply)) => worker.pass_on(id, reply)?,
             Ok(Event::Gone) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
             Err(RecvTimeoutError::Timeout) if worker.tasks.is_empty() => return Ok(()),
             Err(RecvTimeoutError::Timeout) => {}
@@ -99,12 +102,19 @@ impl Worker {
         self.follow(request.id, step, pause)
     }
 
-    fn go_on(&mut self, id: u64, answer: Result<WebResponse, String>) -> io::Result<()> {
+    fn go_on(&mut self, id: u64, answer: Result<Answer, String>) -> io::Result<()> {
         let (Some(task), Ok((engine, _))) = (self.tasks.remove(&id), &mut self.engine) else {
             return Ok(());
         };
         let step = engine.answer(id, task.waiting, answer);
         self.follow(id, step, Duration::ZERO)
+    }
+
+    fn pass_on(&self, id: u64, reply: Reply) -> io::Result<()> {
+        if !self.tasks.contains_key(&id) {
+            return Ok(());
+        }
+        write_line(&mut io::stdout().lock(), &Response { id, reply })
     }
 
     fn follow(&mut self, id: u64, step: Step, pause: Duration) -> io::Result<()> {
@@ -139,10 +149,13 @@ impl Worker {
                 continue;
             }
             task.sends_at = None;
-            let (id, request) = (*id, task.waiting.request.clone());
+            let (id, request) = (*id, task.waiting.task.clone());
             let (permissions, events) = (Permissions::clone(permissions), self.events.clone());
             thread::spawn(move || {
-                let _ = events.send(Event::Answer(id, request.send(&permissions)));
+                let answer = request.perform(&permissions, |reply| {
+                    let _ = events.send(Event::Progress(id, reply));
+                });
+                let _ = events.send(Event::Answer(id, answer));
             });
         }
     }

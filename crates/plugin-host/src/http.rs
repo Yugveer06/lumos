@@ -20,7 +20,7 @@ pub struct WebResponse {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Address<'a> {
+pub(crate) struct Address<'a> {
     host: &'a str,
     port: u16,
     /// With the query.
@@ -95,7 +95,7 @@ enum Answer {
 }
 
 impl<'a> Address<'a> {
-    fn parse(url: &'a str) -> Result<Self, String> {
+    pub(crate) fn parse(url: &'a str) -> Result<Self, String> {
         let invalid = || format!("{url} is not a web address that starts with https://");
         let rest = url.strip_prefix("https://").ok_or_else(invalid)?;
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
@@ -158,6 +158,26 @@ pub fn encoded(text: &str) -> String {
 }
 
 #[cfg(windows)]
+pub(crate) use native::Connection;
+
+#[cfg(not(windows))]
+pub(crate) struct Connection(std::convert::Infallible);
+
+#[cfg(not(windows))]
+impl Connection {
+    pub fn open(Address { host, port, path }: &Address) -> Result<Self, String> {
+        Err(format!("connecting to {host}:{port}{path} needs Windows"))
+    }
+
+    pub fn drain(&self, _: &Address, _: impl FnMut(usize) -> bool) -> Result<(), String> {
+        match self.0 {}
+    }
+
+    pub fn fill(&self, _: &Address, _: u32, _: impl FnMut(usize) -> bool) -> Result<(), String> {
+        match self.0 {}
+    }
+}
+#[cfg(windows)]
 use native::send_once;
 
 #[cfg(windows)]
@@ -173,13 +193,147 @@ mod native {
         WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
         WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
-        WinHttpSetTimeouts,
+        WinHttpSetTimeouts, WinHttpWriteData,
     };
 
     const TIMEOUT_MS: i32 = 10_000;
     const MAX_BYTES: usize = 8 * 1024 * 1024;
 
-    struct Handle(*mut c_void);
+    pub(crate) struct Handle(*mut c_void);
+
+    /// Stays open from one request to the next. Fields close from the top.
+    pub(crate) struct Connection {
+        connection: Handle,
+        _session: Handle,
+    }
+
+    impl Connection {
+        pub fn open(address: &Address) -> Result<Self, String> {
+            let agent = wide("Lumos");
+            let host = wide(address.host);
+            // SAFETY: Every text ends in a null character and outlives its call.
+            unsafe {
+                let session = Handle::new(WinHttpOpen(
+                    agent.as_ptr(),
+                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                    ptr::null(),
+                    ptr::null(),
+                    0,
+                ))?;
+                check(WinHttpSetTimeouts(
+                    session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS,
+                ))?;
+                let connection = WinHttpConnect(session.0, host.as_ptr(), address.port, 0);
+                Ok(Self {
+                    connection: Handle::new(connection)?,
+                    _session: session,
+                })
+            }
+        }
+
+        fn request(&self, method: &str, path: &str) -> Result<Handle, String> {
+            let (method, path) = (wide(method), wide(path));
+            // SAFETY: The texts end in a null character, and the connection is open.
+            unsafe {
+                let request = Handle::new(WinHttpOpenRequest(
+                    self.connection.0,
+                    method.as_ptr(),
+                    path.as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    WINHTTP_FLAG_SECURE,
+                ))?;
+                set_option(
+                    &request,
+                    WINHTTP_OPTION_REDIRECT_POLICY,
+                    WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+                )?;
+                Ok(request)
+            }
+        }
+
+        /// Fetches and forgets. `on_bytes` hears how many bytes arrived, and
+        /// returns whether to go on.
+        pub fn drain(
+            &self,
+            address: &Address,
+            mut on_bytes: impl FnMut(usize) -> bool,
+        ) -> Result<(), String> {
+            let request = self.request("GET", &address.path)?;
+            let mut chunk = vec![0u8; 64 * 1024];
+            // SAFETY: The request is open, and the buffer has the length passed.
+            unsafe {
+                check(WinHttpSendRequest(
+                    request.0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    0,
+                    0,
+                ))?;
+                finish(&request)?;
+                loop {
+                    let read = read(&request, &mut chunk)?;
+                    if read == 0 || !on_bytes(read) {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
+        /// Like [`Self::drain`], but sends `length` bytes that mean nothing.
+        pub fn fill(
+            &self,
+            address: &Address,
+            length: u32,
+            mut on_bytes: impl FnMut(usize) -> bool,
+        ) -> Result<(), String> {
+            let request = self.request("POST", &address.path)?;
+            let chunk = vec![0u8; 16 * 1024];
+            let mut left = length;
+            // SAFETY: The request is open, and never reads beyond the buffer.
+            unsafe {
+                check(WinHttpSendRequest(
+                    request.0,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    length,
+                    0,
+                ))?;
+                while left > 0 {
+                    let size = left.min(chunk.len() as u32);
+                    let mut written = 0;
+                    check(WinHttpWriteData(
+                        request.0,
+                        chunk.as_ptr().cast(),
+                        size,
+                        &raw mut written,
+                    ))?;
+                    left -= written;
+                    if !on_bytes(written as usize) {
+                        return Ok(());
+                    }
+                }
+                finish(&request)
+            }
+        }
+    }
+
+    unsafe fn finish(request: &Handle) -> Result<(), String> {
+        // SAFETY: The caller sent the request.
+        match unsafe {
+            check(WinHttpReceiveResponse(request.0, ptr::null_mut()))?;
+            status(request)?
+        } {
+            200..300 => Ok(()),
+            429 => Err("the website wants a break, try again later".to_string()),
+            status => Err(format!("the website answered {status}")),
+        }
+    }
 
     impl Handle {
         fn new(handle: *mut c_void) -> Result<Self, String> {
@@ -222,38 +376,11 @@ mod native {
     }
 
     pub fn send_once(request: &WebRequest, address: &Address) -> Result<Answer, String> {
-        let agent = wide("Lumos");
+        let connection = Connection::open(address)?;
+        let sent = connection.request(&request.method, &address.path)?;
         // SAFETY: Every text ends in a null character and outlives its call, and
         // every handle stays open while those made from it are in use.
         unsafe {
-            let session = Handle::new(WinHttpOpen(
-                agent.as_ptr(),
-                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                ptr::null(),
-                ptr::null(),
-                0,
-            ))?;
-            check(WinHttpSetTimeouts(
-                session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS,
-            ))?;
-            let host = wide(address.host);
-            let connection =
-                Handle::new(WinHttpConnect(session.0, host.as_ptr(), address.port, 0))?;
-            let (method, path) = (wide(&request.method), wide(&address.path));
-            let sent = Handle::new(WinHttpOpenRequest(
-                connection.0,
-                method.as_ptr(),
-                path.as_ptr(),
-                ptr::null(),
-                ptr::null(),
-                ptr::null(),
-                WINHTTP_FLAG_SECURE,
-            ))?;
-            set_option(
-                &sent,
-                WINHTTP_OPTION_REDIRECT_POLICY,
-                WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
-            )?;
             // Older versions of Windows cannot, and then get plain answers.
             let _ = set_option(
                 &sent,
@@ -329,24 +456,31 @@ mod native {
         (found != 0).then(|| String::from_utf16_lossy(&text[..size as usize / 2]))
     }
 
+    /// How many bytes were read; none at the end.
+    unsafe fn read(request: &Handle, chunk: &mut [u8]) -> Result<usize, String> {
+        let mut read = 0;
+        // SAFETY: Reads at most as much as fits.
+        check(unsafe {
+            WinHttpReadData(
+                request.0,
+                chunk.as_mut_ptr().cast(),
+                chunk.len() as u32,
+                &raw mut read,
+            )
+        })?;
+        Ok(read as usize)
+    }
+
     unsafe fn body(request: &Handle) -> Result<Vec<u8>, String> {
         let mut body = Vec::new();
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
-            let mut read = 0;
-            // SAFETY: Reads at most as much as fits.
-            check(unsafe {
-                WinHttpReadData(
-                    request.0,
-                    chunk.as_mut_ptr().cast(),
-                    chunk.len() as u32,
-                    &raw mut read,
-                )
-            })?;
+            // SAFETY: The same as asked of the caller.
+            let read = unsafe { read(request, &mut chunk) }?;
             if read == 0 {
                 return Ok(body);
             }
-            body.extend_from_slice(&chunk[..read as usize]);
+            body.extend_from_slice(&chunk[..read]);
             if body.len() > MAX_BYTES {
                 return Err("the answer is larger than 8 MB".to_string());
             }
