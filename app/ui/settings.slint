@@ -333,6 +333,13 @@ component Dropdown inherits Rectangle {
     }
 }
 
+// Some shortcuts are recorded outside of the window, because Windows would act
+// on them here.
+export global Recording {
+    // Changes whenever one of them was taken.
+    in-out property <int> taken;
+}
+
 component HotkeyRecorder inherits Rectangle {
     in property <string> hotkey;
     property <bool> is-recording;
@@ -350,6 +357,8 @@ component HotkeyRecorder inherits Rectangle {
     animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
 
     changed is-recording => { root.recording(self.is-recording); }
+    property <int> taken: Recording.taken;
+    changed taken => { root.is-recording = false; }
 
     label := Text {
         text: root.is-recording ? "Press keys..." : (root.hotkey == "" ? "Record Shortcut" : root.hotkey);
@@ -820,7 +829,7 @@ export component SettingsWindow inherits Window {
     callback entry-added(int, string);
     callback entry-removed(int, int);
     callback folder-requested(int);
-    callback recording(bool);
+    callback recording(int, bool);
     callback key-pressed(int, string) -> bool;
     callback hotkey-cleared(int);
     callback button-clicked(int);
@@ -1056,7 +1065,7 @@ export component SettingsWindow inherits Window {
                                     folder-requested => { root.folder-requested(index); }
                                     recording(active) => {
                                         root.is-recording = active;
-                                        root.recording(active);
+                                        root.recording(index, active);
                                     }
                                     key-pressed(event) => { root.key-pressed(index, event.text) }
                                     hotkey-cleared => { root.hotkey-cleared(index); }

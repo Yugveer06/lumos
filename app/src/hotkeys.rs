@@ -2,9 +2,10 @@
 
 use crate::LauncherWindow;
 use crate::palette::{Palette, close_pages, current_page};
+use crate::theme::{choice, choose};
 use api::SettingsApi;
 use launcher::Activation;
-use platform::{HotkeyHandle, PlatformServices, SuperKey, SuperKeyChoice, SuperKeyTap};
+use platform::{HotkeyHandle, OnRecorded, PlatformServices, SuperKey, SuperKeyChoice, SuperKeyTap};
 use serde_json::{Value, json};
 use slint::Weak;
 use std::cell::{Cell, RefCell};
@@ -17,6 +18,21 @@ const SUPER_KEY: &str = "super_key";
 const SUPER_KEY_TAP: &str = "super_key_tap";
 /// Tried in order until the user picks one; other launchers often hold the first.
 const DEFAULTS: [&str; 2] = ["Alt+Space", "Ctrl+Space"];
+
+/// Stored value and name; the first is the default.
+pub const SUPER_KEYS: [(&str, &str); 4] = [
+    ("off", "Off"),
+    ("caps-lock", "Caps Lock"),
+    ("right-ctrl", "Right Ctrl"),
+    ("right-shift", "Right Shift"),
+];
+
+/// Like [`SUPER_KEYS`], for what it does when it is pressed alone.
+pub const SUPER_KEY_TAPS: [(&str, &str); 3] = [
+    ("escape", "Escape"),
+    ("caps-lock", "Caps Lock"),
+    ("nothing", "Nothing"),
+];
 
 pub struct Hotkeys {
     platform: Arc<dyn PlatformServices>,
@@ -58,8 +74,20 @@ impl Hotkeys {
         self.registered.borrow_mut().clear();
     }
 
-    /// While recording, pressing a registered shortcut must reach the recorder.
-    pub fn set_paused(&self, paused: bool) {
+    /// While recording, shortcuts must reach the recorder. Those that the window
+    /// cannot see itself go to `on_press`.
+    pub fn record(&self, on_press: OnRecorded) {
+        self.set_paused(true);
+        self.platform
+            .record_hotkeys(self.super_key(), Some(on_press));
+    }
+
+    pub fn stop_recording(&self) {
+        self.platform.record_hotkeys(None, None);
+        self.set_paused(false);
+    }
+
+    fn set_paused(&self, paused: bool) {
         if self.is_paused.replace(paused) != paused {
             self.reload();
         }
@@ -90,6 +118,41 @@ impl Hotkeys {
             self.register(hotkey, Some(item_id.clone()));
         }
         self.followed.replace(commands);
+    }
+
+    pub fn super_key_choice(&self) -> usize {
+        choice(self.settings.as_ref(), SECTION, SUPER_KEY, &SUPER_KEYS)
+    }
+
+    pub fn choose_super_key(&self, index: usize) {
+        choose(
+            self.settings.as_ref(),
+            SECTION,
+            SUPER_KEY,
+            &SUPER_KEYS,
+            index,
+        );
+        self.reload();
+    }
+
+    pub fn super_key_tap(&self) -> usize {
+        choice(
+            self.settings.as_ref(),
+            SECTION,
+            SUPER_KEY_TAP,
+            &SUPER_KEY_TAPS,
+        )
+    }
+
+    pub fn choose_super_key_tap(&self, index: usize) {
+        choose(
+            self.settings.as_ref(),
+            SECTION,
+            SUPER_KEY_TAP,
+            &SUPER_KEY_TAPS,
+            index,
+        );
+        self.reload();
     }
 
     fn super_key(&self) -> Option<SuperKey> {

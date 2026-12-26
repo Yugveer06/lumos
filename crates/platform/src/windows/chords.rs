@@ -260,6 +260,8 @@ pub struct Recorder {
     held: Modifiers,
     is_win_alone: bool,
     swallowed: Vec<u16>,
+    /// Told once all keys are up, so that nothing is left of them for others.
+    pressed: Option<Chord>,
 }
 
 impl Recorder {
@@ -272,33 +274,36 @@ impl Recorder {
 
     /// Whether nobody else gets to see the event, and what was pressed.
     pub fn judge(&mut self, event: KeyEvent) -> (bool, Option<Chord>) {
+        let is_swallowed = self.take_in(event);
+        let is_over = self.held == Modifiers::NONE && self.swallowed.is_empty();
+        (is_swallowed, self.pressed.take_if(|_| is_over))
+    }
+
+    fn take_in(&mut self, event: KeyEvent) -> bool {
         let is_win = [VK_LWIN, VK_RWIN].contains(&event.key);
         if is_win || self.super_key == Some(event.key) {
-            return (true, self.judge_held(event, is_win));
+            self.take_in_held(event, is_win);
+            return true;
         }
         if !event.is_down {
             let position = self.swallowed.iter().position(|key| *key == event.key);
-            return (
-                position.map(|index| self.swallowed.remove(index)).is_some(),
-                None,
-            );
+            return position.map(|index| self.swallowed.remove(index)).is_some();
         }
         self.is_win_alone = false;
         if is_modifier(event.key) || self.held == Modifiers::NONE {
-            return (false, None);
+            return false;
         }
-        if self.swallowed.contains(&event.key) {
-            return (true, None);
+        if !self.swallowed.contains(&event.key) {
+            self.swallowed.push(event.key);
+            self.pressed = Some(Chord {
+                modifiers: event.held.with(self.held),
+                key: event.key,
+            });
         }
-        self.swallowed.push(event.key);
-        let chord = Chord {
-            modifiers: event.held.with(self.held),
-            key: event.key,
-        };
-        (true, Some(chord))
+        true
     }
 
-    fn judge_held(&mut self, event: KeyEvent, is_win: bool) -> Option<Chord> {
+    fn take_in_held(&mut self, event: KeyEvent, is_win: bool) {
         let modifier = if is_win {
             Modifiers::WIN
         } else {
@@ -310,14 +315,15 @@ impl Recorder {
                 self.is_win_alone = is_win && is_alone;
                 self.held = self.held.with(modifier);
             }
-            return None;
+            return;
         }
         self.held = self.held.without(modifier);
-        let is_tap = is_win && std::mem::take(&mut self.is_win_alone);
-        is_tap.then_some(Chord {
-            modifiers: Modifiers::NONE,
-            key: VK_LWIN,
-        })
+        if is_win && std::mem::take(&mut self.is_win_alone) {
+            self.pressed = Some(Chord {
+                modifiers: Modifiers::NONE,
+                key: VK_LWIN,
+            });
+        }
     }
 }
 
@@ -498,15 +504,15 @@ mod tests {
         press(VK_LWIN, true, NONE);
         let shift = Modifiers::SHIFT;
         assert_eq!(press(VK_LSHIFT, true, NONE), (false, None));
-        assert_eq!(press(V, true, shift), (true, chord(WIN.with(shift), V)));
+        assert_eq!(press(V, true, shift), (true, None));
         assert_eq!(press(V, true, shift), (true, None));
         assert_eq!(press(VK_LWIN, false, shift), (true, None));
-        assert_eq!(press(V, false, shift), (true, None));
+        assert_eq!(press(V, false, shift), (true, chord(WIN.with(shift), V)));
 
         assert_eq!(press(CAPS, true, NONE), (true, None));
-        assert_eq!(press(C, true, NONE), (true, chord(Modifiers::SUPER, C)));
-        assert_eq!(press(CAPS, false, NONE), (true, None));
+        assert_eq!(press(C, true, NONE), (true, None));
         assert_eq!(press(C, false, NONE), (true, None));
+        assert_eq!(press(CAPS, false, NONE), (true, chord(Modifiers::SUPER, C)));
         assert_eq!(press(C, true, NONE), (false, None));
     }
 

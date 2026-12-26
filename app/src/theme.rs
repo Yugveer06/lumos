@@ -137,40 +137,52 @@ pub fn has_own_layout(settings: &dyn SettingsApi) -> bool {
     settings.value(SECTION, LAYOUT).is_some()
 }
 
-fn choice(settings: &dyn SettingsApi, key: &str, choices: &[(&str, &str)]) -> usize {
-    let stored = settings.value(SECTION, key);
+/// Position of the stored value among `choices`, whose first is the default.
+pub fn choice(
+    settings: &dyn SettingsApi,
+    section: &str,
+    key: &str,
+    choices: &[(&str, &str)],
+) -> usize {
+    let stored = settings.value(section, key);
     let stored = stored.as_ref().and_then(Value::as_str);
     let position = choices.iter().position(|(id, _)| Some(*id) == stored);
     position.unwrap_or(0)
 }
 
-fn choose(settings: &dyn SettingsApi, key: &str, choices: &[(&str, &str)], index: usize) {
+pub fn choose(
+    settings: &dyn SettingsApi,
+    section: &str,
+    key: &str,
+    choices: &[(&str, &str)],
+    index: usize,
+) {
     let value = choices.get(index).filter(|_| index > 0);
-    settings.set_value(SECTION, key, value.map(|(id, _)| json!(id)));
+    settings.set_value(section, key, value.map(|(id, _)| json!(id)));
 }
 
 pub fn mode(settings: &dyn SettingsApi) -> usize {
-    choice(settings, MODE, &MODES)
+    choice(settings, SECTION, MODE, &MODES)
 }
 
 pub fn choose_mode(settings: &dyn SettingsApi, index: usize) {
-    choose(settings, MODE, &MODES, index);
+    choose(settings, SECTION, MODE, &MODES, index);
 }
 
 pub fn motion(settings: &dyn SettingsApi) -> usize {
-    choice(settings, MOTION, &MOTIONS)
+    choice(settings, SECTION, MOTION, &MOTIONS)
 }
 
 pub fn choose_motion(settings: &dyn SettingsApi, index: usize) {
-    choose(settings, MOTION, &MOTIONS, index);
+    choose(settings, SECTION, MOTION, &MOTIONS, index);
 }
 
 pub fn progress(settings: &dyn SettingsApi) -> usize {
-    choice(settings, PROGRESS, &PROGRESS_SIGNS)
+    choice(settings, SECTION, PROGRESS, &PROGRESS_SIGNS)
 }
 
 pub fn choose_progress(settings: &dyn SettingsApi, index: usize) {
-    choose(settings, PROGRESS, &PROGRESS_SIGNS, index);
+    choose(settings, SECTION, PROGRESS, &PROGRESS_SIGNS, index);
 }
 
 /// The window that the look was applied to has changed underneath.
