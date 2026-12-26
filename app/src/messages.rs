@@ -2,7 +2,7 @@
 //! focus. It exists only as long as there is something in it.
 
 use crate::palette::{Palette, known_icon};
-use crate::{Drawing, LumosTheme, MessageWindow, SETTINGS, icons, progress, theme};
+use crate::{MessageWindow, little_window, progress};
 use launcher::Message;
 use platform::Corners;
 use platform::windows::window as native;
@@ -74,16 +74,7 @@ fn show(palette: &Palette, message: Message) -> Result<(), slint::PlatformError>
 
 fn create(palette: &Palette, message: Message) -> Result<Shown, slint::PlatformError> {
     let window = MessageWindow::new()?;
-    icons::provide(&window.global());
-    icons::provide_drawing(&window.global::<Drawing>());
-    // See `settings_window::open`.
-    let _ = window.window().set_rendering_notifier(|_, _| {});
-    let mut corners = Corners::Small;
-    if let Some(settings) = SETTINGS.with_borrow(Clone::clone) {
-        let look = theme::look(settings.as_ref(), palette.platform.as_ref());
-        theme::apply_to_message(&window, &look);
-        corners = look.corners();
-    }
+    let corners = little_window::dress(&window, palette.platform.as_ref());
     let opener = palette.clone();
     window.on_clicked(move || {
         // The window cannot go away while it handles the click.
@@ -154,23 +145,11 @@ fn place() {
 fn place_at(shown: &Shown, handle: RawWindowHandle) -> Result<(), Box<dyn Error>> {
     let window = &shown.window;
     if !shown.is_ready.replace(true) {
-        native::cloak_window(handle)?;
-        native::setup_tool_window_style(handle)?;
-        native::style(
-            handle,
-            shown.corners,
-            window.global::<LumosTheme>().get_is_dark(),
-        );
-        window.show()?;
-        native::hide_window(handle)?;
+        little_window::prepare(window, handle, shown.corners)?;
         window.invoke_enter();
     }
-    let scale = window.window().scale_factor();
-    let pixels = |length: f32| (length * scale).ceil() as i32;
-    let size = (
-        pixels(window.get_wanted_width()),
-        pixels(window.get_wanted_height()),
-    );
+    let (width, height) = (window.get_wanted_width(), window.get_wanted_height());
+    let size = little_window::pixels(window, width, height);
     native::show_message(handle, size, shown.message.is_aside)?;
     Ok(())
 }

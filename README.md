@@ -9,7 +9,7 @@ a command without touching the mouse. Written in Rust, without a browser inside.
 
 1. Download `lumos-windows-x86_64.zip` from the [latest release](https://github.com/Yugveer06/lumos/releases/latest).
 2. Unzip it into a folder that you can write to.
-3. Run `lumos.exe` and press `Alt Space`, or `Ctrl Space` if another program uses that.
+3. Run `lumos.exe`. From then on, `Alt Space` opens it, or `Ctrl Space` if another program uses that.
 
 Lumos updates itself. It is not signed, so Windows may warn you the first time.
 

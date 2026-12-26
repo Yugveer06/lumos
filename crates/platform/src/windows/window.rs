@@ -235,6 +235,45 @@ pub fn show_message(
     }
 }
 
+/// Shows a window of this size in pixels above the pointer and gives it the focus.
+pub fn show_at_pointer(
+    handle: RawWindowHandle,
+    (width, height): (i32, i32),
+) -> Result<(), PlatformError> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, HWND_TOPMOST, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+    };
+    let hwnd = hwnd_from(handle)?;
+    cloak_until_painted(hwnd)?;
+    let mut pointer = POINT::default();
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Both structures are live, the second one knows its size, and so is
+    // the window.
+    let is_placed = unsafe {
+        GetCursorPos(&raw mut pointer);
+        let nearest = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(nearest, &raw mut monitor) != 0 && {
+            let area = monitor.rcWork;
+            let x = pointer.x.min(area.right - width).max(area.left);
+            let y = (pointer.y - height).min(area.bottom - height).max(area.top);
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW) != 0
+        }
+    };
+    if !is_placed {
+        return Err(PlatformError::Win32Failed("SetWindowPos failed".into()));
+    }
+    // SAFETY: Accepts any window handle.
+    unsafe { SetForegroundWindow(hwnd) };
+    Ok(())
+}
+
 /// Whether nobody plays a game, watches something in full screen or presents.
 pub(super) fn accepts_messages() -> bool {
     use windows_sys::Win32::UI::Shell::{
@@ -260,6 +299,13 @@ pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformErro
     }
     remove_from_taskbar(hwnd);
     Ok(())
+}
+
+/// Lets the program that is started next take the focus.
+pub fn share_focus() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: Takes a plain number.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 /// Restore a minimized window and give it focus.
@@ -357,15 +403,19 @@ pub fn hide_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
 /// Start an OS-level move of the window (drag anywhere on the handle).
 pub fn begin_drag_move(handle: RawWindowHandle) -> Result<(), PlatformError> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_SYSCOMMAND};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SendMessageW, WM_LBUTTONUP, WM_SYSCOMMAND,
+    };
 
     const SC_MOVE_DRAG: usize = 0xF012; // SC_MOVE (0xF010) + HTCAPTION (0x0002)
 
     let hwnd = hwnd_from(handle)?;
-    // SAFETY: Initiate WM_SYSCOMMAND SC_MOVE drag on current HWND.
+    // SAFETY: Sends and posts plain numbers to a live window.
     unsafe {
         ReleaseCapture();
+        // Returns once the user let go of the button, which Windows tells nobody.
         SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE_DRAG, 0);
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, 0);
     }
     Ok(())
 }
@@ -498,7 +548,8 @@ unsafe extern "system" fn subclass_proc_focus(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
-unsafe extern "system" fn subclass_proc_tray(
+/// `CLICK` is the message that a click of one of the buttons ends with.
+unsafe extern "system" fn subclass_proc_tray<const CLICK: u32>(
     hwnd: HWND,
     msg: u32,
     wparam: usize,
@@ -508,15 +559,15 @@ unsafe extern "system" fn subclass_proc_tray(
 ) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_LBUTTONUP, WM_NCDESTROY};
 
-    if msg == super::tray::WM_TRAYICON && lparam as u32 == WM_LBUTTONUP {
+    if msg == super::tray::WM_TRAYICON && lparam as u32 == CLICK {
         // SAFETY: `install` passed a boxed callback, which lives until WM_NCDESTROY.
         unsafe { (*(ref_data as *const Callback))() };
-    } else if msg == super::tray::taskbar_created() {
+    } else if CLICK == WM_LBUTTONUP && msg == super::tray::taskbar_created() {
         super::tray::restore(hwnd);
     } else if msg == WM_NCDESTROY {
         // SAFETY: Nothing uses the callback after the subclass is gone.
         unsafe {
-            RemoveWindowSubclass(hwnd, Some(subclass_proc_tray), uid_subclass);
+            RemoveWindowSubclass(hwnd, Some(subclass_proc_tray::<CLICK>), uid_subclass);
             drop(Box::from_raw(ref_data as *mut Callback));
         }
     }
@@ -532,12 +583,26 @@ pub fn setup_focus_loss_handler(
     install(handle, Some(subclass_proc_focus), 200, callback)
 }
 
-/// Calls back on a click on the tray icon, and keeps the icon when Explorer restarts.
-pub fn setup_tray_click_handler(
+/// Calls back on a click and on a right click on the tray icon, and keeps the
+/// icon when Explorer restarts.
+pub fn setup_tray_click_handlers(
     handle: RawWindowHandle,
-    callback: Callback,
+    on_click: Callback,
+    on_right_click: Callback,
 ) -> Result<(), PlatformError> {
-    install(handle, Some(subclass_proc_tray), 201, callback)
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_LBUTTONUP, WM_RBUTTONUP};
+    install(
+        handle,
+        Some(subclass_proc_tray::<WM_LBUTTONUP>),
+        201,
+        on_click,
+    )?;
+    install(
+        handle,
+        Some(subclass_proc_tray::<WM_RBUTTONUP>),
+        205,
+        on_right_click,
+    )
 }
 
 fn install(
