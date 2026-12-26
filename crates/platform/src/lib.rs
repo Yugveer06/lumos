@@ -118,6 +118,18 @@ pub enum SuperKeyTap {
     CapsLock,
 }
 
+/// The program that the user is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreground {
+    pub program: PathBuf,
+    /// Its window covers a whole screen.
+    pub covers_screen: bool,
+    /// It draws to the screen without Windows in between, as only games do.
+    pub owns_screen: bool,
+    /// Windows itself has seen it as a game.
+    pub is_known_game: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SystemAppearance {
     pub is_dark: bool,
@@ -202,6 +214,10 @@ pub trait PlatformServices: Send + Sync {
     fn recycle_bin(&self) -> (u64, u64) {
         (0, 0)
     }
+
+    /// Calls back on a background thread whenever the user goes to another
+    /// program, or that one starts to fill the screen.
+    fn watch_foreground(&self, _on_change: Box<dyn Fn(Foreground) + Send>) {}
 
     /// Whether something may appear on the screen that the user did not ask for.
     fn accepts_messages(&self) -> bool {

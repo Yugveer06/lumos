@@ -226,6 +226,11 @@ impl LauncherCore {
         );
 
         registry.register(
+            plugins::game_mode::manifest(),
+            Box::new(plugins::game_mode::GameModePlugin),
+        );
+
+        registry.register(
             plugins::system::manifest(),
             Box::new(plugins::system::SystemPlugin::new(updates.clone())),
         );

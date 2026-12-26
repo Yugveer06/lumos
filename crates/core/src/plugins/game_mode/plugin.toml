@@ -1,0 +1,27 @@
+[plugin]
+id = "lumos.game-mode"
+name = "Game Mode"
+description = "While you play, Lumos uses no shortcuts and does not listen to any key. Games are recognized by themselves"
+author = "lumos"
+version = "1.0.0"
+icon = "play"
+
+[capabilities]
+required = []
+
+[settings]
+has_reset = true
+
+[[settings.fields]]
+key = "games"
+type = "StringList"
+label = "More Games"
+description = "Programs that Lumos does not recognize as games, for example game.exe"
+default = []
+
+[[settings.fields]]
+key = "not_games"
+type = "StringList"
+label = "Not a Game"
+description = "Shortcuts keep working in these programs, for example blender.exe"
+default = []

@@ -167,10 +167,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     setup_backdrop_and_handlers(&window, &palette, opens)?;
     update_results(&window, &core, "");
     palette::setup_callbacks(&window, &palette);
-    let hotkeys = Rc::new(Hotkeys::new(platform, settings, palette));
+    let hotkeys = Rc::new(Hotkeys::new(platform.clone(), settings, palette));
     hotkeys.reload();
     println!("Lumos is running. Shortcut: {}", hotkeys.palette_hotkey());
     HOTKEYS.set(Some(hotkeys));
+    platform.watch_foreground(Box::new(|foreground| {
+        let _ = slint::invoke_from_event_loop(|| {
+            if let Some(hotkeys) = HOTKEYS.with_borrow(Clone::clone) {
+                hotkeys.follow_foreground(foreground);
+            }
+        });
+    }));
     slint::invoke_from_event_loop(plugins::rescan)?;
 
     slint::run_event_loop_until_quit()?;
