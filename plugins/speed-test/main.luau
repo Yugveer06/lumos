@@ -7,12 +7,16 @@ local function results(): { Result }
 	return lumos.storage.get("results") or {}
 end
 
+local function digits(megabits: number): string
+	return string.format(if megabits < 10 then "%.1f" else "%.0f", megabits)
+end
+
 local function speed(megabits: number): string
-	return if megabits < 10 then string.format("%.1f Mbps", megabits) else string.format("%.0f Mbps", megabits)
+	return `{digits(megabits)} Mbps`
 end
 
 local function summary(result: Result): string
-	return `{speed(result.down)} down, {speed(result.up)} up`
+	return `↓ {digits(result.down)}  ↑ {digits(result.up)} Mbps`
 end
 
 local function milliseconds(time: number): string
@@ -69,7 +73,7 @@ return {
 		local items = {
 			{
 				id = "start",
-				title = "Start Speed Test",
+				title = "Speed Test",
 				kind = if lumos.settings.light then "Light" else "",
 				icon = "zap",
 				facts = if earlier[1]
