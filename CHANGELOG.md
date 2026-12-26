@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.2 - 2026-12-26
+
+- Added a menu to the tray icon ([#12](https://github.com/Yugveer06/lumos/pull/12))
+- Improved starting: Lumos opens by itself, except when it starts at login, and opening it twice shows the one that runs ([#12](https://github.com/Yugveer06/lumos/pull/12))
+- Improved quitting, which no longer starts Lumos again after an update ([#12](https://github.com/Yugveer06/lumos/pull/12))
+- Fixed the window following the mouse and ignoring clicks after it was dragged ([#12](https://github.com/Yugveer06/lumos/pull/12))
+- Fixed a crash at the very end of quitting ([#12](https://github.com/Yugveer06/lumos/pull/12))
+
 ## 0.4.1 - 2026-12-26
 
 - Added a speed test plugin, to copy from the `plugins` folder
