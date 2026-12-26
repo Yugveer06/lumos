@@ -655,6 +655,7 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
             "Snippet" => "Text",
             "Window" => "App",
             "Answer" => "Calculation",
+            "Update" => "Details",
             _ if is_of_job(item) => "Details",
             _ => "Where",
         };
@@ -840,6 +841,7 @@ fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
     let title = match item.kind.as_str() {
         "Web" => "Search",
         "System" => "Run",
+        "Update" => "Restart to Update",
         _ => "Open",
     };
     let mut actions = vec![action("open", title, "Enter")];

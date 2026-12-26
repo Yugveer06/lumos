@@ -1082,7 +1082,7 @@ impl State {
                 Target::CheckForUpdates,
                 SettingKind::Button,
                 "Updates",
-                &format!("Version {}. {status}", env!("CARGO_PKG_VERSION")),
+                &format!("You have {}. {status}", env!("CARGO_PKG_VERSION")),
             )
             .value(button),
             Row::new(
@@ -1613,11 +1613,11 @@ fn update_words(state: UpdateState) -> (String, String) {
             "Checking".to_string(),
         ),
         UpdateState::Downloading(version, percent) => (
-            format!("{version} is being downloaded"),
+            format!("Version {version} is being downloaded"),
             format!("Downloading {percent} %"),
         ),
         UpdateState::Ready(version) => (
-            format!("{version} is ready"),
+            format!("Version {version} is ready"),
             "Restart to Update".to_string(),
         ),
         UpdateState::Current => ("This is the latest one".to_string(), check),
