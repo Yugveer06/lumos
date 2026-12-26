@@ -5,6 +5,7 @@ mod audio;
 mod chords;
 mod clipboard;
 mod desktop;
+mod foreground;
 mod hook;
 pub mod hotkey;
 pub mod icon_extractor;
@@ -17,8 +18,9 @@ pub mod vibrancy;
 pub mod window;
 
 use crate::{
-    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, HotkeyHandle, KnownFolder, OnRecorded,
-    OpenWindowInfo, PlatformError, PlatformServices, SuperKey, SystemAppearance, WindowBackdrop,
+    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, Foreground, HotkeyHandle, KnownFolder,
+    OnRecorded, OpenWindowInfo, PlatformError, PlatformServices, SuperKey, SystemAppearance,
+    WindowBackdrop,
 };
 use api::SystemAction;
 use raw_window_handle::RawWindowHandle;
@@ -116,6 +118,10 @@ impl PlatformServices for WindowsPlatformServices {
 
     fn recycle_bin(&self) -> (u64, u64) {
         system::recycle_bin()
+    }
+
+    fn watch_foreground(&self, on_change: Box<dyn Fn(Foreground) + Send>) {
+        foreground::watch(on_change);
     }
 
     fn accepts_messages(&self) -> bool {

@@ -12,12 +12,14 @@ required = []
 [[commands]]
 id = "settings"
 title = "Lumos Settings"
+other_names = ["Preferences", "Options"]
 description = "Open the settings window"
 mode = "NoView"
 
 [[commands]]
 id = "check-for-updates"
 title = "Check for Updates"
+other_names = ["Update Lumos", "Upgrade"]
 description = "Look for a newer version of Lumos and download it"
 mode = "NoView"
 icon = "download"
@@ -25,5 +27,6 @@ icon = "download"
 [[commands]]
 id = "quit"
 title = "Quit Lumos"
+other_names = ["Exit Lumos", "Close Lumos"]
 description = "Exit Lumos"
 mode = "NoView"

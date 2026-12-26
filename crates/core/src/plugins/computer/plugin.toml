@@ -12,6 +12,7 @@ required = []
 [[commands]]
 id = "lock-screen"
 title = "Lock Screen"
+other_names = ["Lock Computer", "Lock PC"]
 description = "Lock the computer"
 mode = "NoView"
 icon = "lock"
@@ -19,6 +20,7 @@ icon = "lock"
 [[commands]]
 id = "sleep"
 title = "Sleep"
+other_names = ["Suspend", "Standby"]
 description = "Put the computer to sleep"
 mode = "NoView"
 icon = "moon"
@@ -33,6 +35,7 @@ icon = "moon"
 [[commands]]
 id = "shut-down"
 title = "Shut Down"
+other_names = ["Power Off", "Turn Off Computer"]
 description = "Turn off the computer"
 mode = "NoView"
 icon = "power"
@@ -40,6 +43,7 @@ icon = "power"
 [[commands]]
 id = "restart"
 title = "Restart"
+other_names = ["Reboot"]
 description = "Restart the computer"
 mode = "NoView"
 icon = "restart"
@@ -47,6 +51,7 @@ icon = "restart"
 [[commands]]
 id = "log-out"
 title = "Log Out"
+other_names = ["Sign Out", "Log Off"]
 description = "Close all programs and log out"
 mode = "NoView"
 icon = "power"
@@ -54,6 +59,7 @@ icon = "power"
 [[commands]]
 id = "turn-off-displays"
 title = "Turn Off Displays"
+other_names = ["Turn Off Screen", "Screen Off", "Monitor Off"]
 description = "The computer keeps running"
 mode = "NoView"
 icon = "monitor"
@@ -61,6 +67,7 @@ icon = "monitor"
 [[commands]]
 id = "toggle-mute"
 title = "Toggle Mute"
+other_names = ["Unmute", "Sound Off"]
 description = "Turn the sound off or on"
 mode = "NoView"
 icon = "volume-off"
@@ -68,6 +75,7 @@ icon = "volume-off"
 [[commands]]
 id = "volume-up"
 title = "Volume Up"
+other_names = ["Louder", "Increase Volume"]
 description = "Make the sound louder"
 mode = "NoView"
 icon = "volume"
@@ -75,6 +83,7 @@ icon = "volume"
 [[commands]]
 id = "volume-down"
 title = "Volume Down"
+other_names = ["Quieter", "Lower Volume", "Decrease Volume"]
 description = "Make the sound quieter"
 mode = "NoView"
 icon = "volume"
@@ -82,6 +91,7 @@ icon = "volume"
 [[commands]]
 id = "toggle-microphone"
 title = "Toggle Microphone"
+other_names = ["Mute Microphone", "Mic"]
 description = "Mute the microphone or turn it on, for all programs"
 mode = "NoView"
 icon = "microphone"
@@ -89,6 +99,7 @@ icon = "microphone"
 [[commands]]
 id = "play-pause"
 title = "Play or Pause"
+other_names = ["Resume Music", "Stop Music"]
 description = "Pause music or a video, or go on"
 mode = "NoView"
 icon = "play"
@@ -96,6 +107,7 @@ icon = "play"
 [[commands]]
 id = "next-track"
 title = "Next Track"
+other_names = ["Next Song", "Skip Song"]
 description = "Go to the next track"
 mode = "NoView"
 icon = "skip-forward"
@@ -103,6 +115,7 @@ icon = "skip-forward"
 [[commands]]
 id = "previous-track"
 title = "Previous Track"
+other_names = ["Previous Song"]
 description = "Go to the previous track"
 mode = "NoView"
 icon = "skip-back"
@@ -110,6 +123,7 @@ icon = "skip-back"
 [[commands]]
 id = "toggle-dark-mode"
 title = "Toggle Dark Mode"
+other_names = ["Light Mode", "Change Theme"]
 description = "Switch Windows between light and dark"
 mode = "NoView"
 icon = "moon"
@@ -117,6 +131,7 @@ icon = "moon"
 [[commands]]
 id = "show-desktop"
 title = "Show Desktop"
+other_names = ["Minimize All", "Hide Windows"]
 description = "Hide all windows, or bring them back"
 mode = "NoView"
 icon = "monitor"
@@ -124,6 +139,7 @@ icon = "monitor"
 [[commands]]
 id = "open-recycle-bin"
 title = "Open Recycle Bin"
+other_names = ["Open Trash"]
 description = "See what was deleted"
 mode = "NoView"
 icon = "trash"
@@ -131,6 +147,7 @@ icon = "trash"
 [[commands]]
 id = "empty-recycle-bin"
 title = "Empty Recycle Bin"
+other_names = ["Empty Trash", "Clear Trash", "Clear Recycle Bin"]
 description = "Delete everything in it for good"
 mode = "NoView"
 icon = "trash"
@@ -138,6 +155,7 @@ icon = "trash"
 [[commands]]
 id = "toggle-hidden-files"
 title = "Toggle Hidden Files"
+other_names = ["Show Hidden Files"]
 description = "Show or hide hidden files in Explorer"
 mode = "NoView"
 icon = "eye"

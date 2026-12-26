@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod computer;
 pub mod emoji;
 pub mod file_search;
+pub mod game_mode;
 pub mod installed;
 pub mod quicklinks;
 pub mod snippets;

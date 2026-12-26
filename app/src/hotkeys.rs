@@ -5,7 +5,10 @@ use crate::palette::{Palette, close_pages, current_page};
 use crate::theme::{choice, choose};
 use api::SettingsApi;
 use launcher::Activation;
-use platform::{HotkeyHandle, OnRecorded, PlatformServices, SuperKey, SuperKeyChoice, SuperKeyTap};
+use launcher::plugins::game_mode;
+use platform::{
+    Foreground, HotkeyHandle, OnRecorded, PlatformServices, SuperKey, SuperKeyChoice, SuperKeyTap,
+};
 use serde_json::{Value, json};
 use slint::Weak;
 use std::cell::{Cell, RefCell};
@@ -43,6 +46,9 @@ pub struct Hotkeys {
     /// Shortcut and item id of the commands registered last.
     followed: RefCell<Vec<(String, String)>>,
     is_paused: Cell<bool>,
+    foreground: RefCell<Option<Foreground>>,
+    /// Nothing is registered as long as the user plays.
+    is_in_game: Cell<bool>,
 }
 
 impl Hotkeys {
@@ -59,6 +65,8 @@ impl Hotkeys {
             palette_hotkey: RefCell::default(),
             followed: RefCell::default(),
             is_paused: Cell::new(false),
+            foreground: RefCell::default(),
+            is_in_game: Cell::new(false),
         }
     }
 
@@ -72,6 +80,31 @@ impl Hotkeys {
     pub fn release(&self) {
         self.platform.set_super_key(None);
         self.registered.borrow_mut().clear();
+    }
+
+    pub fn follow_foreground(&self, foreground: Foreground) {
+        self.foreground.replace(Some(foreground));
+        if self.plays() != self.is_in_game.get() {
+            self.reload();
+        }
+    }
+
+    /// Whether the user is in a game, and does not want Lumos there.
+    fn plays(&self) -> bool {
+        let core = self.palette.core.borrow();
+        let foreground = self.foreground.borrow();
+        let (Some(foreground), Some(manifest)) =
+            (foreground.as_ref(), core.manifest(game_mode::ID))
+        else {
+            return false;
+        };
+        let foreground = game_mode::Foreground {
+            program: &foreground.program,
+            covers_screen: foreground.covers_screen,
+            owns_screen: foreground.owns_screen,
+            is_known_game: foreground.is_known_game,
+        };
+        game_mode::applies(&core.settings_of(manifest), foreground)
     }
 
     /// While recording, shortcuts must reach the recorder. Those that the window
@@ -96,9 +129,11 @@ impl Hotkeys {
     /// Register everything anew from the settings.
     pub fn reload(&self) {
         self.registered.borrow_mut().clear();
-        let super_key = self.super_key().filter(|_| !self.is_paused.get());
+        self.is_in_game.set(self.plays());
+        let is_silent = self.is_paused.get() || self.is_in_game.get();
+        let super_key = self.super_key().filter(|_| !is_silent);
         self.platform.set_super_key(super_key);
-        if self.is_paused.get() {
+        if is_silent {
             return;
         }
         let chosen = self.settings.value(SECTION, KEY);
