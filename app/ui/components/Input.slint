@@ -2,6 +2,7 @@
 import { LumosTheme } from "../tokens.slint";
 import { Mark, ArrowLeftIcon, ChevronDownIcon, KindIcon } from "Icons.slint";
 import { Action } from "Results.slint";
+import { LineInput } from "Controls.slint";
 
 // Shows the chosen filter, and opens the list of all.
 component FilterButton inherits Rectangle {
@@ -111,6 +112,10 @@ export component SearchBar inherits Rectangle {
 
         Rectangle {
             horizontal-stretch: 1;
+            // Otherwise it is as wide as its text, which pushes out what follows.
+            min-width: 0px;
+            preferred-width: 0px;
+            clip: true;
 
             if input.text == "": Text {
                 x: 0px;
@@ -122,8 +127,8 @@ export component SearchBar inherits Rectangle {
                 overflow: elide;
             }
 
-            input := TextInput {
-                width: 100%;
+            input := LineInput {
+                room: parent.width;
                 height: 100%;
                 text <=> root.text;
                 enabled: root.enabled;
@@ -132,7 +137,6 @@ export component SearchBar inherits Rectangle {
                 color: LumosTheme.text;
                 text-cursor-width: 1.5px;
                 vertical-alignment: center;
-                single-line: true;
                 init => { root.focus-search(); }
                 edited => { root.edited(self.text); }
                 accepted => { root.accepted(); }

@@ -55,6 +55,27 @@ export component Entrance {
     }
 }
 
+// One line of text that moves along, so that the cursor stays in view.
+// Whatever holds it has to clip.
+export component LineInput inherits TextInput {
+    // How much of it can be seen.
+    in property <length> room;
+    property <length> shift: 0px;
+    property <length> last-shift: root.room - root.width - root.text-cursor-width;
+
+    x: min(0px, max(root.last-shift, root.shift));
+    width: max(root.room - root.text-cursor-width, root.preferred-width);
+    single-line: true;
+
+    cursor-position-changed(cursor) => {
+        if (cursor.x + root.shift < 0px) {
+            root.shift = -cursor.x;
+        } else if (cursor.x + root.shift > root.room - root.text-cursor-width) {
+            root.shift = root.room - root.text-cursor-width - cursor.x;
+        }
+    }
+}
+
 export component Heading inherits Text {
     font-family: LumosTheme.heading-font;
     font-size: LumosTheme.heading;
@@ -69,6 +90,7 @@ export component Caption inherits Text {
     font-weight: 600;
     color: LumosTheme.text-secondary;
     vertical-alignment: center;
+    overflow: elide;
 }
 
 export component Line inherits Rectangle {

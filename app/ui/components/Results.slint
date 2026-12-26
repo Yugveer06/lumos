@@ -325,9 +325,13 @@ export component ResultList inherits Rectangle {
 
             // Rows out of sight cost next to nothing this way.
             if index >= root.first && self.from + self.height > -list.viewport-y && self.from < list.visible-height - list.viewport-y: VerticalLayout {
-                if item.section != "": Caption {
-                    x: 9px;
-                    text: item.section;
+                if item.section != "": HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    Caption {
+                        min-width: 0px;
+                        text: item.section;
+                    }
                 }
 
                 ResultRow {
@@ -733,6 +737,7 @@ export component BestMatch inherits Rectangle {
     if Results.items.length > 0: Caption {
         x: 17px;
         y: 0px;
+        width: parent.width - 34px;
         text: root.best.section != "" ? root.best.section : (root.best.kind == "Answer" ? "Answer" : "Best Match");
     }
 

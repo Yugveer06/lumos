@@ -2,7 +2,7 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
 import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
-import { Selectable, KeyFocus, FocusKeeper, Entrance, Line, Heading, Keys, Hint } from "components/Controls.slint";
+import { Selectable, LineInput, KeyFocus, FocusKeeper, Entrance, Line, Heading, Keys, Hint } from "components/Controls.slint";
 import { Results, ResultList, Action } from "components/Results.slint";
 import { SearchBar } from "components/Input.slint";
 import { Popover } from "components/Popover.slint";
@@ -218,41 +218,44 @@ component Field inherits Rectangle {
         color: LumosTheme.text-muted;
     }
 
-    input := TextInput {
-        x: root.is-letter ? 0px : 10px;
-        width: parent.width - 2 * self.x;
-        height: 100%;
-        horizontal-alignment: root.is-letter ? center : left;
-        init => { self.text = root.text; }
-        font-size: root.is-letter ? LumosTheme.body : LumosTheme.small;
-        color: LumosTheme.text;
-        vertical-alignment: center;
-        single-line: true;
-        input-type: root.is-secret ? InputType.password : InputType.text;
-        accepted => { root.commit(); }
-        edited => {
-            if (root.is-letter && self.text != "") {
-                root.commit();
+    Rectangle {
+        width: parent.width - (root.is-letter ? 0px : 20px);
+        clip: true;
+
+        input := LineInput {
+            room: parent.width;
+            height: 100%;
+            horizontal-alignment: root.is-letter ? center : left;
+            init => { self.text = root.text; }
+            font-size: root.is-letter ? LumosTheme.body : LumosTheme.small;
+            color: LumosTheme.text;
+            vertical-alignment: center;
+            input-type: root.is-secret ? InputType.password : InputType.text;
+            accepted => { root.commit(); }
+            edited => {
+                if (root.is-letter && self.text != "") {
+                    root.commit();
+                }
             }
-        }
-        key-pressed(event) => {
-            if (Controls.direction(event) != 0) {
-                Controls.moved(Controls.direction(event));
-                return accept;
-            } else if (event.modifiers.alt && event.text == Key.RightArrow) {
-                Controls.used();
-                return accept;
-            } else if (root.is-letter && event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return) {
-                // The next letter takes the place of this one.
-                self.select-all();
+            key-pressed(event) => {
+                if (Controls.direction(event) != 0) {
+                    Controls.moved(Controls.direction(event));
+                    return accept;
+                } else if (event.modifiers.alt && event.text == Key.RightArrow) {
+                    Controls.used();
+                    return accept;
+                } else if (root.is-letter && event.text != Key.Tab && event.text != Key.Backtab && event.text != Key.Escape && event.text != Key.Return) {
+                    // The next letter takes the place of this one.
+                    self.select-all();
+                }
+                reject
             }
-            reject
-        }
-        changed has-focus => {
-            if (self.has-focus) {
-                FocusKeeper.focused(root.absolute-position.y, root.height);
-            } else {
-                root.commit();
+            changed has-focus => {
+                if (self.has-focus) {
+                    FocusKeeper.focused(root.absolute-position.y, root.height);
+                } else {
+                    root.commit();
+                }
             }
         }
     }
