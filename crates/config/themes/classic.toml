@@ -80,9 +80,6 @@ text = "{title}"
 first = { height = 25, padding = 18, align = "center", background = "background", edge = "raised", border = "#000000", thickness = 1 }
 other = { height = 25, padding = 18, align = "center", background = "background", edge = "raised" }
 
-[skin.motion]
-
-
 [skin.menu]
 width = 250
 row_height = 20

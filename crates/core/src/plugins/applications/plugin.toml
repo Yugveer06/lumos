@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "app"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "search-applications"
 title = "Search Applications"

@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "clipboard"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "history"
 title = "Clipboard History"

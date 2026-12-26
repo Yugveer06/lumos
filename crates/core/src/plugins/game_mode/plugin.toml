@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "play"
 
-[capabilities]
-required = []
-
 [settings]
 has_reset = true
 

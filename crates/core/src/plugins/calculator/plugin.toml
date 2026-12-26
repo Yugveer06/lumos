@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "calculator"
 
-[capabilities]
-required = []
-
 [widget]
 mode = "Sync"
 keywords = []
@@ -19,9 +16,6 @@ id = "history"
 title = "Calculator History"
 description = "Answers you copied"
 mode = "ListView"
-
-[settings]
-has_reset = false
 
 [[settings.fields]]
 key = "update_exchange_rates"

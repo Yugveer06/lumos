@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "link"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "search"
 title = "Search Quicklinks"

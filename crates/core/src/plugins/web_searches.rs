@@ -210,8 +210,6 @@ mod tests {
 
     #[test]
     fn engine_table_matches_manifest() {
-        // Every engine in code must be declared in plugin.toml with the same
-        // title, and vice versa — guards against silent drift either way.
         let m = manifest();
         for entry in ENTRIES {
             let cmd = m

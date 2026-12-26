@@ -465,7 +465,6 @@ mod tests {
         assert!(record_usage(&indexer.db, &path).unwrap());
         assert!(record_usage(&indexer.db, &path).unwrap());
 
-        // Re-crawl: usage stats must survive the upsert.
         fs::write(dir.join("report.pdf"), b"longer pdf").unwrap();
         let rx = indexer.crawl_async(scope([&dir]));
         assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
@@ -475,7 +474,6 @@ mod tests {
         assert_eq!(files[0].usage_count, 2);
         assert!(files[0].last_used_timestamp > 0);
 
-        // Unknown paths report false.
         assert!(!record_usage(&indexer.db, &dir.join("missing.txt").to_string_lossy()).unwrap());
     }
 

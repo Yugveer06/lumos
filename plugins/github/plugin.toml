@@ -38,9 +38,6 @@ filters = [
   { id = "issues", title = "Issues", icon = "bell" },
 ]
 
-[settings]
-has_reset = false
-
 [[settings.fields]]
 key = "token"
 type = "Password"

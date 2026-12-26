@@ -6,18 +6,12 @@ author = "lumos"
 version = "1.0.0"
 icon = "emoji"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "search"
 title = "Search Emoji & Symbols"
 description = "Paste an emoji or symbol into the active app"
 mode = "GridView"
 icon = "emoji"
-
-[settings]
-has_reset = false
 
 [[settings.fields]]
 key = "skin_tone"

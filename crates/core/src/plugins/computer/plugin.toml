@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "power"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "lock-screen"
 title = "Lock Screen"

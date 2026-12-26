@@ -76,7 +76,6 @@ fn scan_dir_for_shortcuts(dir: &Path, apps: &mut Vec<DiscoveredApp>) {
         {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
 
-            // Skip uninstallers and helpers
             let lower_stem = stem.to_lowercase();
             if lower_stem.contains("uninstall")
                 || lower_stem.contains("help")

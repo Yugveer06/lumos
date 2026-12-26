@@ -106,9 +106,6 @@ impl PluginRegistry {
     #[must_use]
     pub fn evaluate_widget_async(&self, query: &str) -> Option<WidgetDescriptor> {
         let candidates = self.matching_widget_indices(query);
-        if candidates.is_empty() {
-            return None;
-        }
         for idx in candidates {
             if let Some(w) = self.widget_providers.get(idx) {
                 if w.mode != WidgetMode::Async {
@@ -282,8 +279,6 @@ mod tests {
 
     #[test]
     fn async_provider_skipped_by_sync_dispatch() {
-        // An async-mode provider that also implements evaluate_sync must NOT
-        // fire on the UI thread (sync dispatch is WidgetSync-only).
         let mut reg = PluginRegistry::default();
         reg.register_widget(RegisteredWidget {
             plugin_id: String::new(),
