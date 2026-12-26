@@ -1205,8 +1205,21 @@ impl Palette {
         self.after_run(window, chosen, result);
     }
 
+    /// Runs a command without a page that was not chosen from the results.
+    pub fn run_by_id(&self, window: &LauncherWindow, id: &str) {
+        if self.run_host_command(window, id) || self.ask_first(window, id) {
+            return;
+        }
+        let ran = self.core.borrow().execute_item(id);
+        let has_failed = ran.is_err();
+        self.after_run(window, self.chosen_by_id(id, "This command"), ran);
+        if has_failed {
+            self.show(window);
+        }
+    }
+
     /// For a command that was not chosen from the results.
-    pub fn chosen_by_id(&self, id: &str, title: &str) -> Chosen {
+    fn chosen_by_id(&self, id: &str, title: &str) -> Chosen {
         let core = self.core.borrow();
         let item = core.root_command(id).unwrap_or_else(|| Command {
             id: id.to_string(),

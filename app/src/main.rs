@@ -9,6 +9,8 @@ mod home_row;
 mod hotkeys;
 mod icons;
 #[cfg(target_os = "windows")]
+mod little_window;
+#[cfg(target_os = "windows")]
 mod messages;
 mod page;
 mod palette;
@@ -16,6 +18,8 @@ mod plugins;
 mod progress;
 mod settings_window;
 mod theme;
+#[cfg(target_os = "windows")]
+mod tray_menu;
 mod updates;
 
 use api::SettingsApi;
@@ -236,6 +240,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::run_event_loop_until_quit()?;
     #[cfg(target_os = "windows")]
     TRAY_ICON.take();
+    if let Some(hotkeys) = HOTKEYS.take() {
+        hotkeys.release();
+    }
     updates::install_on_exit();
     Ok(())
 }
@@ -469,5 +476,6 @@ fn connect_native_events(
     let leave = on_event(Palette::leave);
     let toggle = on_event(Palette::toggle_from_tray);
     let _ = platform::windows::window::setup_focus_loss_handler(handle, leave);
-    let _ = platform::windows::window::setup_tray_click_handler(handle, toggle);
+    let menu = on_event(tray_menu::open);
+    let _ = platform::windows::window::setup_tray_click_handlers(handle, toggle, menu);
 }

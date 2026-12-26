@@ -1,7 +1,5 @@
 //! Applies the chosen theme, and follows Windows where the theme does.
 
-#[cfg(target_os = "windows")]
-use crate::MessageWindow;
 use crate::{LauncherWindow, LayoutKind, LumosTheme, ProgressSign, SettingsWindow};
 use api::SettingsApi;
 use platform::{Corners, PlatformServices};
@@ -204,11 +202,6 @@ pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn Pl
     }
 }
 
-#[cfg(target_os = "windows")]
-pub fn apply_to_message(window: &MessageWindow, look: &Look) {
-    set_tokens(&window.global::<LumosTheme>(), look);
-}
-
 impl Look {
     pub fn corners(&self) -> Corners {
         match self.theme.window_corners {
@@ -257,7 +250,7 @@ pub fn layout_kind(layout: Layout) -> LayoutKind {
     }
 }
 
-fn set_tokens(tokens: &LumosTheme, look: &Look) {
+pub fn set_tokens(tokens: &LumosTheme, look: &Look) {
     let theme = &look.theme;
     let palette = look.palette_of(theme);
     let accent = look.accent_of(theme);
