@@ -6,6 +6,14 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
+/// Stands for no key, so no program does anything with it.
+pub const NO_KEY: u16 = 0xE8;
+
+/// Input that changes nothing.
+pub fn press_nothing() {
+    send(&[stroke(NO_KEY, 0), stroke(NO_KEY, KEYEVENTF_KEYUP)]);
+}
+
 /// Presses the keys in this order and lets go of them in the opposite one.
 /// Waits until the user holds no modifier.
 pub fn press(keys: &[u16]) {
@@ -17,7 +25,15 @@ pub fn press(keys: &[u16]) {
     while MODIFIERS.iter().any(is_held) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    let key = |key: u16, flags: u32| INPUT {
+    let held = MODIFIERS.into_iter().filter(is_held);
+    let mut inputs: Vec<INPUT> = held.map(|held| stroke(held, KEYEVENTF_KEYUP)).collect();
+    inputs.extend(keys.iter().map(|code| stroke(*code, 0)));
+    inputs.extend(keys.iter().rev().map(|code| stroke(*code, KEYEVENTF_KEYUP)));
+    send(&inputs);
+}
+
+fn stroke(key: u16, flags: u32) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
@@ -28,11 +44,10 @@ pub fn press(keys: &[u16]) {
                 dwExtraInfo: 0,
             },
         },
-    };
-    let held = MODIFIERS.into_iter().filter(is_held);
-    let mut inputs: Vec<INPUT> = held.map(|held| key(held, KEYEVENTF_KEYUP)).collect();
-    inputs.extend(keys.iter().map(|code| key(*code, 0)));
-    inputs.extend(keys.iter().rev().map(|code| key(*code, KEYEVENTF_KEYUP)));
+    }
+}
+
+fn send(inputs: &[INPUT]) {
     // SAFETY: The array and element size match.
     unsafe {
         SendInput(

@@ -93,6 +93,9 @@ impl HotkeyHandle {
     }
 }
 
+/// Gets the name of a pressed shortcut, or nothing if it cannot be used.
+pub type OnRecorded = Box<dyn Fn(Option<String>) + Send + Sync>;
+
 /// The key that stands for Ctrl, Alt, Shift and Win together while it is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SuperKey {
@@ -147,6 +150,9 @@ pub trait PlatformServices: Send + Sync {
         callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<HotkeyHandle, PlatformError>;
 
+    /// Tells which shortcuts with the super key or the Windows key are pressed,
+    /// instead of running them, until this is called with `None`.
+    fn record_hotkeys(&self, _super_key: Option<SuperKey>, _on_press: Option<OnRecorded>) {}
     /// `None` makes it an ordinary key again.
     fn set_super_key(&self, _super_key: Option<SuperKey>) {}
 

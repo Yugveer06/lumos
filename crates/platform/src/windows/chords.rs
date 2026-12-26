@@ -1,6 +1,7 @@
 //! Decides what a key press means when some keys have a meaning of their own.
 //! Knows nothing of Windows but its key codes.
 
+use super::keyboard::NO_KEY;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU,
     VK_RSHIFT, VK_RWIN, VK_SHIFT,
@@ -8,8 +9,6 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 
 /// Held longer, the super key was not meant as a tap.
 const TAP_MS: u32 = 350;
-/// Stands for nothing, but keeps Windows from opening Start after a shortcut.
-const NO_KEY: u16 = 0xE8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Modifiers(u8);
@@ -25,6 +24,10 @@ impl Modifiers {
 
     pub const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 
     pub const fn has(self, other: Self) -> bool {
@@ -249,6 +252,75 @@ impl Chords {
     }
 }
 
+/// Finds out which shortcut the user wants to set, where Windows would act on
+/// the keys itself. Others go through.
+#[derive(Debug, Default)]
+pub struct Recorder {
+    super_key: Option<u16>,
+    held: Modifiers,
+    is_win_alone: bool,
+    swallowed: Vec<u16>,
+}
+
+impl Recorder {
+    pub fn new(super_key: Option<SuperKey>) -> Self {
+        Self {
+            super_key: super_key.map(|super_key| super_key.key),
+            ..Self::default()
+        }
+    }
+
+    /// Whether nobody else gets to see the event, and what was pressed.
+    pub fn judge(&mut self, event: KeyEvent) -> (bool, Option<Chord>) {
+        let is_win = [VK_LWIN, VK_RWIN].contains(&event.key);
+        if is_win || self.super_key == Some(event.key) {
+            return (true, self.judge_held(event, is_win));
+        }
+        if !event.is_down {
+            let position = self.swallowed.iter().position(|key| *key == event.key);
+            return (
+                position.map(|index| self.swallowed.remove(index)).is_some(),
+                None,
+            );
+        }
+        self.is_win_alone = false;
+        if is_modifier(event.key) || self.held == Modifiers::NONE {
+            return (false, None);
+        }
+        if self.swallowed.contains(&event.key) {
+            return (true, None);
+        }
+        self.swallowed.push(event.key);
+        let chord = Chord {
+            modifiers: event.held.with(self.held),
+            key: event.key,
+        };
+        (true, Some(chord))
+    }
+
+    fn judge_held(&mut self, event: KeyEvent, is_win: bool) -> Option<Chord> {
+        let modifier = if is_win {
+            Modifiers::WIN
+        } else {
+            Modifiers::SUPER
+        };
+        if event.is_down {
+            if !self.held.has(modifier) {
+                let is_alone = self.held == Modifiers::NONE && event.held == Modifiers::NONE;
+                self.is_win_alone = is_win && is_alone;
+                self.held = self.held.with(modifier);
+            }
+            return None;
+        }
+        self.held = self.held.without(modifier);
+        let is_tap = is_win && std::mem::take(&mut self.is_win_alone);
+        is_tap.then_some(Chord {
+            modifiers: Modifiers::NONE,
+            key: VK_LWIN,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +470,44 @@ mod tests {
             press(&mut without, VK_LWIN, false, 5, WIN),
             Verdict::default()
         );
+    }
+
+    #[test]
+    fn a_recorder_takes_only_what_windows_would_act_on() {
+        let super_key = SuperKey {
+            key: CAPS,
+            tap: None,
+        };
+        let mut recorder = Recorder::new(Some(super_key));
+        let mut press = |key, is_down, held| {
+            recorder.judge(KeyEvent {
+                key,
+                is_down,
+                time: 0,
+                held,
+            })
+        };
+        let chord = |modifiers, key| Some(Chord { modifiers, key });
+        assert_eq!(press(C, true, Modifiers::CTRL), (false, None));
+        assert_eq!(press(C, false, Modifiers::CTRL), (false, None));
+
+        assert_eq!(press(VK_LWIN, true, NONE), (true, None));
+        assert_eq!(press(VK_LWIN, true, NONE), (true, None));
+        assert_eq!(press(VK_LWIN, false, NONE), (true, chord(NONE, VK_LWIN)));
+
+        press(VK_LWIN, true, NONE);
+        let shift = Modifiers::SHIFT;
+        assert_eq!(press(VK_LSHIFT, true, NONE), (false, None));
+        assert_eq!(press(V, true, shift), (true, chord(WIN.with(shift), V)));
+        assert_eq!(press(V, true, shift), (true, None));
+        assert_eq!(press(VK_LWIN, false, shift), (true, None));
+        assert_eq!(press(V, false, shift), (true, None));
+
+        assert_eq!(press(CAPS, true, NONE), (true, None));
+        assert_eq!(press(C, true, NONE), (true, chord(Modifiers::SUPER, C)));
+        assert_eq!(press(CAPS, false, NONE), (true, None));
+        assert_eq!(press(C, false, NONE), (true, None));
+        assert_eq!(press(C, true, NONE), (false, None));
     }
 
     #[test]

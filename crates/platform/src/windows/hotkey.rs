@@ -8,8 +8,8 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
-    VK_BACK, VK_CAPITAL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F1, VK_LEFT, VK_LWIN, VK_RCONTROL,
-    VK_RETURN, VK_RIGHT, VK_RSHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_BACK, VK_CAPITAL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F1, VK_F12, VK_LEFT, VK_LWIN,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RSHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
@@ -224,6 +224,42 @@ fn parse(hotkey: &str) -> Result<Chord, String> {
     Ok(Chord { modifiers, key })
 }
 
+/// What [`parse`] reads as this chord, if there is a name for its key.
+pub(super) fn name(chord: Chord) -> Option<String> {
+    if chord.modifiers == Modifiers::NONE && chord.key == VK_LWIN {
+        return Some("Win".to_string());
+    }
+    let key = match chord.key {
+        VK_SPACE => "Space".to_string(),
+        VK_TAB => "Tab".to_string(),
+        VK_ESCAPE => "Esc".to_string(),
+        VK_RETURN => "Enter".to_string(),
+        VK_BACK => "Backspace".to_string(),
+        VK_DELETE => "Delete".to_string(),
+        VK_LEFT => "Left".to_string(),
+        VK_RIGHT => "Right".to_string(),
+        VK_UP => "Up".to_string(),
+        VK_DOWN => "Down".to_string(),
+        key @ VK_F1..=VK_F12 => format!("F{}", key - VK_F1 + 1),
+        key => {
+            let character = char::from(u8::try_from(key).ok()?);
+            let is_plain = character.is_ascii_uppercase() || character.is_ascii_digit();
+            is_plain.then(|| character.to_string())?
+        }
+    };
+    let names = [
+        (Modifiers::SUPER, "Super+"),
+        (Modifiers::CTRL, "Ctrl+"),
+        (Modifiers::ALT, "Alt+"),
+        (Modifiers::SHIFT, "Shift+"),
+        (Modifiers::WIN, "Win+"),
+    ];
+    let held = names
+        .into_iter()
+        .filter(|(modifier, _)| chord.modifiers.has(*modifier));
+    Some(held.map(|(_, name)| name).collect::<String>() + &key)
+}
+
 /// Codes of letters and digits equal their ASCII characters.
 fn character(name: &str) -> Option<u16> {
     if let [key] = name.as_bytes() {
@@ -265,6 +301,15 @@ mod tests {
         assert!(c.modifiers == Modifiers::SUPER);
         assert_eq!(c.key, u16::from(b'C'));
         assert_eq!(parse("Win").unwrap().key, VK_LWIN);
+        for text in [
+            "Win",
+            "Super+C",
+            "Ctrl+Alt+Shift+Win+F12",
+            "Alt+Space",
+            "Win+Left",
+        ] {
+            assert_eq!(name(parse(text).unwrap()).as_deref(), Some(text));
+        }
         for text in ["Ctrl", "Ctrl+Alt", "Alt+F13", "Alt+F0", "Alt+ü", ""] {
             assert!(parse(text).is_err(), "{text}");
         }

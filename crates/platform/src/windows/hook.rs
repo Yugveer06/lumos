@@ -2,7 +2,7 @@
 //! those that Windows keeps for its own use. They need to see every key press
 //! before other programs do, so nothing here runs unless one of them is set.
 
-use super::chords::{Chord, Chords, KeyEvent, Modifiers, Stroke, SuperKey};
+use super::chords::{Chord, Chords, KeyEvent, Modifiers, Recorder, Stroke, SuperKey};
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -27,6 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 type Callback = Arc<dyn Fn() + Send + Sync>;
+type OnChord = Arc<dyn Fn(Chord) + Send + Sync>;
 
 /// Marks what this module sends, which must not be judged again.
 const OWN: usize = 0x4C75_6D6F;
@@ -42,6 +43,8 @@ struct Wanted {
     super_key: Option<SuperKey>,
     shortcuts: Vec<Shortcut>,
     last_id: u64,
+    /// The next shortcut is not to run, but to be set.
+    recorder: Option<(Option<SuperKey>, OnChord)>,
     /// The thread that listens, while there is anything to listen for.
     thread_id: Option<u32>,
 }
@@ -50,6 +53,7 @@ static WANTED: Mutex<Wanted> = Mutex::new(Wanted {
     super_key: None,
     shortcuts: Vec::new(),
     last_id: 0,
+    recorder: None,
     thread_id: None,
 });
 
@@ -57,6 +61,7 @@ static WANTED: Mutex<Wanted> = Mutex::new(Wanted {
 struct Listener {
     chords: Chords,
     callbacks: Vec<Callback>,
+    recorder: Option<(Recorder, OnChord)>,
     hook: HHOOK,
 }
 
@@ -67,7 +72,8 @@ thread_local! {
 fn change<R>(action: impl FnOnce(&mut Wanted) -> R) -> R {
     let mut wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
     let result = action(&mut wanted);
-    let is_needed = wanted.super_key.is_some() || !wanted.shortcuts.is_empty();
+    let is_needed =
+        wanted.super_key.is_some() || !wanted.shortcuts.is_empty() || wanted.recorder.is_some();
     match (wanted.thread_id, is_needed) {
         (None, true) => wanted.thread_id = start(),
         (Some(thread), _) => {
@@ -86,6 +92,11 @@ fn change<R>(action: impl FnOnce(&mut Wanted) -> R) -> R {
 /// Takes effect with the next key press.
 pub fn set_super_key(super_key: Option<SuperKey>) {
     change(|wanted| wanted.super_key = super_key);
+}
+
+/// Tells of shortcuts instead of running them, until this is called with `None`.
+pub fn record(recorder: Option<(Option<SuperKey>, OnChord)>) {
+    change(|wanted| wanted.recorder = recorder);
 }
 
 /// `None` if the chord is taken.
@@ -161,13 +172,13 @@ fn reload() {
     if let Some(listener) = LISTENER.take() {
         listener.stop();
     }
-    let (super_key, chords, callbacks) = {
+    let (super_key, chords, callbacks, recorder) = {
         let wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
         let shortcuts = wanted.shortcuts.iter();
         let (chords, callbacks): (Vec<_>, Vec<_>) = shortcuts
             .map(|shortcut| (shortcut.chord, shortcut.callback.clone()))
             .unzip();
-        (wanted.super_key, chords, callbacks)
+        (wanted.super_key, chords, callbacks, wanted.recorder.clone())
     };
     if super_key.is_some_and(|super_key| super_key.key == VK_CAPITAL) {
         turn_off_caps_lock();
@@ -180,6 +191,7 @@ fn reload() {
     LISTENER.set(Some(Listener {
         chords: Chords::new(super_key, chords),
         callbacks,
+        recorder: recorder.map(|(super_key, on_chord)| (Recorder::new(super_key), on_chord)),
         hook,
     }));
 }
@@ -229,16 +241,28 @@ unsafe extern "system" fn key_event(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
 /// Whether nobody else gets to see it.
 fn judge(key: u16, is_down: bool, time: u32) -> bool {
+    let event = KeyEvent {
+        key,
+        is_down,
+        time,
+        held: held_modifiers(),
+    };
+    let recorded = LISTENER.with_borrow_mut(|listener| {
+        let (recorder, on_chord) = listener.as_mut()?.recorder.as_mut()?;
+        let (is_swallowed, chord) = recorder.judge(event);
+        Some((is_swallowed, chord.zip(Some(on_chord.clone()))))
+    });
+    if let Some((is_swallowed, chord)) = recorded {
+        if let Some((chord, on_chord)) = chord {
+            on_chord(chord);
+        }
+        return is_swallowed;
+    }
     let (verdict, callback) = LISTENER.with_borrow_mut(|listener| {
         let Some(listener) = listener else {
             return Default::default();
         };
-        let verdict = listener.chords.judge(KeyEvent {
-            key,
-            is_down,
-            time,
-            held: held_modifiers(),
-        });
+        let verdict = listener.chords.judge(event);
         let callback = verdict
             .fires
             .and_then(|index| listener.callbacks.get(index));
