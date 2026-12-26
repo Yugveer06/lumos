@@ -18,8 +18,8 @@ pub use manifest::{
 };
 pub use navigation::{ActionTarget, FormField, MetadataItem, ViewDescriptor};
 pub use page::{
-    AfterAction, Form, FormError, ItemDetail, Outcome, PageAction, PageStatus, Preview, Progress,
-    RunNews,
+    AfterAction, Form, FormError, ItemDetail, NextAction, Outcome, PageAction, PageStatus, Preview,
+    Progress, RunNews,
 };
 pub use settings::{SelectOption, SettingsField, SettingsFieldType, SettingsSchema};
 pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};

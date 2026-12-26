@@ -1324,21 +1324,27 @@ mod tests {
         let found = core.query("Note abc", 50);
         assert_eq!(titles(&found)[..3], ["abc 0", "abc 1", "abc 2"]);
         assert_eq!(found[0].section.as_deref(), Some("Search Notes"));
-        let rest = Some("Everything Else");
-        assert!(found[3..].iter().all(|c| c.section.as_deref() == rest));
         let (view, id) = core.page_of_item(&found[0].id).unwrap();
         assert_eq!((view.title.as_str(), id.as_str()), ("Search Notes", "7/0"));
         core.query("note abcd", 50);
         assert_eq!(*opened.borrow(), 1);
         core.query("", 50);
-        core.query("note abcd", 50);
+        let found = core.query("note abcd", 50);
         assert_eq!(*opened.borrow(), 2);
-
         core.record_use(&found[0].id);
-        assert!(!titles(&core.query("", 50)).contains(&"abc 0"));
+        let home = core.query("", 50);
+        assert!(!home.iter().any(|c| c.id == found[0].id));
+
         let settings = core.settings_of(core.manifest("me.notes").unwrap());
         settings.set_alias("search", "n");
         assert_eq!(titles(&core.query("n abc", 50))[0], "abc 0");
+        settings.set_alias("search", "app");
+        let found = core.query("app 0", 50);
+        assert_eq!(titles(&found)[..2], ["0 0", "App 0"]);
+        assert_eq!(found[1].section.as_deref(), Some("Everything Else"));
+        core.record_use("app-0");
+        assert_eq!(core.query("", 50)[0].id, "app-0");
+        settings.set_alias("search", "n");
         settings.set_enabled(false);
         assert!(!core.query("n abc", 50).iter().any(|c| c.title == "abc 0"));
     }

@@ -1095,22 +1095,18 @@ impl Palette {
         match id {
             progress::RUNNING => {}
             progress::NEXT => {
-                let session = self.session();
                 let core = self.core.borrow();
-                let is_ready = core
-                    .jobs()
-                    .of(&item.about)
-                    .is_some_and(|job| job.takes_presses(Instant::now()));
-                if !is_ready {
-                    return true;
-                }
-                let after = core.run_next(&item.about, session);
+                let question = match core.jobs().of(&item.about) {
+                    Some(job) if job.takes_presses(Instant::now()) => progress::next_question(job),
+                    _ => return true,
+                };
                 drop(core);
-                match after {
-                    Ok(after) => self.finish(window, &after),
-                    Err(e) => eprintln!("{id} failed: {e}"),
+                if let Some(question) = question {
+                    progress::ask(&item.about, question);
+                    refresh_selected(window, &self.core);
+                } else {
+                    self.run_next(window, &item.about);
                 }
-                self.follow_jobs(window);
             }
             progress::CLEAR => {
                 self.core.borrow().jobs().dismiss(&item.about);
@@ -1122,13 +1118,35 @@ impl Palette {
             }
             progress::CONFIRM => {
                 if let Some(action) = progress::take_question() {
-                    self.run_now(window, item, &action);
+                    if action.id == progress::NEXT {
+                        let core = self.core.borrow();
+                        let offered = core
+                            .jobs()
+                            .of(&item.about)
+                            .and_then(progress::next_question);
+                        drop(core);
+                        // Another action can have ended since the question was asked.
+                        if offered == Some(action) {
+                            self.run_next(window, &item.about);
+                        }
+                    } else {
+                        self.run_now(window, item, &action);
+                    }
                     refresh_selected(window, &self.core);
                 }
             }
             _ => return false,
         }
         true
+    }
+
+    fn run_next(&self, window: &LauncherWindow, about: &str) {
+        let after = self.core.borrow().run_next(about, self.session());
+        match after {
+            Ok(after) => self.finish(window, &after),
+            Err(e) => eprintln!("{} failed: {e}", progress::NEXT),
+        }
+        self.follow_jobs(window);
     }
 
     /// Whether the action runs already, or ended while the user pressed the key.

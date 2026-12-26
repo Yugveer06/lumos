@@ -3,8 +3,8 @@
 use crate::permissions::{Permissions, full_path};
 use crate::process::{Event, Process};
 use api::{
-    AfterAction, ApiError, Command, CommandProvider, ItemDetail, MetadataItem, Outcome, PageAction,
-    PageFilter, PageStatus, PluginManifest, Preview, Progress, RunNews,
+    AfterAction, ApiError, Command, CommandProvider, ItemDetail, MetadataItem, NextAction, Outcome,
+    PageAction, PageFilter, PageStatus, PluginManifest, Preview, Progress, RunNews,
 };
 use protocol::{Call, Effect, Item, Reply, Request, Start, Told};
 use serde_json::{Map, Value};
@@ -185,25 +185,19 @@ impl ScriptPlugin {
             state.news.push((id, RunNews::Ended(after)));
             return;
         }
+        let (items, failure) = match reply {
+            Reply::Items(items) => (items, None),
+            Reply::Failed(e) => (Vec::new(), Some(e)),
+            Reply::Done(_) | Reply::Told(_) | Reply::Printed(_) | Reply::Progress { .. } => return,
+        };
         let is_awaited =
             |page: &&mut Page| page.asked.as_ref().is_some_and(|(asked, _)| *asked == id);
         let Some(page) = state.pages.values_mut().find(is_awaited) else {
             return;
         };
-        let asked = page.asked.take();
-        match reply {
-            Reply::Items(items) => {
-                page.items = items;
-                page.shown = asked;
-                page.failure = None;
-            }
-            Reply::Failed(e) => {
-                page.items.clear();
-                page.shown = asked;
-                page.failure = Some(e);
-            }
-            Reply::Done(_) | Reply::Told(_) | Reply::Printed(_) | Reply::Progress { .. } => {}
-        }
+        page.shown = page.asked.take();
+        page.items = items;
+        page.failure = failure;
     }
 
     fn perform(&self, state: &mut State, effect: &Effect) -> Result<AfterAction, ApiError> {
@@ -289,7 +283,10 @@ fn say(state: &mut State, run: u64, told: Told) -> AfterAction {
     }
     let next = told.next.map(|action| {
         state.next.insert(run, action.effect);
-        action.title
+        NextAction {
+            title: action.title,
+            confirm: action.confirm,
+        }
     });
     AfterAction::Say(Outcome {
         text: told.text,

@@ -33,6 +33,7 @@ jobs:
             code:
               - 'app/**'
               - 'crates/**'
+              - 'plugins/*/**'
               - 'vendor/**'
               - '.github/**'
               - 'rust-toolchain.toml'

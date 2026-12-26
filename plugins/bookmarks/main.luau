@@ -100,6 +100,7 @@ local function item(bookmark: Bookmark)
 	local label = string.gsub(bookmark.title, "[%[%]]", "\\%0")
 	local address = string.gsub(bookmark.url, "[()]", { ["("] = "%28", [")"] = "%29" })
 	return {
+		id = bookmark.url,
 		title = bookmark.title,
 		subtitle = string.match(bookmark.url, "^https?://([^/?#]+)"),
 		kind = bookmark.browser,

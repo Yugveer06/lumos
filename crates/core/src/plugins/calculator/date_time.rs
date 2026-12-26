@@ -363,7 +363,7 @@ fn calendar_question(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
     let today = now.date();
     let described = |rest: &[&str]| match rest {
         [] => Some(today),
-        _ => date_named(rest, today, Occurrence::Next)
+        _ => date_named(rest, today, Occurrence::Next(now))
             .or_else(|| Some(moment_expression(rest, now)?.0.date())),
     };
     match words {
@@ -450,7 +450,7 @@ struct Moment {
 }
 
 fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
-    let next = |words: &[&str]| moment_named(words, now, Occurrence::Next);
+    let next = |words: &[&str]| moment_named(words, now, Occurrence::Next(now));
     let previous = |words: &[&str]| moment_named(words, now, Occurrence::Previous);
     let this_moment = || Moment {
         at: now.clone(),
@@ -485,7 +485,9 @@ fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
             let from = this_year(&dates[..and])?;
             let end = &dates[and + 1..];
             let to = this_year(end).filter(|to| to.at >= from.at);
-            (*unit, from, to.or_else(|| next(end))?, false)
+            let after_from = || moment_named(end, now, Occurrence::Next(&from.at));
+            let to = to.or_else(after_from)?;
+            (*unit, from, to, false)
         }
         _ => {
             let minus = words.iter().position(|word| *word == "-")?;
@@ -736,11 +738,17 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
             .ok()
     };
     let moment = if date.is_empty() {
-        let moment = at(today)?;
         match occurrence {
-            Occurrence::Next if moment < *now => at(today.tomorrow().ok()?)?,
-            Occurrence::Previous if moment > *now => at(today.yesterday().ok()?)?,
-            _ => moment,
+            Occurrence::Next(start) => {
+                let moment = at(start.date())?;
+                if moment < *start {
+                    at(start.date().tomorrow().ok()?)?
+                } else {
+                    moment
+                }
+            }
+            Occurrence::Previous if at(today)? > *now => at(today.yesterday().ok()?)?,
+            _ => at(today)?,
         }
     } else {
         at(date_named(date, today, occurrence)?)?
@@ -773,14 +781,18 @@ fn time_and_date<'a, 'b>(words: &'a [&'b str]) -> Option<(Time, &'a [&'b str])> 
 
 /// Which year a date without one refers to.
 #[derive(Clone, Copy)]
-enum Occurrence {
+enum Occurrence<'a> {
     ThisYear,
-    Next,
+    /// The first one from then on.
+    Next(&'a ZonedDateTime),
     Previous,
 }
 
 fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Date> {
-    let next_year = || today.checked_add(Span::new().years(1)).ok();
+    let start = match occurrence {
+        Occurrence::Next(start) => start.date(),
+        Occurrence::ThisYear | Occurrence::Previous => today,
+    };
     match words {
         ["today" | "now"] => return Some(today),
         ["tomorrow"] => return today.tomorrow().ok(),
@@ -810,18 +822,18 @@ fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Dat
             if let Some(day) = weekday(name) {
                 let nth = match occurrence {
                     Occurrence::Previous => -1,
-                    Occurrence::ThisYear | Occurrence::Next => 1,
+                    Occurrence::ThisYear | Occurrence::Next(_) => 1,
                 };
-                return today.nth_weekday(nth, day).ok();
+                return start.nth_weekday(nth, day).ok();
             }
         }
         _ => {}
     }
-    if let Some(this_year) = holiday(words, today.year()) {
+    if let Some(this_year) = holiday(words, start.year()) {
         return match occurrence {
             Occurrence::Previous if this_year > today => holiday(words, today.year() - 1),
-            Occurrence::Next | Occurrence::ThisYear if this_year < today => {
-                holiday(words, next_year()?.year())
+            Occurrence::Next(_) | Occurrence::ThisYear if this_year < start => {
+                holiday(words, start.year() + 1)
             }
             _ => Some(this_year),
         };
@@ -856,9 +868,9 @@ fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Dat
     if let Some(year) = year {
         return in_year(year);
     }
-    let this_year = in_year(today.year())?;
+    let this_year = in_year(start.year())?;
     match occurrence {
-        Occurrence::Next if this_year < today => in_year(today.year() + 1),
+        Occurrence::Next(_) if this_year < start => in_year(start.year() + 1),
         Occurrence::Previous if this_year > today => in_year(today.year() - 1),
         _ => Some(this_year),
     }
@@ -1001,7 +1013,11 @@ mod tests {
     use super::*;
 
     fn at(query: &str) -> Option<(String, String)> {
-        let now: ZonedDateTime = "2026-12-24T10:30:00[Europe/Berlin]".parse().unwrap();
+        at_time(query, "2026-12-24T10:30:00[Europe/Berlin]")
+    }
+
+    fn at_time(query: &str, now: &str) -> Option<(String, String)> {
+        let now: ZonedDateTime = now.parse().unwrap();
         evaluate(query, &now).map(|answer| (answer.value, answer.label))
     }
 
@@ -1132,6 +1148,50 @@ mod tests {
                 "Sun, 27 Dec 2026",
             ),
         ]);
+    }
+
+    #[test]
+    fn the_end_of_a_range_follows_its_start() {
+        for (now, query, value) in [
+            (
+                "2026-01-01T10:30",
+                "days between 20 dec and 5 jan",
+                "16 days",
+            ),
+            (
+                "2026-07-01T10:30",
+                "days between 20 dec and 5 jan",
+                "16 days",
+            ),
+            (
+                "2026-01-01T10:30",
+                "days between boxing day and new year",
+                "6 days",
+            ),
+            (
+                "2026-12-26T10:30",
+                "days between friday and monday",
+                "3 days",
+            ),
+            (
+                "2026-12-24T02:00",
+                "hours between tomorrow 10pm and 6am",
+                "8 hours",
+            ),
+            (
+                "2026-12-24T10:30",
+                "days between tomorrow and today",
+                "-1 day",
+            ),
+            (
+                "2026-01-01T10:30",
+                "days between 20 dec 2026 and 5 jan 2026",
+                "-349 days",
+            ),
+        ] {
+            let answer = at_time(query, &format!("{now}[Europe/Berlin]"));
+            assert_eq!(answer.unwrap().0, value, "{query} on {now}");
+        }
     }
 
     #[test]

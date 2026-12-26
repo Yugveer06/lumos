@@ -3,8 +3,8 @@
 
 use crate::plugins::builtin_manifest;
 use api::{
-    AfterAction, ApiError, Command, CommandProvider, Outcome, PluginManifest, Progress, RunNews,
-    UpdateState, UpdatesApi,
+    AfterAction, ApiError, Command, CommandProvider, NextAction, Outcome, PluginManifest, Progress,
+    RunNews, UpdateState, UpdatesApi,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -66,7 +66,10 @@ fn news(state: UpdateState) -> RunNews {
         RunNews::Ended(AfterAction::Say(Outcome {
             text,
             is_failure,
-            next: next.map(String::from),
+            next: next.map(|title| NextAction {
+                title: title.to_string(),
+                confirm: None,
+            }),
         }))
     };
     match state {

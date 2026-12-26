@@ -1,7 +1,7 @@
 //! Actions that take a while: what they are doing, what came of them, and what
 //! to say about it while Lumos is closed.
 
-use api::{AfterAction, Command, Outcome, Progress, RunNews};
+use api::{AfterAction, Command, NextAction, Outcome, Progress, RunNews};
 use std::time::{Duration, Instant};
 
 /// Most actions are done sooner, and a sign for them would only flicker.
@@ -231,7 +231,10 @@ impl Jobs {
                 Outcome {
                     text: "Ready to paste".to_string(),
                     is_failure: false,
-                    next: Some("Paste".to_string()),
+                    next: Some(NextAction {
+                        title: "Paste".to_string(),
+                        confirm: None,
+                    }),
                 }
             }
             _ => Outcome {
@@ -408,7 +411,10 @@ mod tests {
         RunNews::Ended(AfterAction::Say(Outcome {
             text: text.to_string(),
             is_failure,
-            next: Some("Open".to_string()),
+            next: Some(NextAction {
+                title: "Open".to_string(),
+                confirm: None,
+            }),
         }))
     }
 

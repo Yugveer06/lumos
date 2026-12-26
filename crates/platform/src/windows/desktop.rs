@@ -116,10 +116,13 @@ pub fn launches_at_login() -> bool {
             &raw mut size,
         )
     };
+    if status != ERROR_SUCCESS {
+        return false;
+    }
     let stored = &stored[..size as usize / 2];
     // Versions up to 0.4.1 stored only the executable.
     let known = [login_command(), own_command().map(wide)];
-    status == ERROR_SUCCESS && known.iter().flatten().any(|command| stored == command)
+    known.iter().flatten().any(|command| stored == command)
 }
 
 pub fn set_launch_at_login(enabled: bool) -> Result<(), PlatformError> {
