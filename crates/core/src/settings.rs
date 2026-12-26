@@ -105,7 +105,7 @@ impl PluginSettings {
             .set_value(&self.plugin_id, DISABLED_COMMANDS, value);
     }
 
-    fn disabled_commands(&self) -> Vec<String> {
+    pub fn disabled_commands(&self) -> Vec<String> {
         let stored = self.store.value(&self.plugin_id, DISABLED_COMMANDS);
         stored.as_ref().map(strings).unwrap_or_default()
     }
@@ -117,6 +117,26 @@ impl PluginSettings {
 
     pub fn set_alias(&self, command_id: &str, alias: &str) {
         self.set_command_entry(ALIASES, command_id, alias.trim());
+    }
+
+    /// Ids of all commands with an alias, and those.
+    pub fn aliases(&self) -> Vec<(String, String)> {
+        self.command_entries(ALIASES)
+    }
+
+    /// Ids of all commands with a shortcut, and those.
+    pub fn hotkeys(&self) -> Vec<(String, String)> {
+        self.command_entries(HOTKEYS)
+    }
+
+    fn command_entries(&self, table: &str) -> Vec<(String, String)> {
+        let Some(Value::Object(entries)) = self.store.value(&self.plugin_id, table) else {
+            return Vec::new();
+        };
+        let entries = entries.into_iter();
+        entries
+            .filter_map(|(id, text)| Some((id, text.as_str()?.to_string())))
+            .collect()
     }
 
     /// Global shortcut that opens the command, or empty.

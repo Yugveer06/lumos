@@ -1,0 +1,122 @@
+name = "Ink"
+progress = "number"
+window_corners = "square"
+radius = 0
+row_height = 32
+font_size = 14
+font = "Geist"
+heading_font = "Geist"
+code_font = "Geist Mono"
+
+[dark]
+accent = "#ffffff"
+background = "#000000"
+layer = "#0e0e0e"
+raised = "#1c1c1c"
+line = "#1f1f1f"
+text = "#ffffff"
+text_secondary = "#a8a8a8"
+text_muted = "#6a6a6a"
+selection = "#1c1c1c"
+selection_edge = ["#00000000"]
+menu = "#0b0b0b"
+error = "#ff6b5e"
+
+[skin]
+width = 720
+height = 460
+page = { x = 18, y = 58, width = -18 }
+parts = [
+  { background = "background" },
+  { show = "handle", height = 20 },
+  { show = "menu", x = 31, y = 23, width = 18, height = 18, color = "text-muted" },
+  { show = "filter", hugs = true, padding = 9, x = -222, y = 20, width = 200, height = 24, align = "right", color = "text-muted" },
+  { show = "location", when = "list", x = 23, y = -44, width = 230, height = 30, padding = 8, is_symbol = true, size = 14, weight = 500, color = "text-secondary" },
+]
+
+[skin.search]
+x = 60
+y = 18
+width = 420
+height = 28
+size = 16
+weight = 500
+color = "text-secondary"
+
+[skin.results]
+y = 58
+height = 336
+row_height = 47
+section_x = 32
+hides_scrollbar = true
+parts = [
+  { show = "title", when = "not-selected", x = 30, width = -30, size = 39, weight = 600, spacing = -1.9, color = "text-muted", enter = "left" },
+  { show = "title", when = "hovered", x = 30, width = -30, size = 39, weight = 600, spacing = -1.9, color = "text-secondary" },
+  { show = "title", when = "selected", x = 30, width = -200, size = 39, weight = 600, spacing = -1.9, enter = "left" },
+  { show = "state", when = "selected", x = -190, width = 160, align = "right", color = "text-secondary" },
+]
+
+[skin.actions]
+x = 250
+y = -41
+width = -31
+height = 24
+align = "right"
+gap = 22
+text = "{title}  {keys}"
+first = { height = 24, weight = 500 }
+other = { height = 24, weight = 500, color = "text-muted", hover_color = "text" }
+
+[skin.motion]
+time = 320
+distance = 26
+ease = "fluid"
+cascade = 20
+glide = 180
+
+[skin.menu]
+x = 30
+y = 58
+width = 660
+height = 336
+row_height = 40
+head = 44
+frame = { background = "background", enter = "left" }
+search = { y = 6, height = 28, size = 16, weight = 500, color = "text-secondary" }
+parts = [
+  { show = "title", when = "not-selected", width = -110, size = 31, weight = 600, spacing = -1.4, color = "text-muted" },
+  { show = "title", when = "selected", width = -110, size = 31, weight = 600, spacing = -1.4 },
+  { show = "short", x = -100, width = 100, align = "right", color = "text-muted" },
+  { show = "check", when = "not-selected", x = -30, width = 18 },
+  { show = "check", when = "selected", x = -30, width = 18, color = "text" },
+]
+
+[skin.key]
+x = 5
+height = 18
+size = 13
+color = "text-muted"
+
+[skin.button]
+height = 28
+padding = 0
+color = "text-muted"
+
+[skin.first_button]
+height = 28
+color = "text"
+
+[skin.field]
+border = "line"
+thickness = 1
+
+[skin.focused_field]
+border = "text"
+thickness = 1
+
+[skin.tile]
+background = "background"
+
+[skin.selected_tile]
+background = "text"
+radius = 40

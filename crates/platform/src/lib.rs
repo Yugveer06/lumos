@@ -137,6 +137,7 @@ pub struct SystemAppearance {
     pub accent: Option<[u8; 3]>,
     /// `false` when the user asked Windows for less motion.
     pub has_motion: bool,
+    pub has_transparency: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +145,43 @@ pub enum Corners {
     Square,
     Small,
     Round,
+}
+
+/// Part of the launcher that blurs what is behind it. Lengths are in pixels at
+/// a scale of 100 %, times in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassPane {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+    pub entrance: PaneEntrance,
+    pub delay: f32,
+    pub time: PaneTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneTime {
+    Always,
+    Results,
+    Page,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneEntrance {
+    None,
+    Rise,
+    Fall,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassMotion {
+    pub time: f32,
+    pub distance: f32,
+    pub goes_too_far: bool,
 }
 
 pub trait PlatformServices: Send + Sync {
@@ -227,6 +265,26 @@ pub trait PlatformServices: Send + Sync {
     /// Corners, and whether what Windows draws around the window is dark.
     fn style_window(&self, handle: RawWindowHandle, corners: Corners, is_dark: bool);
 
+    /// Lets what is behind a window show unchanged where it draws nothing, or
+    /// blurs it again.
+    fn set_window_clear(&self, _handle: RawWindowHandle, _is_clear: bool) {}
+
+    /// Blurs what is behind these parts of a clear window, or nothing any more.
+    fn set_glass(
+        &self,
+        _handle: RawWindowHandle,
+        panes: &[GlassPane],
+        _motion: GlassMotion,
+    ) -> Result<(), PlatformError> {
+        if panes.is_empty() {
+            Ok(())
+        } else {
+            Err(PlatformError::Unsupported)
+        }
+    }
+    /// A grid or a form is open now, or results are shown again.
+    fn show_glass_of_page(&self, _is_page: bool) {}
+
     /// Apply native OS window vibrancy/backdrop effects.
     fn apply_window_vibrancy(
         &self,
@@ -277,6 +335,7 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
                     is_dark: true,
                     accent: None,
                     has_motion: true,
+                    has_transparency: false,
                 }
             }
             fn style_window(&self, _handle: RawWindowHandle, _corners: Corners, _is_dark: bool) {}

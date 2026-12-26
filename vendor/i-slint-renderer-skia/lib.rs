@@ -40,6 +40,7 @@ type PhysicalSize = euclid::Size2D<f32, PhysicalPx>;
 type PhysicalPoint = euclid::Point2D<f32, PhysicalPx>;
 type PhysicalBorderRadius = BorderRadius<f32, PhysicalPx>;
 
+mod backdrop;
 mod cached_image;
 mod font_cache;
 mod itemrenderer;
@@ -187,6 +188,7 @@ pub struct SkiaRenderer {
     dirty_region_debug_mode: DirtyRegionDebugMode,
     /// Tracking dirty regions indexed by buffer age - 1. More than 3 back buffers aren't supported, but also unlikely to happen.
     dirty_region_history: RefCell<[DirtyRegion; 3]>,
+    backdrops: RefCell<backdrop::Backdrops>,
     shared_context: SkiaSharedContext,
 }
 
@@ -208,6 +210,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -243,6 +246,7 @@ impl SkiaRenderer {
             partial_rendering_state: PartialRenderingState::default().into(),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -278,6 +282,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -313,6 +318,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -348,6 +354,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -383,6 +390,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -418,6 +426,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -453,6 +462,7 @@ impl SkiaRenderer {
             partial_rendering_state: create_partial_renderer_state(None),
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -493,6 +503,7 @@ impl SkiaRenderer {
             partial_rendering_state,
             dirty_region_debug_mode: Default::default(),
             dirty_region_history: Default::default(),
+            backdrops: Default::default(),
             shared_context: context.clone(),
         }
     }
@@ -679,6 +690,9 @@ impl SkiaRenderer {
         let window_adapter = window_inner.window_adapter();
 
         let mut box_shadow_cache = Default::default();
+        let window_size = window.size();
+        let whole_window = skia_safe::IRect::from_wh(window_size.width as _, window_size.height as _);
+        self.backdrops.borrow_mut().begin_frame(vec![whole_window]);
 
         self.image_cache.clear_cache_if_scale_factor_changed(window);
         self.path_cache.clear_cache_if_scale_factor_changed(window);
@@ -693,6 +707,7 @@ impl SkiaRenderer {
             &self.path_cache,
             &self.text_layout_cache,
             &mut box_shadow_cache,
+            Some(&self.backdrops),
         );
 
         let scale_factor = ScaleFactor::new(window_inner.scale_factor());
@@ -734,11 +749,18 @@ impl SkiaRenderer {
                 );
 
                 let mut clip_path_builder = skia_safe::PathBuilder::new();
+                let mut fresh = Vec::new();
+                // What only touches the pixels added by rounding has to be drawn as well.
+                let mut whole_pixels = DirtyRegion::default();
 
                 for dirty_rect in partial_renderer.dirty_region.iter() {
                     let physical_rect = (dirty_rect * scale_factor).to_rect().round_out();
                     clip_path_builder.add_rect(to_skia_rect(&physical_rect), None, None);
+                    fresh.push(to_skia_rect(&physical_rect).round());
+                    whole_pixels.add_rect(physical_rect / scale_factor);
                 }
+                partial_renderer.dirty_region = whole_pixels;
+                self.backdrops.borrow_mut().begin_frame(fresh);
 
                 let clip_path = clip_path_builder.detach();
 
@@ -833,6 +855,21 @@ impl SkiaRenderer {
             if let Some(cb) = post_render_cb.as_ref() {
                 cb(item_renderer)
             }
+        }
+
+        let outdated = self.backdrops.borrow_mut().end_frame(|area| {
+            let area = area.to_box2d();
+            dirty_region
+                .as_ref()
+                .is_none_or(|drawn| drawn.iter().any(|part| part.intersects(&area)))
+        });
+        if !outdated.is_empty()
+            && let Some(partial_rendering_state) = self.partial_rendering_state()
+        {
+            for area in outdated {
+                partial_rendering_state.mark_dirty_region(area.into());
+            }
+            window_adapter.request_redraw();
         }
 
         if let Some(ctx) = gr_context.as_mut() {

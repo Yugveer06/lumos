@@ -1,5 +1,6 @@
 //! Page of labelled inputs, submitted with Enter.
 import { LumosTheme } from "../tokens.slint";
+import { Skin, Painted } from "Paint.slint";
 
 export struct FormInput {
     id: string,
@@ -45,10 +46,15 @@ export component FormPage inherits VerticalLayout {
             Rectangle {
                 height: input.is-multiline ? 120px : 30px;
                 border-radius: LumosTheme.radius;
-                border-width: 1px;
+                border-width: Skin.field.is-set && input.error == "" ? 0px : 1px;
                 border-color: input.error != "" ? LumosTheme.error : (edit.has-focus ? LumosTheme.selection-edge : LumosTheme.line);
-                background: edit.has-focus ? LumosTheme.selection : LumosTheme.layer;
+                background: Skin.field.is-set ? transparent : edit.has-focus ? LumosTheme.selection : LumosTheme.layer;
                 clip: true;
+                if Skin.field.is-set: Painted {
+                    width: 100%;
+                    height: 100%;
+                    part: edit.has-focus ? Skin.focused-field : Skin.field;
+                }
 
                 if edit.text == "": Text {
                     x: 10px;

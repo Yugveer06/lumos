@@ -90,6 +90,7 @@ thread_local! {
 /// Every window has its own copy of the global that asks for icons.
 pub fn provide(icons: &Icons<'_>) {
     icons.on_picture(|name| picture(&name));
+    icons.on_symbol(|name| symbol(&name));
 }
 
 pub fn provide_drawing(drawing: &Drawing<'_>) {
@@ -147,6 +148,28 @@ fn on_square(part: f32, half: f32, corner: f32) -> (f32, f32) {
     }
 }
 
+/// Only what is drawn on the tile of an icon.
+fn symbol(name: &str) -> Image {
+    thread_local! {
+        static SYMBOLS: RefCell<HashMap<String, Image>> = RefCell::default();
+    }
+    let draw = || {
+        let (_, drawing) = ICONS.iter().find(|(known, _)| *known == name)?;
+        let drawing = std::str::from_utf8(drawing).ok()?;
+        let start = drawing.find("<g transform")?;
+        let end = drawing.rfind("</g>")? + "</g>".len();
+        let symbol = &drawing[start..end];
+        let symbol = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"11 11 42 42\">{symbol}</svg>"
+        );
+        Image::load_from_svg_data(symbol.as_bytes()).ok()
+    };
+    SYMBOLS.with_borrow_mut(|symbols| {
+        let image = symbols.entry(name.to_string());
+        image.or_insert_with(|| draw().unwrap_or_default()).clone()
+    })
+}
+
 fn picture(name: &str) -> Image {
     let find = |name: &str| ICONS.iter().find(|(known, _)| *known == name);
     let Some((name, drawing)) = find(name).or_else(|| find(FALLBACK)) else {
@@ -190,6 +213,7 @@ mod tests {
         for (name, drawing) in ICONS {
             let image = Image::load_from_svg_data(drawing).unwrap();
             assert_eq!(image.size().width, 64, "{name}");
+            assert!(symbol(name).size().width > 0, "{name}");
             let source = api::Icon::from_kebab_case(name);
             assert!(
                 source.is_some() || *name == "lumos",

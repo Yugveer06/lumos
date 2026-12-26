@@ -22,16 +22,16 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 - **Emoji and symbols**
 - **System commands** such as `lock screen`, `volume 40` and `empty recycle bin`, which asks first
 - **Plugins** written in Luau, which can only do what you allow
-- **Themes and three layouts**, and every key within reach of the home row
+- **Themes that change everything**, and every key within reach of the home row
 
 <p align="center">
+<a href=".github/images/themes.webp"><img src=".github/images/themes.webp" width="98.5%" alt="Make it yours: the launcher in the Terminal, Paper, Block and Islands themes"></a>
 <a href=".github/images/calculator.webp"><img src=".github/images/calculator.webp" width="49%" alt="Ask in plain words: the calculator knows that February 2028 has 29 days"></a>
-<a href=".github/images/clipboard.webp"><img src=".github/images/clipboard.webp" width="49%" alt="Copy now, paste later: clipboard history with a copied picture"></a>
+<a href=".github/images/clipboard.webp"><img src=".github/images/clipboard.webp" width="49%" alt="Copy now, paste later: text, links, colors, files and pictures in the clipboard history"></a>
 <a href=".github/images/keys.webp"><img src=".github/images/keys.webp" width="49%" alt="Hands stay home: Alt with H, J, K and L goes back, down, up and opens"></a>
 <a href=".github/images/emoji.webp"><img src=".github/images/emoji.webp" width="49%" alt="Say it with a sunflower: the emoji grid"></a>
 <a href=".github/images/plugins.webp"><img src=".github/images/plugins.webp" width="49%" alt="Plugins that ask first: what a plugin may do, before it is turned on"></a>
 <a href=".github/images/snippets.webp"><img src=".github/images/snippets.webp" width="49%" alt="Write it once: a snippet with placeholders"></a>
-<a href=".github/images/themes.webp"><img src=".github/images/themes.webp" width="99%" alt="Pick your light: the Slate, Ember and Glass themes"></a>
 </p>
 
 ## Keys
@@ -41,6 +41,8 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 | `Alt J`, `Alt K` | Down, up |
 | `Alt L`, `Alt H` | Open, back |
 | `Ctrl K` | All actions for the selected result |
+| `Ctrl Shift K` | What its plugin offers |
+| `Ctrl Shift ,` | Set it up: shortcut, alias, on or off |
 | `Ctrl P` | Choose what the list shows |
 | `Ctrl 1` to `Ctrl 9` | Open that result |
 | `Space`, then a letter | Open a command from the empty search box |

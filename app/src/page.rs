@@ -44,6 +44,7 @@ pub fn open_form(window: &LauncherWindow, core: &Core, view: ListView, item_id: 
             form: Some(FormTarget { item_id }),
         });
     });
+    crate::place::refresh(window, &core.borrow());
     window.set_search_text(SharedString::default());
     window.set_page_title(form.title.into());
     window.set_form_has_text(inputs.iter().any(|input| input.is_multiline));

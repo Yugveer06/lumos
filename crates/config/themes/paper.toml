@@ -1,0 +1,134 @@
+name = "Paper"
+progress = "circle"
+window_corners = "square"
+radius = 0
+row_height = 32
+font_size = 15
+font = "Sitka Text"
+heading_font = "Sitka Display"
+
+[light]
+accent = "#c0392b"
+background = "#f4efe4"
+layer = "#201c160a"
+raised = "#201c1612"
+line = "#d8cfbc"
+text = "#201c16"
+text_secondary = "#5f5748"
+text_muted = "#837966"
+selection = "#201c160f"
+selection_edge = ["#c0392b"]
+menu = "#faf6ec"
+error = "#a3281c"
+
+[skin]
+width = 720
+height = 476
+page = { x = 22, y = 82, width = -22 }
+parts = [
+  { background = "background" },
+  { show = "handle", height = 24 },
+  { show = "filter", hugs = true, padding = 9, x = -225, y = 40, width = 200, height = 24, align = "right", slant = "italic", color = "text-muted" },
+  { x = 34, y = 78, width = -34, height = 2, background = "text", enter = "wipe" },
+  { when = "list", x = 34, y = -42, width = -34, height = 1, background = "text" },
+  { show = "location", when = "list", x = 26, y = -36, width = 300, height = 28, padding = 8, is_symbol = true, size = 14, color = "text-secondary" },
+]
+
+[skin.search]
+x = 34
+y = 26
+width = 470
+height = 46
+size = 33
+spacing = -0.6
+font = "Sitka Display"
+
+[skin.results]
+y = 80
+height = -42
+row_height = 37
+growth = 42
+section_x = 34
+hides_scrollbar = true
+parts = [
+  { x = 34, width = -34, height = 1, background = "line" },
+  { show = "index", x = 34, y = 1, width = 30, height = 36, size = 13, color = "text-muted", selected = { y = 9, height = 40, color = "accent" } },
+  { show = "title", x = 70, y = 1, width = -170, height = 36, size = 18, enter = "rise", selected = { y = 7, width = -34, height = 40, size = 29, spacing = -0.4 } },
+  { when = "hovered", x = 62, y = 3, width = -34, height = -3, background = "layer" },
+  { show = "state", when = "not-selected", x = -194, width = 160, align = "right", size = 14, slant = "italic", letters = "small", color = "text-muted" },
+  { show = "subtitle", when = "selected", x = 70, y = 46, width = 270, height = 24, slant = "italic", color = "text-secondary" },
+]
+
+[skin.actions]
+is_in_result = true
+x = 344
+y = 46
+width = -34
+height = 24
+align = "right"
+gap = 14
+text = "{title}"
+first = { height = 22, color = "accent", weight = 600 }
+other = { height = 22, hover_color = "accent" }
+
+[skin.motion]
+time = 460
+distance = 12
+ease = "fluid"
+cascade = 26
+glide = 340
+
+[skin.menu]
+x = 326
+y = 92
+width = 360
+row_height = 36
+head = 52
+padding = 18
+hides_lines = true
+frame = { background = "menu", border = "text", thickness = 1, shadow = "#201c1640", shadow_y = 8, shadow_blur = 30, enter = "rise" }
+search = { x = 20, y = 14, width = -20, height = 32, size = 21, font = "Sitka Display", slant = "italic" }
+parts = [
+  { height = 1, background = "line" },
+  { show = "title", when = "not-selected", x = 2, width = -90, size = 16 },
+  { show = "title", when = "selected", x = 2, width = -90, size = 16, slant = "italic", color = "accent" },
+  { show = "short", x = -90, width = 88, align = "right", size = 13, slant = "italic", color = "text-muted" },
+  { show = "check", when = "not-selected", x = -30, width = 18 },
+  { show = "check", when = "selected", x = -30, width = 18, color = "accent" },
+]
+
+[skin.key]
+x = 4
+height = 18
+size = 13
+slant = "italic"
+color = "text-muted"
+
+[skin.button]
+height = 30
+padding = 14
+color = "text-secondary"
+
+[skin.first_button]
+height = 30
+border = "accent"
+thickness = 1
+color = "accent"
+
+[skin.field]
+border = "line"
+thickness = 1
+
+[skin.focused_field]
+background = "menu"
+border = "accent"
+thickness = 1
+
+[skin.tile]
+border = "line"
+thickness = 1
+
+[skin.selected_tile]
+background = "menu"
+border = "accent"
+thickness = 2

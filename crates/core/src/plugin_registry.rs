@@ -362,6 +362,7 @@ mod tests {
             author: "lumos".into(),
             version: "1.0.0".into(),
             icon: Some(Icon::Globe.into()),
+            website: None,
             source: PluginSource::Builtin,
             capabilities: Vec::new(),
             commands: Vec::new(),

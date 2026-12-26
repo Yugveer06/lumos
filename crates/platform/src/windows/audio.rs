@@ -1,6 +1,7 @@
 //! Volume of the speakers and the microphone, through the parts of the Core
 //! Audio interfaces that `windows-sys` leaves out.
 
+use super::com::Object;
 use super::icon_extractor::ComGuard;
 use crate::PlatformError;
 use std::ffi::c_void;
@@ -13,14 +14,12 @@ static IID_DEVICE_ENUMERATOR: GUID = GUID::from_u128(0xa95664d2_9614_4f35_a746_d
 static IID_ENDPOINT_VOLUME: GUID = GUID::from_u128(0x5cdf2c82_841e_4546_9722_0cf74078229a);
 
 /// Positions in the tables of the interfaces.
-const RELEASE: usize = 2;
 const GET_DEFAULT_ENDPOINT: usize = 4;
 const ACTIVATE: usize = 3;
 const SET_LEVEL: usize = 7;
 const SET_MUTE: usize = 14;
 const GET_MUTE: usize = 15;
 
-type Release = unsafe extern "system" fn(*mut c_void) -> u32;
 type GetDefaultEndpoint =
     unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT;
 type Activate = unsafe extern "system" fn(
@@ -38,27 +37,6 @@ type GetMute = unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT;
 enum Flow {
     Speakers = 0,
     Microphone = 1,
-}
-
-struct Object(*mut c_void);
-
-impl Object {
-    /// # Safety
-    /// `F` must be the type of the function at `index` of the object's table.
-    unsafe fn method<F: Copy>(&self, index: usize) -> F {
-        // SAFETY: A COM object starts with a pointer to its table of functions.
-        unsafe {
-            let table = *self.0.cast::<*const *const c_void>();
-            table.add(index).cast::<F>().read()
-        }
-    }
-}
-
-impl Drop for Object {
-    fn drop(&mut self) {
-        // SAFETY: Every interface has this function, and nothing uses it afterwards.
-        unsafe { self.method::<Release>(RELEASE)(self.0) };
-    }
 }
 
 fn made(result: HRESULT, object: *mut c_void) -> Result<Object, PlatformError> {

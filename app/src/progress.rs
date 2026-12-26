@@ -67,6 +67,18 @@ pub fn message(about: &str, job: Option<&Job>) -> (String, bool) {
     }
 }
 
+/// What the place says meanwhile.
+pub fn state(job: Option<&Job>, message: &str) -> String {
+    let running = job.filter(|job| job.is_running() && job.shows(Instant::now()));
+    let Some(job) = running.filter(|_| message.is_empty()) else {
+        return message.to_string();
+    };
+    match part(job) {
+        part if part > 0.0 => format!("{} {:.0} %", job.words(), part * 100.0),
+        _ => job.words().to_string(),
+    }
+}
+
 /// What can be done with an item now, given what could be done without
 /// `job` and the open question.
 pub fn offered(about: &str, usual: Vec<PageAction>, job: Option<&Job>) -> Vec<PageAction> {

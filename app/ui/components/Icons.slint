@@ -5,6 +5,8 @@ import { LumosTheme } from "../tokens.slint";
 
 export global Icons {
     pure callback picture(string) -> image;
+    // Without its tile, to be drawn in one colour.
+    pure callback symbol(string) -> image;
 }
 
 export component KindIcon inherits Image {

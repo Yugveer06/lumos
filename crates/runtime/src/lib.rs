@@ -15,7 +15,7 @@ use api::{
     FileSearchApi, LauncherSystemApi, SystemAction, WindowInfo, WindowsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
-pub use config::{SettingsFile, theme};
+pub use config::{SettingsFile, skin, theme};
 pub use indexer::CrawlScope;
 use indexer::{AppCache, FileIndexer};
 use platform::image::RgbaImage;
@@ -258,6 +258,10 @@ impl ApplicationsApi for LumosRuntime {
         Ok(self.apps.table.borrow().clone())
     }
 
+    fn app(&self, app_id: &str) -> Option<AppInfo> {
+        self.apps.find(app_id)
+    }
+
     fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
         let results = self.apps.search.borrow_mut().search(query, max_results);
         Ok(results
@@ -276,6 +280,10 @@ impl ApplicationsApi for LumosRuntime {
         self.platform
             .launch_path(launch_target(app_id, &app.exec_path))
             .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+
+    fn forget_app_usage(&self, app_id: &str) {
+        self.apps.search.borrow_mut().forget_item_usage(app_id);
     }
 }
 

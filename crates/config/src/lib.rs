@@ -1,5 +1,6 @@
 //! User settings in a TOML file people can also edit by hand.
 
+pub mod skin;
 pub mod theme;
 
 use api::SettingsApi;

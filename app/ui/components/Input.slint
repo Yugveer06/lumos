@@ -3,6 +3,7 @@ import { LumosTheme } from "../tokens.slint";
 import { Mark, ArrowLeftIcon, ChevronDownIcon, KindIcon } from "Icons.slint";
 import { Action } from "Results.slint";
 import { LineInput } from "Controls.slint";
+import { Touched, Tip } from "Paint.slint";
 
 // Shows the chosen filter, and opens the list of all.
 component FilterButton inherits Rectangle {
@@ -46,6 +47,8 @@ component FilterButton inherits Rectangle {
         }
     }
 
+    Touched { border-radius: root.border-radius; pressed: touch.pressed; }
+    Tip { text: "Show Only"; keys: ["Ctrl", "P"]; hovered: touch.has-hover; }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
@@ -62,6 +65,14 @@ export component SearchBar inherits Rectangle {
     in property <bool> leaves-with-tab: false;
     // Space was pressed, and the next letter opens something.
     in property <bool> awaits-letter;
+    // Only the text, for themes that draw the rest themselves.
+    in property <bool> is-bare;
+    in property <string> font: LumosTheme.heading-font;
+    in property <length> font-size: LumosTheme.heading;
+    in property <int> font-weight: 400;
+    in property <color> text-color: LumosTheme.text;
+    in property <TextHorizontalAlignment> align;
+    in property <length> caret: 1.5px;
 
     callback edited(string);
     callback accepted();
@@ -78,7 +89,7 @@ export component SearchBar inherits Rectangle {
     callback letter-pressed(string) -> bool;
     callback control-key(string, bool) -> bool;
 
-    height: 46px;
+    preferred-height: 46px;
     forward-focus: input;
 
     public function focus-search() {
@@ -92,11 +103,11 @@ export component SearchBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 12px;
+        padding-left: root.is-bare ? 0px : 10px;
+        padding-right: root.is-bare ? 0px : 12px;
         spacing: 7px;
 
-        VerticalLayout {
+        if !root.is-bare: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 26px;
@@ -106,7 +117,14 @@ export component SearchBar inherits Rectangle {
                 animate background { duration: mark-touch.has-hover ? 0ms : LumosTheme.quick; }
                 if root.has-back: ArrowLeftIcon { }
                 if !root.has-back: Mark { }
-                mark-touch := TouchArea { clicked => { root.mark-clicked(); } }
+                mark-touch := TouchArea {
+                    clicked => { root.mark-clicked(); }
+                }
+                Tip {
+                    text: root.has-back ? "Back" : "Lumos Menu";
+                    keys: root.has-back ? ["Esc"] : [];
+                    hovered: mark-touch.has-hover;
+                }
             }
         }
 
@@ -121,8 +139,10 @@ export component SearchBar inherits Rectangle {
                 x: 0px;
                 width: 100%;
                 text: root.placeholder;
-                font-family: LumosTheme.heading-font;
-                font-size: LumosTheme.heading;
+                font-family: root.font;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                horizontal-alignment: root.align;
                 color: LumosTheme.text-muted;
                 overflow: elide;
             }
@@ -132,10 +152,12 @@ export component SearchBar inherits Rectangle {
                 height: 100%;
                 text <=> root.text;
                 enabled: root.enabled;
-                font-family: LumosTheme.heading-font;
-                font-size: LumosTheme.heading;
-                color: LumosTheme.text;
-                text-cursor-width: 1.5px;
+                font-family: root.font;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                horizontal-alignment: root.align;
+                color: root.text-color;
+                text-cursor-width: root.caret;
                 vertical-alignment: center;
                 init => { root.focus-search(); }
                 edited => { root.edited(self.text); }
@@ -189,7 +211,7 @@ export component SearchBar inherits Rectangle {
             }
         }
 
-        if root.has-filters: VerticalLayout {
+        if root.has-filters && !root.is-bare: VerticalLayout {
             alignment: center;
             FilterButton {
                 chosen: root.filter;

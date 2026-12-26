@@ -2,12 +2,15 @@
 import { LumosTheme } from "tokens.slint";
 import { Keys, Line, Selectable, Entrance } from "components/Controls.slint";
 import { KindIcon } from "components/Icons.slint";
+import { Skin, Painted, PartWhen } from "components/Paint.slint";
+import { PartView } from "components/Skin.slint";
 
 export struct MenuRow {
     id: string,
     title: string,
     icon-name: string,
     keys: [string],
+    short: string,
     // Shown quietly at the end.
     note: string,
     // Only there to be read.
@@ -24,7 +27,7 @@ export component TrayMenu inherits Window {
     always-on-top: true;
     default-font-family: LumosTheme.font;
     default-font-size: LumosTheme.body;
-    background: LumosTheme.menu.with-alpha(1.0);
+    background: root.is-own ? Skin.menu-frame.background.with-alpha(1.0) : LumosTheme.menu.with-alpha(1.0);
     preferred-width: root.wanted-width;
     preferred-height: root.wanted-height;
 
@@ -32,9 +35,10 @@ export component TrayMenu inherits Window {
     in property <int> groups;
     property <int> selected: -1;
 
-    property <length> row-height: max(LumosTheme.row-height, 26px);
+    property <bool> is-own: Skin.menu-row-height > 0px;
+    property <length> row-height: root.is-own ? Skin.menu-row-height : max(LumosTheme.row-height, 26px);
     property <length> gap: 9px;
-    out property <length> wanted-width: 250px;
+    out property <length> wanted-width: root.is-own ? Skin.narrow-menu-width + 10px : 250px;
     out property <length> wanted-height: root.rows.length * root.row-height + root.groups * root.gap + 10px;
 
     callback chosen(string);
@@ -87,10 +91,20 @@ export component TrayMenu inherits Window {
         y: 5px + index * root.row-height + row.groups-before * root.gap;
         width: parent.width - 10px;
         height: root.row-height;
-        selected: index == root.selected;
-        opacity: entrance.progress;
+        selected: index == root.selected && !root.is-own;
+        opacity: entrance.progress * (root.is-own && row.is-label ? 0.5 : 1);
 
-        HorizontalLayout {
+        for part in root.is-own ? Skin.narrow-menu-parts : []: Rectangle {
+            width: 100%;
+            height: 100%;
+            if part.when == PartWhen.always || (part.when == PartWhen.selected) == (index == root.selected): PartView {
+                part: part;
+                keys: row.keys;
+                short: row.note != "" ? row.note : row.short;
+                item: { title: row.title, icon-name: row.icon-name };
+            }
+        }
+        if !root.is-own: HorizontalLayout {
             padding-left: 9px;
             padding-right: 8px;
             spacing: 9px;
@@ -135,7 +149,12 @@ export component TrayMenu inherits Window {
         }
     }
 
-    Rectangle {
+    if root.is-own: Painted {
+        width: 100%;
+        height: 100%;
+        part: { opacity: 1, border: Skin.menu-frame.border, thickness: Skin.menu-frame.thickness, edge: Skin.menu-frame.edge };
+    }
+    if !root.is-own: Rectangle {
         border-width: 1px;
         border-color: LumosTheme.line;
     }

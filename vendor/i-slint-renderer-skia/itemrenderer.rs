@@ -5,6 +5,7 @@
 
 use std::pin::Pin;
 
+use super::backdrop::{Backdrops, Blur};
 use super::{PhysicalBorderRadius, PhysicalLength, PhysicalPoint, PhysicalRect, PhysicalSize};
 use i_slint_core::graphics::ApproxEq;
 use i_slint_core::graphics::boxshadowcache::BoxShadowCache;
@@ -44,6 +45,8 @@ pub struct SkiaItemRenderer<'a> {
     path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
     text_layout_cache: &'a sharedparley::TextLayoutCache,
     box_shadow_cache: &'a mut SkiaBoxShadowCache,
+    /// `None` in a layer, which has nothing below it.
+    backdrops: Option<&'a std::cell::RefCell<Backdrops>>,
 }
 
 impl<'a> SkiaItemRenderer<'a> {
@@ -56,6 +59,7 @@ impl<'a> SkiaItemRenderer<'a> {
         path_cache: &'a ItemCache<Option<(Vector2D<f32, PhysicalPx>, skia_safe::Path)>>,
         text_layout_cache: &'a sharedparley::TextLayoutCache,
         box_shadow_cache: &'a mut SkiaBoxShadowCache,
+        backdrops: Option<&'a std::cell::RefCell<Backdrops>>,
     ) -> Self {
         Self {
             canvas,
@@ -72,6 +76,7 @@ impl<'a> SkiaItemRenderer<'a> {
             path_cache,
             text_layout_cache,
             box_shadow_cache,
+            backdrops,
         }
     }
 
@@ -822,8 +827,35 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         &mut self,
         box_shadow: Pin<&i_slint_core::items::BoxShadow>,
         self_rc: &i_slint_core::items::ItemRc,
-        _size: LogicalSize,
+        size: LogicalSize,
     ) {
+        if box_shadow.blur() < LogicalLength::zero() {
+            let strength = f32::from(box_shadow.color().alpha()) / 255.;
+            let Some(backdrops) = self.backdrops.filter(|_| strength > 0.) else {
+                return;
+            };
+            // Slint takes this for its bounds as well.
+            let reach = box_shadow.blur() + box_shadow.spread();
+            let inside = LogicalRect::from_size(size);
+            let area = inside.outer_rect(euclid::SideOffsets2D::from_length_all_same(reach));
+            let in_window = |rect: LogicalRect| {
+                self.current_transform().outer_transformed_rect(&rect.cast()).cast()
+            };
+            let area: LogicalRect = in_window(area);
+            let place = to_skia_rect(&(area * self.scale_factor).round_out());
+            let bounds = PhysicalRect::from_size(size * self.scale_factor);
+            let radius = box_shadow.logical_border_radius() * self.scale_factor;
+            let blur = Blur {
+                shape: to_skia_rrect(&bounds, &radius),
+                sigma: (-box_shadow.blur() * self.scale_factor).get() / 2.,
+                strength,
+                inside: in_window(inside),
+                area,
+                place: place.round(),
+            };
+            backdrops.borrow_mut().draw(self.canvas, &blur);
+            return;
+        }
         let offset = LogicalPoint::from_lengths(box_shadow.offset_x(), box_shadow.offset_y())
             * self.scale_factor;
         let inset = box_shadow.inset();
@@ -1094,6 +1126,7 @@ impl<'a> LayerRenderer<'a> for SkiaItemRenderer<'a> {
             self.path_cache,
             self.text_layout_cache,
             self.box_shadow_cache,
+            None,
         );
         sub_renderer.translate(-bounding_rect.origin.to_vector());
 

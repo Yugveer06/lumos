@@ -1,0 +1,35 @@
+name = "Windows"
+progress = "circle"
+window_corners = "round"
+radius = 4
+row_height = 34
+font_size = 14
+selection_bar = true
+font = "Segoe UI Variable Text"
+heading_font = "Segoe UI Variable Display"
+[dark]
+accent = "system"
+background = "#202020e8"
+layer = "#ffffff09"
+raised = "#ffffff12"
+line = "#ffffff14"
+text = "#ffffff"
+text_secondary = "#cfcfcf"
+text_muted = "#a0a0a0"
+selection = "#ffffff12"
+selection_edge = ["#ffffff00"]
+menu = "#2c2c2c"
+error = "#ff99a4"
+[light]
+accent = "system"
+background = "#f3f3f3ee"
+layer = "#ffffff8c"
+raised = "#ffffffd0"
+line = "#00000014"
+text = "#1b1b1b"
+text_secondary = "#4f4f4f"
+text_muted = "#666666"
+selection = "#0000000d"
+selection_edge = ["#00000000"]
+menu = "#fbfbfb"
+error = "#c42b1c"

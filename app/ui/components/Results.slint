@@ -1,8 +1,9 @@
 //! What the launcher shows, and the parts its layouts arrange.
 import { ScrollView } from "std-widgets.slint";
 import { LumosTheme, ProgressSign } from "../tokens.slint";
-import { KindIcon, CheckIcon } from "Icons.slint";
+import { Icons, KindIcon, CheckIcon } from "Icons.slint";
 import { Progress, ProgressOutline } from "Progress.slint";
+import { Skin, Part, Painted, Touched, Spring, Scroller, Frost, Tip } from "Paint.slint";
 import { Heading, Caption, Line, Selectable, Keys, Button, Entrance, Hint } from "Controls.slint";
 
 // What an action of an item is doing, or what came of it.
@@ -16,6 +17,8 @@ export struct ResultItem {
     matching: string,
     after: string,
     subtitle: string,
+    // Where a program or file is, if there is no subtitle.
+    folder: string,
     kind: string,
     // Path the host extracts the icon from; the key into the host icon cache.
     icon-key: string,
@@ -43,6 +46,17 @@ export struct Action {
     // Shown instead of an icon.
     glyph: string,
     is-chosen: bool,
+    // Something is lost with it.
+    is-dangerous: bool,
+    // In a menu: a name above it, a line above that, and the room that all of
+    // them take up to here.
+    section: string,
+    has-line: bool,
+    room-above: length,
+    // The title, and perhaps the keys, as the theme wants to write them.
+    label: string,
+    // Its keys in one word, such as `^K`.
+    short: string,
     // It goes on right now, and `part` says how far it is.
     is-running: bool,
     part: float,
@@ -84,6 +98,19 @@ export struct GridRow {
     tiles: [GridTile],
 }
 
+// The page that is open, or the plugin that the selected result is from.
+// Without either, the name of the icon is empty.
+export global Location {
+    in property <string> icon-name;
+    in property <string> title;
+    // What is selected, where that has no name of its own.
+    in property <string> detail;
+    // How an action goes or went, in place of the rest.
+    in property <string> message;
+    callback open();
+    callback configure();
+}
+
 export global Results {
     // Items are tiles in rows instead of a list.
     in property <bool> is-grid;
@@ -92,6 +119,9 @@ export global Results {
     in property <[ResultItem]> items;
     in property <length> height;
     in-out property <int> selected;
+    // The user went from one item to another, which can be seen as motion. When
+    // the items themselves change, nothing moves.
+    in-out property <bool> moves;
     in property <Detail> detail;
     in property <[Action]> actions;
     // What came of an action of the selected item, or a question about one.
@@ -112,7 +142,11 @@ export global Results {
     public function move(delta: int, wraps: bool) {
         let last = max(self.items.length - 1, 0);
         let target = self.selected + delta;
-        self.selected = wraps && target < 0 ? last : wraps && target > last ? 0 : clamp(target, 0, last);
+        self.select(wraps && target < 0 ? last : wraps && target > last ? 0 : clamp(target, 0, last));
+    }
+    public function select(index: int) {
+        self.moves = true;
+        self.selected = index;
     }
 }
 
@@ -389,6 +423,11 @@ component ActionRow inherits Rectangle {
         }
     }
 
+    Touched {
+        border-radius: root.border-radius;
+        pressed: touch.pressed;
+        hovered: touch.has-hover && root.primary;
+    }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
@@ -507,6 +546,73 @@ component Message inherits Text {
     overflow: elide;
 }
 
+// Shows where the user is, and opens the menu that belongs there.
+export component LocationButton inherits Rectangle {
+    in property <bool> has-message: true;
+    visible: Location.icon-name != "" || Location.message != "";
+    // Of the theme, if it draws this itself.
+    in property <Part> part;
+    property <bool> says-something: root.has-message && Location.message != "";
+    property <length> side: root.part.is-set ? root.part.padding : 8px;
+    preferred-width: content.preferred-width;
+    min-width: 0px;
+    horizontal-stretch: 0;
+
+    Touched {
+        width: parent.width - 2 * root.part.inset;
+        height: root.part.is-set ? parent.height - 2 * root.part.inset : min(parent.height, 26px);
+        border-radius: root.part.is-set ? max(0px, root.part.radius - root.part.inset) : LumosTheme.radius;
+        pressed: touch.pressed;
+        hovered: touch.has-hover;
+    }
+    content := HorizontalLayout {
+        x: 0px;
+        padding-left: root.side;
+        padding-right: root.side;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            if Location.icon-name != "" && root.part.is-symbol: Image {
+                width: 16px;
+                height: 16px;
+                source: Icons.symbol(Location.icon-name);
+                colorize: root.part.is-set ? root.part.color : LumosTheme.text-secondary;
+            }
+            if Location.icon-name != "" && !root.part.is-symbol: KindIcon {
+                name: Location.icon-name;
+                size: 18px;
+            }
+        }
+        if Location.title != "" || root.says-something: Text {
+            min-width: 0px;
+            text: root.says-something ? Location.message : root.part.letters < 0 ? Location.title.to-lowercase() : root.part.letters > 0 ? Location.title.to-uppercase() : Location.title;
+            font-family: root.part.is-set ? root.part.font : LumosTheme.font;
+            font-size: root.part.is-set ? root.part.size : LumosTheme.small;
+            font-weight: root.part.is-set ? root.part.weight : 500;
+            font-italic: root.part.is-italic;
+            color: root.says-something && Results.is-failure ? LumosTheme.error : root.part.is-set ? root.part.color : LumosTheme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if Location.detail != "" && !root.says-something: Text {
+            min-width: 0px;
+            text: Location.detail;
+            font-family: root.part.is-set ? root.part.font : LumosTheme.font;
+            font-size: root.part.is-set ? root.part.size : LumosTheme.small;
+            color: LumosTheme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea { clicked => { Location.open(); } }
+    Tip {
+        text: Location.title;
+        keys: ["Ctrl", "Shift", "K"];
+        hovered: touch.has-hover;
+    }
+}
+
 component Nothing inherits VerticalLayout {
     alignment: center;
     spacing: 4px;
@@ -529,7 +635,20 @@ export component SideView inherits Rectangle {
         x: LumosTheme.inset;
         y: 4px;
         width: 300px - 2 * LumosTheme.inset;
-        height: parent.height - 8px;
+        height: parent.height - 8px - 34px;
+    }
+    Line {
+        x: 0px;
+        y: parent.height - 34px;
+        width: 300px;
+    }
+    HorizontalLayout {
+        x: LumosTheme.inset;
+        y: parent.height - 33px;
+        width: 300px - 2 * LumosTheme.inset;
+        height: 33px;
+        alignment: start;
+        LocationButton { has-message: Results.items.length == 0; }
     }
 
     if Results.items.length > 0: Rectangle {
@@ -573,28 +692,16 @@ export component SideView inherits Rectangle {
 }
 
 component ActionBar inherits Rectangle {
-    // Shown before the actions, which then move to the end.
-    in property <string> title;
-    height: 32px;
+    height: 34px;
     background: LumosTheme.layer;
     Line { y: 0px; }
 
     HorizontalLayout {
-        padding-left: 13px;
-        padding-right: 13px;
-        spacing: 16px;
-        if Results.message != "": Message {
-            horizontal-stretch: 1;
-            min-width: 0px;
-        }
-        if root.title != "" && Results.message == "": Text {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            text: root.title;
-            color: LumosTheme.text;
-            vertical-alignment: center;
-            overflow: elide;
-        }
+        padding-left: 6px;
+        padding-right: 7px;
+        spacing: 3px;
+        LocationButton { }
+        Rectangle { horizontal-stretch: 1; }
         for action in Results.actions: Hint {
             horizontal-stretch: 0;
             text: action.title;
@@ -603,7 +710,47 @@ component ActionBar inherits Rectangle {
             part: action.part;
             clicked => { Results.run-action(action.id); }
         }
-        if root.title == "" && Results.message == "": Rectangle { }
+    }
+}
+
+// The selected tile, drawn out on its way to another one.
+component SelectedTile inherits Rectangle {
+    in property <Point> place;
+    in property <length> size;
+    x: left.value * 1px;
+    y: upper.value * 1px;
+    width: max(4px, (right.value - left.value) * 1px);
+    height: max(4px, (lower.value - upper.value) * 1px);
+
+    left := Spring { stretch: Skin.stretch; }
+    right := Spring { stretch: Skin.stretch; is-slow-up: true; }
+    upper := Spring { stretch: Skin.stretch; }
+    lower := Spring { stretch: Skin.stretch; is-slow-up: true; }
+
+    changed place => { root.follow(); }
+    changed size => { root.settle(); }
+    init => { root.settle(); }
+    function settle() {
+        left.jump(root.place.x / 1px);
+        right.jump((root.place.x + root.size) / 1px);
+        upper.jump(root.place.y / 1px);
+        lower.jump((root.place.y + LumosTheme.tile-height) / 1px);
+    }
+    function follow() {
+        if (!Results.moves) {
+            root.settle();
+            return;
+        }
+        left.go(root.place.x / 1px);
+        right.go((root.place.x + root.size) / 1px);
+        upper.go(root.place.y / 1px);
+        lower.go((root.place.y + LumosTheme.tile-height) / 1px);
+    }
+
+    Painted {
+        width: 100%;
+        height: 100%;
+        part: Skin.selected-tile;
     }
 }
 
@@ -611,6 +758,7 @@ component ActionBar inherits Rectangle {
 export component Grid inherits Rectangle {
     in property <int> columns: 10;
     property <length> tile-width: (list.width - (root.columns - 1) * LumosTheme.tile-gap) / root.columns;
+    property <length> end: Skin.actions-frame.is-set ? Skin.results-end : 0px;
     property <length> step: root.tile-width + LumosTheme.tile-gap;
     property <GridRow> current: Results.grid-rows[Results.selected-row];
 
@@ -620,16 +768,19 @@ export component Grid inherits Rectangle {
     changed rows => { root.show-selected(); }
 
     function show-selected() {
-        let hidden = max(0px, Results.height - list.visible-height);
+        let hidden = max(0px, Results.height + root.end - list.visible-height);
         let top = root.current.top;
-        let bottom = top + (root.current.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.tile-height + LumosTheme.tile-gap;
+        let bottom = top + (root.current.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.tile-height + LumosTheme.tile-gap + root.end;
         if (top < -list.viewport-y) {
-            list.viewport-y = -top;
+            scroller.go(max(-top, -hidden), Results.moves);
         } else if (bottom > list.visible-height - list.viewport-y) {
-            list.viewport-y = list.visible-height - bottom;
+            scroller.go(max(list.visible-height - bottom, -hidden), Results.moves);
+        } else if (list.viewport-y < -hidden) {
+            scroller.go(-hidden, false);
         }
-        list.viewport-y = max(list.viewport-y, -hidden);
     }
+
+    scroller := Scroller { viewport <=> list.viewport-y; }
 
     if Results.items.length == 0: Nothing { }
 
@@ -637,10 +788,30 @@ export component Grid inherits Rectangle {
         x: 12px;
         y: 0px;
         width: parent.width - 24px;
-        height: parent.height - 32px;
+        height: parent.height - (Skin.actions-frame.is-set ? 0px : 34px);
         enabled: Results.interactive;
         viewport-width: self.width;
-        viewport-height: max(self.visible-height, Results.height);
+        viewport-height: max(self.visible-height, Results.height + root.end);
+
+        // Below the selection, which is below what the tiles show.
+        for row in Skin.tile.is-set ? Results.grid-rows : []: Rectangle {
+            x: 0px;
+            y: row.top + (row.section == "" ? 0px : LumosTheme.section-height);
+            width: list.width;
+            height: LumosTheme.tile-height;
+            if self.y + self.height > -list.viewport-y && self.y < list.visible-height - list.viewport-y: Rectangle {
+                for tile[column] in row.tiles: Painted {
+                    x: column * root.step;
+                    width: root.tile-width;
+                    height: 100%;
+                    part: Skin.tile;
+                }
+            }
+        }
+        if Skin.tile.is-set && Results.items.length > 0: SelectedTile {
+            place: { x: (Results.selected - root.current.first) * root.step, y: root.current.top + (root.current.section == "" ? 0px : LumosTheme.section-height) };
+            size: root.tile-width;
+        }
 
         for row in Results.grid-rows: Rectangle {
             property <length> heading: row.section == "" ? 0px : LumosTheme.section-height;
@@ -670,7 +841,13 @@ export component Grid inherits Rectangle {
                     height: LumosTheme.tile-height;
                     border-radius: LumosTheme.radius;
                     property <bool> is-selected: Results.selected == row.first + column;
-                    background: self.is-selected ? LumosTheme.selection : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    background: Skin.tile.is-set ? transparent : self.is-selected ? LumosTheme.selection : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    if Skin.tile.is-set && touch.has-hover && !is-selected: Painted {
+                        width: 100%;
+                        height: 100%;
+                        opacity: 0.5;
+                        part: Skin.selected-tile;
+                    }
                     animate background { duration: self.is-selected || touch.has-hover ? 0ms : LumosTheme.quick; }
 
                     Text {
@@ -689,6 +866,10 @@ export component Grid inherits Rectangle {
                         color: LumosTheme.text;
                     }
 
+                    Tip {
+                        text: touch.has-hover ? Results.items[row.first + column].title : "";
+                        hovered: touch.has-hover;
+                    }
                     touch := TouchArea {
                         clicked => {
                             if (Results.interactive) {
@@ -697,7 +878,7 @@ export component Grid inherits Rectangle {
                         }
                         pointer-event(event) => {
                             if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right && Results.interactive) {
-                                Results.selected = row.first + column;
+                                Results.select(row.first + column);
                                 Results.open-actions();
                             }
                         }
@@ -707,7 +888,7 @@ export component Grid inherits Rectangle {
         }
 
         // One frame that slides from tile to tile. It lies above them, so it is empty.
-        if Results.items.length > 0: Rectangle {
+        if Results.items.length > 0 && !Skin.tile.is-set: Rectangle {
             x: (Results.selected - root.current.first) * root.step;
             y: root.current.top + (root.current.section == "" ? 0px : LumosTheme.section-height);
             width: root.tile-width;
@@ -722,9 +903,8 @@ export component Grid inherits Rectangle {
         }
     }
 
-    ActionBar {
+    if !Skin.actions-frame.is-set: ActionBar {
         y: parent.height - self.height;
-        title: Results.items.length > 0 ? Results.detail.title : "";
     }
 }
 
@@ -855,10 +1035,11 @@ export component Columns inherits Rectangle {
         Line { y: 0px; }
 
         HorizontalLayout {
-            padding-left: 14px;
+            padding-left: 8px;
             padding-right: 14px;
             spacing: 13px;
 
+            LocationButton { has-message: false; max-width: 190px; }
             VerticalLayout {
                 alignment: center;
                 ItemIcon {

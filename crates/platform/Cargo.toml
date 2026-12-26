@@ -17,6 +17,8 @@ png.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 window-vibrancy.workspace = true
+windows.workspace = true
+windows-numerics.workspace = true
 
 [lints]
 workspace = true

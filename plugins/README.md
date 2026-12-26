@@ -27,6 +27,7 @@ name = "Weather"
 description = "The forecast for any city"
 author = "Sam"
 version = "1.0.0"
+website = "https://github.com/sam/weather"  # View Source and Report a Problem; may be left out
 
 [capabilities]
 required = ["network:api.example.com"]

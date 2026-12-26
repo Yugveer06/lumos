@@ -1,10 +1,38 @@
 //! Windows Start Menu application indexer & `.lnk` shortcut crawler.
 
+use super::com::Object;
 use super::icon_extractor::{ComGuard, resolve_lnk_target};
 use super::{APPS_FOLDER, wide};
 use crate::{AppType, DiscoveredApp, START_MENU_ID};
 use std::env;
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::ptr;
+use windows_sys::Win32::Foundation::S_OK;
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::UI::Shell::{
+    SHCreateItemFromParsingName, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+};
+use windows_sys::core::{GUID, HRESULT};
+
+static IID_SHELL_ITEM: GUID = GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe);
+static IID_ENUM_SHELL_ITEMS: GUID = GUID::from_u128(0x70629033_e363_4a28_a567_0db78006e6d7);
+static BHID_ENUM_ITEMS: GUID = GUID::from_u128(0x94f60519_2850_4924_aa5a_d15e84868039);
+
+/// Positions in the tables of the interfaces.
+const NEXT: usize = 3;
+const BIND_TO_HANDLER: usize = 3;
+const GET_DISPLAY_NAME: usize = 5;
+
+type Next = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void, *mut u32) -> HRESULT;
+type BindToHandler = unsafe extern "system" fn(
+    *mut c_void,
+    *mut c_void,
+    *const GUID,
+    *const GUID,
+    *mut *mut c_void,
+) -> HRESULT;
+type GetDisplayName = unsafe extern "system" fn(*mut c_void, SIGDN, *mut *mut u16) -> HRESULT;
 
 pub fn discover_start_menu_apps() -> Vec<DiscoveredApp> {
     let mut apps = Vec::new();
@@ -26,7 +54,7 @@ pub fn discover_start_menu_apps() -> Vec<DiscoveredApp> {
 
     // Deduplicate apps by name after sorting. Name-based (not id-based)
     // deliberately: the same app appears under %APPDATA% and %PROGRAMDATA%
-    // shortcuts and again as a hard-coded UWP entry. Sorting first keeps the
+    // shortcuts and again as an app of the Store. Sorting first keeps the
     // user-scope (%APPDATA%) entry as the survivor. Cost: two distinct apps
     // that share a name (e.g. two "Calculator"s) collapse to one.
     apps.sort_by_key(|a| a.name.to_lowercase());
@@ -104,72 +132,90 @@ fn add_system_tools(apps: &mut Vec<DiscoveredApp>) {
     }
 }
 
-/// Whether Windows finds this app of the Store.
-fn is_installed(aumid: &str) -> bool {
-    use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::SHParseDisplayName;
+/// Everything that Windows lists as an app. Those of the Store have no shortcut
+/// in the Start Menu.
+fn add_store_apps(apps: &mut Vec<DiscoveredApp>) {
+    let _com = ComGuard::new();
+    apps.extend(store_apps().into_iter().map(|(name, aumid)| DiscoveredApp {
+        id: format!("uwp:{aumid}"),
+        name,
+        // `launch_path` hands such an address to Explorer.
+        exec_path: PathBuf::from(format!("{APPS_FOLDER}{aumid}")),
+        icon_path: None,
+        app_type: AppType::Uwp,
+    }));
+}
 
-    let name = wide(format!("{APPS_FOLDER}{aumid}"));
-    let mut found = std::ptr::null_mut();
-    // SAFETY: The name is null-terminated, and the list written is freed once.
-    unsafe {
-        let result = SHParseDisplayName(
-            name.as_ptr(),
-            std::ptr::null_mut(),
-            &raw mut found,
-            0,
-            std::ptr::null_mut(),
-        );
-        CoTaskMemFree(found.cast_const().cast());
-        result >= 0
+/// Name and id of each.
+fn store_apps() -> Vec<(String, String)> {
+    let mut apps = Vec::new();
+    let Some(list) = apps_folder() else {
+        return apps;
+    };
+    loop {
+        let mut found = ptr::null_mut();
+        // SAFETY: `list` is an `IEnumShellItems`, which writes one item or none.
+        let result =
+            unsafe { list.method::<Next>(NEXT)(list.0, 1, &raw mut found, ptr::null_mut()) };
+        if result != S_OK || found.is_null() {
+            return apps;
+        }
+        let item = Object(found);
+        let id = shown_name(&item, SIGDN_PARENTRELATIVEPARSING);
+        // The others are shortcuts, which were found in their folders.
+        if let Some(id) = id.filter(|id| id.contains('!'))
+            && let Some(name) = shown_name(&item, SIGDN_NORMALDISPLAY)
+        {
+            apps.push((name, id));
+        }
     }
 }
 
-fn add_store_apps(apps: &mut Vec<DiscoveredApp>) {
-    let default_uwps = [
-        (
-            "Windows Terminal",
-            "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
-        ),
-        (
-            "Settings",
-            "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
-        ),
-        (
-            "Calculator",
-            "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
-        ),
-        ("Snipping Tool", "Microsoft.ScreenSketch_8wekyb3d8bbwe!App"),
-        (
-            "Microsoft Store",
-            "Microsoft.WindowsStore_8wekyb3d8bbwe!App",
-        ),
-        (
-            "Windows Photos",
-            "Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
-        ),
-        (
-            "Windows Camera",
-            "Microsoft.WindowsCamera_8wekyb3d8bbwe!App",
-        ),
-        (
-            "Clock & Alarms",
-            "Microsoft.WindowsAlarms_8wekyb3d8bbwe!App",
-        ),
-    ];
-
-    let _com = ComGuard::new();
-    for (name, aumid) in default_uwps {
-        if is_installed(aumid) {
-            apps.push(DiscoveredApp {
-                id: format!("uwp:{aumid}"),
-                name: name.to_string(),
-                // `launch_path` hands such an address to Explorer.
-                exec_path: PathBuf::from(format!("{APPS_FOLDER}{aumid}")),
-                icon_path: None,
-                app_type: AppType::Uwp,
-            });
+fn apps_folder() -> Option<Object> {
+    let path = wide(APPS_FOLDER.trim_end_matches('\\'));
+    let mut folder = ptr::null_mut();
+    let mut list = ptr::null_mut();
+    // SAFETY: The path is null-terminated, and each object is only used if the
+    // call that made it succeeded.
+    unsafe {
+        let result = SHCreateItemFromParsingName(
+            path.as_ptr(),
+            ptr::null_mut(),
+            &raw const IID_SHELL_ITEM,
+            &raw mut folder,
+        );
+        if result < 0 || folder.is_null() {
+            return None;
         }
+        let folder = Object(folder);
+        let bind = folder.method::<BindToHandler>(BIND_TO_HANDLER);
+        let result = bind(
+            folder.0,
+            ptr::null_mut(),
+            &raw const BHID_ENUM_ITEMS,
+            &raw const IID_ENUM_SHELL_ITEMS,
+            &raw mut list,
+        );
+        (result >= 0 && !list.is_null()).then(|| Object(list))
+    }
+}
+
+fn shown_name(item: &Object, kind: SIGDN) -> Option<String> {
+    let mut text = ptr::null_mut();
+    // SAFETY: `item` is an `IShellItem`. The text it writes is null-terminated
+    // and freed once, after it was copied.
+    unsafe {
+        let result = item.method::<GetDisplayName>(GET_DISPLAY_NAME)(item.0, kind, &raw mut text);
+        if result < 0 || text.is_null() {
+            return None;
+        }
+        let mut length = 0;
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        let name = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        CoTaskMemFree(text.cast_const().cast());
+        Some(name)
     }
 }
 
@@ -178,11 +224,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_installed_store_apps_are_found() {
+    fn finds_apps_of_the_store_with_their_names() {
         let _com = ComGuard::new();
+        let apps = store_apps();
         let settings =
             "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
-        assert!(is_installed(settings));
-        assert!(!is_installed("Lumos.NoSuchApp_8wekyb3d8bbwe!App"));
+        assert!(apps.iter().any(|(_, id)| id == settings), "{apps:?}");
+        assert!(apps.iter().all(|(name, id)| !name.is_empty() && name != id));
     }
 }

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use crate::plugins::builtin_manifest;
-use api::{ApiError, ApplicationsApi, Command, PluginManifest};
+use api::{ApiError, AppInfo, ApplicationsApi, Command, PluginManifest};
 
 #[must_use]
 pub fn manifest() -> PluginManifest {
@@ -23,6 +23,22 @@ impl ApplicationsPlugin {
     }
 }
 
+fn command(app: AppInfo) -> Command {
+    let kind = if app.subtitle == "System Action" {
+        "System"
+    } else {
+        "App"
+    };
+    Command {
+        id: app.id,
+        title: app.name,
+        kind: kind.to_string(),
+        icon: Some("app".to_string()),
+        action: app.exec_path,
+        ..Command::default()
+    }
+}
+
 impl api::CommandProvider for ApplicationsPlugin {
     fn id(&self) -> &'static str {
         "lumos.applications"
@@ -37,19 +53,21 @@ impl api::CommandProvider for ApplicationsPlugin {
             .search_apps(text, max_results)
             .unwrap_or_default()
             .into_iter()
-            .map(|app| Command {
-                id: app.id,
-                title: app.name,
-                kind: if app.subtitle == "System Action" {
-                    "System".to_string()
-                } else {
-                    "App".to_string()
-                },
-                icon: Some("app".to_string()),
-                action: app.exec_path,
-                ..Command::default()
-            })
+            .map(command)
             .collect()
+    }
+
+    fn listed_commands(&self) -> Vec<Command> {
+        let apps = self.runtime.list_apps().unwrap_or_default();
+        apps.into_iter().map(command).collect()
+    }
+
+    fn listed_command(&self, command_id: &str) -> Option<Command> {
+        self.runtime.app(command_id).map(command)
+    }
+
+    fn forget_use(&self, command_id: &str) {
+        self.runtime.forget_app_usage(command_id);
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {

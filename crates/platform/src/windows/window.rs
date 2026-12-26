@@ -4,10 +4,19 @@
 use super::icon_extractor::ComGuard;
 use crate::{Corners, PlatformError};
 use raw_window_handle::RawWindowHandle;
+use std::cell::RefCell;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SUBCLASSPROC, SetWindowSubclass,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::WM_APP;
+
+thread_local! {
+    /// Those that Lumos itself hid.
+    static HIDDEN: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+}
+
+const GIVE_FOCUS_BACK: u32 = WM_APP + 2;
 
 type Callback = Box<dyn Fn() + Send + Sync>;
 
@@ -141,11 +150,17 @@ fn set_cloaked(hwnd: HWND, cloaked: bool) -> Result<(), PlatformError> {
             "DWMWA_CLOAK failed: {result:#x}"
         )));
     }
+    super::glass::follow();
     Ok(())
+}
+
+fn is_hidden(hwnd: HWND) -> bool {
+    HIDDEN.with_borrow(|hidden| hidden.contains(&hwnd))
 }
 
 /// Showing the window before its first paint flashes the bare backdrop.
 fn cloak_until_painted(hwnd: HWND) -> Result<(), PlatformError> {
+    HIDDEN.with_borrow_mut(|hidden| hidden.retain(|other| *other != hwnd));
     set_cloaked(hwnd, true)?;
     // SAFETY: Installs a stateless subclass procedure on a live HWND owned by this thread.
     if unsafe { SetWindowSubclass(hwnd, Some(subclass_proc_reveal), 202, 0) } == 0 {
@@ -406,6 +421,10 @@ pub fn replace_title_bar(handle: RawWindowHandle, height: u16, buttons: u16) {
 pub fn hide_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
     let hwnd = hwnd_from(handle)?;
+    HIDDEN.with_borrow_mut(|hidden| {
+        hidden.retain(|other| *other != hwnd);
+        hidden.push(hwnd);
+    });
     // SAFETY: Hide HWND.
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
@@ -444,7 +463,9 @@ unsafe extern "system" fn subclass_proc_tool_window(
     _ref_data: usize,
 ) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        GWL_EXSTYLE, IsIconic, PostMessageW, STYLESTRUCT, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        WINDOWPOS, WM_ACTIVATE, WM_NCDESTROY, WM_STYLECHANGING, WM_WINDOWPOSCHANGING,
+        WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     // SAFETY: Delegates to the next procedure with the arguments it was given.
@@ -453,6 +474,26 @@ unsafe extern "system" fn subclass_proc_tool_window(
         // SAFETY: For this message lparam points to a STYLESTRUCT to adjust.
         let styles = unsafe { &mut *(lparam as *mut STYLESTRUCT) };
         styles.styleNew = (styles.styleNew & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+    } else if msg == WM_WINDOWPOSCHANGING && lparam != 0 {
+        // After showing the desktop for a moment, Windows brings back what was
+        // in front before, even if that was closed meanwhile.
+        if is_hidden(hwnd) {
+            // SAFETY: For this message lparam points to a WINDOWPOS to adjust.
+            let change = unsafe { &mut *(lparam as *mut WINDOWPOS) };
+            if change.flags & SWP_SHOWWINDOW != 0 {
+                change.flags = (change.flags & !SWP_SHOWWINDOW) | SWP_NOACTIVATE;
+            }
+        }
+    } else if msg == WM_ACTIVATE && wparam & 0xFFFF != 0 && is_hidden(hwnd) {
+        // SAFETY: Posts a plain message, as nothing can be activated during this one.
+        unsafe { PostMessageW(hwnd, GIVE_FOCUS_BACK, 0, 0) };
+    } else if msg == GIVE_FOCUS_BACK && is_hidden(hwnd) {
+        let windows = super::open_windows::list().unwrap_or_default();
+        // SAFETY: Accepts any window handle.
+        let is_open = |id: u64| unsafe { IsIconic(id as HWND) } == 0;
+        if let Some(front) = windows.iter().find(|window| is_open(window.hwnd_id)) {
+            let _ = super::open_windows::activate(front.hwnd_id);
+        }
     } else if msg == WM_NCDESTROY {
         // SAFETY: Removes the subclass this procedure was installed with.
         unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc_tool_window), uid_subclass) };

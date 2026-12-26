@@ -4,11 +4,12 @@
 use crate::home_row::{self, Place as HomeRowPlace};
 use crate::hotkeys::{self, Hotkeys};
 use crate::icons;
-use crate::palette::{action, held_digit, lay_out, shown_action, split_at_match};
+use crate::palette::{action, held_digit, place_rows, shown_action, split_at_match};
+use crate::skin;
 use crate::theme;
 use crate::{
-    Action, ChoiceCard, Controls, Recording, ResultItem, Results, SettingKind, SettingRow,
-    SettingsWindow,
+    Action, ChoiceCard, Controls, LumosTheme, Recording, ResultItem, Results, SettingKind,
+    SettingRow, SettingsWindow,
 };
 use api::{
     CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
@@ -19,7 +20,7 @@ use platform::PlatformServices;
 use plugin_host::Permissions;
 use raw_window_handle::HasWindowHandle;
 use runtime::LumosRuntime;
-use runtime::theme::{DEFAULT_THEME, Rgba, Theme};
+use runtime::theme::{DEFAULT_THEME, Mode, Rgba, Theme};
 use serde_json::{Value, json};
 use slint::platform::Key;
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -75,7 +76,6 @@ enum Target {
     CheckForUpdates,
     OpenDataFolder,
     Themes,
-    Layouts,
     Mode,
     Motion,
     Progress,
@@ -204,6 +204,44 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         finish_window(&window);
     });
     Ok(())
+}
+
+/// Goes to a plugin in the open window, or to one of its commands.
+/// `records` waits for a shortcut of it.
+pub fn show_plugin(page: &str, command: Option<String>, records: bool) {
+    let only = command.map(Target::Command);
+    let shown = with_state(|state| {
+        state.go_to(page, only);
+        state.window.as_weak()
+    });
+    if let Some(window) = shown.filter(|_| records) {
+        // What takes the focus is only there once the window was drawn.
+        const DRAWN: Duration = Duration::from_millis(150);
+        slint::Timer::single_shot(DRAWN, move || {
+            if let Some(window) = window.upgrade() {
+                move_focus(&window, 1);
+                home_row::send(&window, Key::Return);
+            }
+        });
+    }
+}
+
+pub fn show_updates() {
+    with_state(|state| state.go_to(LUMOS, Some(Target::CheckForUpdates)));
+}
+
+/// Whether a command of a plugin can be opened from anywhere.
+pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
+    let mut commands = plugin.commands.iter();
+    let declared = commands.find(|declared| declared.id == command);
+    declared.is_none_or(has_shortcut)
+}
+
+fn has_shortcut(command: &CommandManifest) -> bool {
+    matches!(
+        command.mode,
+        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
+    )
 }
 
 /// What Windows has to know the window for, which is some time after it is shown.
@@ -387,9 +425,8 @@ fn connect_rows(window: &SettingsWindow) {
         });
     });
     window.on_key_pressed(|row, text| {
-        let (held, character) = held_keys();
-        let text = character.map_or(text, |character| character.to_string().into());
-        hotkeys::describe(&text, &held)
+        let (held, key) = held_keys();
+        hotkeys::describe(&text, key, &held)
             .and_then(|hotkey| with_state(|state| state.record_hotkey(index(row), hotkey)))
             .unwrap_or(false)
     });
@@ -408,7 +445,7 @@ fn connect_rows(window: &SettingsWindow) {
 use platform::windows::hotkey::held_keys;
 
 #[cfg(not(target_os = "windows"))]
-fn held_keys() -> (Vec<&'static str>, Option<char>) {
+fn held_keys() -> (Vec<&'static str>, Option<String>) {
     (Vec::new(), None)
 }
 
@@ -549,7 +586,9 @@ impl State {
             .collect();
         let listed: Vec<Place> = found.iter().map(|item| item.place.clone()).collect();
         let results = self.window.global::<Results>();
-        lay_out(&self.window.global(), &results, &mut shown);
+        let tokens = self.window.global::<LumosTheme>();
+        let (row_height, section_height) = (tokens.get_row_height(), tokens.get_section_height());
+        results.set_height(place_rows(&mut shown, row_height, section_height, 1));
         let is_same_list = listed == self.listed;
         self.listed = listed;
         if is_same_list {
@@ -621,6 +660,19 @@ impl State {
         self.show_items();
     }
 
+    fn go_to(&mut self, page: &str, only: Option<Target>) {
+        self.items.clear();
+        self.place = Place {
+            page: page.to_string(),
+            only,
+        };
+        self.error = None;
+        self.rows.set_vec(Vec::new());
+        self.listed.clear();
+        self.set_filter(Some(page.to_string()));
+        self.refresh();
+    }
+
     /// Goes back to all settings, at the plugin that was looked at.
     fn leave_filter(&mut self) {
         let Some(page) = self.filter.take() else {
@@ -660,6 +712,7 @@ impl State {
             return "Show Settings";
         }
         match self.rows.row_data(0) {
+            Some(row) if row.is_fixed => "",
             Some(row) if row.kind == SettingKind::Cards => "Next",
             Some(row) if row.is_alone && row.kind == SettingKind::Choice => "Next",
             Some(row) if row.is_alone && row.kind == SettingKind::Button => "Open",
@@ -729,8 +782,7 @@ impl State {
             Some(Target::SuperKey) => self.host.hotkeys.super_key_choice() != 0,
             Some(Target::SuperKeyTap) => self.host.hotkeys.super_key_tap() != 0,
             Some(Target::Themes) => self.look().theme.name != DEFAULT_THEME,
-            Some(Target::Layouts) => theme::has_own_layout(settings),
-            Some(Target::Mode) => theme::mode(settings) != 0,
+            Some(Target::Mode) => self.look().theme.only.is_none() && theme::mode(settings) != 0,
             Some(Target::Motion) => theme::motion(settings) != 0,
             Some(Target::Progress) => theme::progress(settings) != 0,
             Some(Target::Field(field)) => self
@@ -757,7 +809,6 @@ impl State {
                 return;
             }
             Some(Target::Themes) => theme::choose_theme(settings.as_ref(), DEFAULT_THEME),
-            Some(Target::Layouts) => theme::reset_layout(settings.as_ref()),
             Some(Target::Mode) => theme::choose_mode(settings.as_ref(), 0),
             Some(Target::Motion) => theme::choose_motion(settings.as_ref(), 0),
             Some(Target::Progress) => theme::choose_progress(settings.as_ref(), 0),
@@ -770,7 +821,22 @@ impl State {
     fn place_rows(&self) -> Vec<Row> {
         let plugin = self.plugin();
         match (&plugin, &self.place.only) {
-            (Some((manifest, settings)), None) => self.plugin_rows(manifest, settings),
+            (Some((manifest, settings)), None) => {
+                let mut rows = self.plugin_rows(manifest, settings);
+                let listed = self.host.core.borrow().listed_commands(&manifest.id);
+                // There can be hundreds, and each is in the list on the left.
+                let is_usual = |id: &str| {
+                    listed.iter().any(|command| command.id == id)
+                        && settings.is_command_enabled(id)
+                        && settings.alias(id).is_empty()
+                        && settings.hotkey(id).is_empty()
+                };
+                rows.retain(|row| match &row.target {
+                    Target::Command(id) => !is_usual(id),
+                    _ => true,
+                });
+                rows
+            }
             (Some((manifest, settings)), Some(Target::Command(id))) => {
                 self.command_rows(manifest, settings, id)
             }
@@ -1019,15 +1085,8 @@ impl State {
                 text: theme::color(palette.text),
                 accent: theme::color(look.accent_of(theme)),
                 edge: theme::edge(&palette.selection_edge),
-                ..ChoiceCard::default()
+                miniature: skin::miniature(&look.with(theme)),
             }
-        });
-        let layout_cards = theme::LAYOUTS.iter().map(|(layout, _, title)| ChoiceCard {
-            title: (*title).into(),
-            is_chosen: *layout == look.layout,
-            is_layout: true,
-            layout: theme::layout_kind(*layout),
-            ..ChoiceCard::default()
         });
         let cards = |target, title, description, cards: Vec<ChoiceCard>| {
             let mut row = Row::new(target, SettingKind::Cards, title, description);
@@ -1047,22 +1106,10 @@ impl State {
             cards(
                 Target::Themes,
                 "Theme",
-                "Colors, corners and fonts",
+                "How Lumos looks, and how it is arranged",
                 theme_cards.collect(),
             ),
-            cards(
-                Target::Layouts,
-                "Layout",
-                "How the launcher arranges results",
-                layout_cards.collect(),
-            ),
-            choice_row(
-                Target::Mode,
-                "Light or Dark",
-                "Which colors of the theme to use",
-                &theme::MODES,
-                theme::mode(settings),
-            ),
+            mode_row(&look.theme, settings),
             choice_row(
                 Target::Motion,
                 "Animations",
@@ -1089,11 +1136,6 @@ impl State {
                 let shown = self.rows.row_data(row);
                 if let Some(card) = shown.and_then(|row| row.cards.row_data(card)) {
                     theme::choose_theme(settings, &card.title);
-                }
-            }
-            Target::Layouts => {
-                if let Some((_, id, _)) = theme::LAYOUTS.get(card) {
-                    theme::choose_layout(settings, id);
                 }
             }
             _ => return,
@@ -1148,16 +1190,12 @@ impl State {
             rows.push(Row::heading("Commands"));
         }
         for command in commands {
-            let has_hotkey = matches!(
-                command.mode,
-                CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
-            );
             let description = command.description.as_deref().unwrap_or_default();
             rows.push(command_row(
                 &command.id,
                 &command.title,
                 description,
-                has_hotkey,
+                has_shortcut(command),
             ));
         }
 
@@ -1173,6 +1211,10 @@ impl State {
                 &command.action,
                 true,
             ));
+        }
+
+        for command in core.listed_commands(&manifest.id) {
+            rows.push(command_row(&command.id, &command.title, "", true));
         }
 
         let mut plugins = core.registry().plugins().iter();
@@ -1363,6 +1405,7 @@ impl State {
                 self.host.hotkeys.choose_super_key_tap(option);
                 return self.refresh();
             }
+            Target::Mode if self.look().theme.only.is_some() => return,
             Target::Mode => theme::choose_mode(settings, option),
             Target::Motion => theme::choose_motion(settings, option),
             Target::Progress => theme::choose_progress(settings, option),
@@ -1483,7 +1526,7 @@ impl State {
     fn record_hotkey(&mut self, row: usize, hotkey: Result<String, String>) -> bool {
         let owner = match self.target(row) {
             Target::Command(id) | Target::CommandHotkey(id) => {
-                Some(format!("{}/{id}", self.place.page))
+                Some(self.host.core.borrow().item_id(&self.place.page, &id))
             }
             _ => None,
         };
@@ -1666,6 +1709,25 @@ fn choice_row(
     row.value(choices[chosen].1)
 }
 
+fn mode_row(theme: &Theme, settings: &dyn SettingsApi) -> Row {
+    const TITLE: &str = "Light or Dark";
+    let Some(only) = theme.only else {
+        let description = "Which colors of the theme to use";
+        let chosen = theme::mode(settings);
+        return choice_row(Target::Mode, TITLE, description, &theme::MODES, chosen);
+    };
+    let (id, version) = match only {
+        Mode::Dark => ("dark", "a dark"),
+        Mode::Light => ("light", "a light"),
+    };
+    let chosen = theme::MODES.iter().position(|(known, _)| *known == id);
+    let description = format!("{} only has {version} version", theme.name);
+    let chosen = chosen.unwrap_or_default();
+    let mut row = choice_row(Target::Mode, TITLE, &description, &theme::MODES, chosen);
+    row.view.is_fixed = true;
+    row
+}
+
 /// What to say about updates, and what the button beside it does.
 fn update_words(state: UpdateState) -> (String, String) {
     let check = "Check for Updates".to_string();
@@ -1694,7 +1756,6 @@ fn own_icon(target: &Target) -> &'static str {
         Target::LaunchAtLogin => "play",
         Target::TrayIcon => "monitor",
         Target::Themes => "color",
-        Target::Layouts => "window",
         Target::Mode => "eye",
         Target::Motion => "video",
         Target::Progress => "clock",
