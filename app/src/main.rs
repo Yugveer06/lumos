@@ -180,6 +180,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clipboard_history: clipboard_history.clone(),
         settings: settings.clone(),
         updates: updates.clone(),
+        computer: Arc::new(runtime.computer()),
+        wake: Arc::new(|| {
+            let _ = slint::invoke_from_event_loop(plugins::tell_news);
+        }),
         plugins_folder: plugins::folder(),
         check_permissions: plugins::check_permissions,
     })));

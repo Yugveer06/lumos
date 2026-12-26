@@ -1,12 +1,15 @@
 //! Windows platform services implementation.
 
 pub mod app_indexer;
+mod audio;
 mod clipboard;
 mod desktop;
 pub mod hotkey;
 pub mod icon_extractor;
+mod keyboard;
 mod open_windows;
 mod secret;
+mod system;
 pub mod tray;
 pub mod vibrancy;
 pub mod window;
@@ -15,6 +18,7 @@ use crate::{
     ClipboardCapture, ClipboardData, Corners, DiscoveredApp, HotkeyHandle, KnownFolder,
     OpenWindowInfo, PlatformError, PlatformServices, SystemAppearance, WindowBackdrop,
 };
+use api::SystemAction;
 use raw_window_handle::RawWindowHandle;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt as _;
@@ -89,6 +93,14 @@ impl PlatformServices for WindowsPlatformServices {
 
     fn appearance(&self) -> SystemAppearance {
         desktop::appearance()
+    }
+
+    fn perform(&self, action: SystemAction) -> Result<String, PlatformError> {
+        system::perform(action)
+    }
+
+    fn recycle_bin(&self) -> (u64, u64) {
+        system::recycle_bin()
     }
 
     fn accepts_messages(&self) -> bool {

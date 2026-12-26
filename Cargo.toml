@@ -75,6 +75,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_Registry",
+    "Win32_System_Power",
+    "Win32_System_Shutdown",
     "Win32_Networking_WinHttp",
 ] }
 raw-window-handle = "0.6.2"

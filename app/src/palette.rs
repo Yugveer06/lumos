@@ -841,6 +841,7 @@ fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
     let title = match item.kind.as_str() {
         "Web" => "Search",
         "System" => "Run",
+        "Command" if core.activation(&item.id) == Activation::Run => "Run",
         "Update" => "Restart to Update",
         _ => "Open",
     };
@@ -943,9 +944,15 @@ impl Palette {
             return;
         }
         let offered = actions(&self.core.borrow(), &item);
-        let Some(action) = offered.into_iter().find(|action| action.id == id) else {
+        let Some(mut action) = offered.into_iter().find(|action| action.id == id) else {
             return;
         };
+        if action.id == "open" && current_page().is_none() {
+            action.confirm = self.core.borrow().confirmation(&item.id);
+            if action.confirm.is_some() {
+                action.title = item.title.to_string();
+            }
+        }
         if action.confirm.is_some() {
             progress::ask(&item.about, action);
             refresh_selected(window, &self.core);
@@ -1223,12 +1230,25 @@ impl Palette {
     ) {
         match result {
             Ok(AfterAction::Wait(run)) => self.begin(window, chosen, run),
+            Ok(AfterAction::Say(outcome)) => {
+                self.hide(window);
+                let (session, now) = (self.session(), Instant::now());
+                self.core
+                    .borrow()
+                    .jobs()
+                    .tell(chosen, outcome, session, now);
+                self.refresh_jobs(window);
+            }
             Ok(after) => self.finish(window, &after),
             Err(e) => {
                 eprintln!("{} was not opened: {e}", chosen.item.title);
                 self.core.borrow().forget_use(&chosen.item.id);
-                let reason = "It could not be opened. It may have been moved or deleted";
-                self.fail(window, chosen, reason);
+                let reason = if chosen.item.kind == "Command" {
+                    e.to_string()
+                } else {
+                    "It could not be opened. It may have been moved or deleted".to_string()
+                };
+                self.fail(window, chosen, &reason);
             }
         }
     }
@@ -1405,7 +1425,37 @@ impl Palette {
             .iter()
             .find(|key| key.id == id)
             .map_or_else(SharedString::default, |key| key.title);
-        self.activate(window, id, &title);
+        if !self.ask_first(window, id) {
+            self.activate(window, id, &title);
+        }
+    }
+
+    /// For a command that was not chosen from the results: shows it there with
+    /// the question to answer before it runs, if there is one.
+    pub fn ask_first(&self, window: &LauncherWindow, id: &str) -> bool {
+        let core = self.core.borrow();
+        let (Some(question), Some(command)) = (core.confirmation(id), core.root_command(id)) else {
+            return false;
+        };
+        drop(core);
+        if !self.is_visible.load(Ordering::SeqCst) {
+            self.show(window);
+        }
+        close_pages(window);
+        search_for(window, &self.core, &command.title);
+        let results = window.global::<Results>();
+        let row = results.get_items().iter().position(|item| item.id == id);
+        let Some(row) = row else {
+            return true;
+        };
+        results.set_selected(row as i32);
+        let action = PageAction {
+            confirm: Some(question),
+            ..action("open", &command.title, "Enter")
+        };
+        progress::ask(&about(None, &command), action);
+        refresh_selected(window, &self.core);
+        true
     }
 
     /// Another window has the focus now.

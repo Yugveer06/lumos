@@ -62,6 +62,8 @@ pub struct Job {
     was_seen: bool,
     said: Said,
     was_aside: bool,
+    /// Only said once, and not kept for later.
+    is_passing: bool,
     /// Came too late to happen by itself.
     held: Option<AfterAction>,
 }
@@ -161,6 +163,7 @@ impl Jobs {
             was_seen: false,
             said: Said::Nothing,
             was_aside: false,
+            is_passing: false,
             held: None,
         });
         self.jobs.last_mut().expect("one was added")
@@ -169,6 +172,16 @@ impl Jobs {
     pub fn begin(&mut self, chosen: Chosen, run: u64, session: Session, now: Instant) {
         let state = JobState::Running(Progress::default());
         self.add(chosen, state, session, now).run = Some(run);
+    }
+
+    /// Something that was done at once, but cannot be seen.
+    pub fn tell(&mut self, chosen: Chosen, outcome: Outcome, session: Session, now: Instant) {
+        let state = JobState::Ended(outcome);
+        self.add(chosen, state, session, now).is_passing = true;
+    }
+
+    pub(crate) fn palette_opened(&mut self) {
+        self.jobs.retain(|job| !job.is_passing);
     }
 
     /// Something that Lumos itself could not do.
@@ -505,6 +518,15 @@ mod tests {
         assert_eq!(shown(&mut jobs, 1.0).0, Some((true, false)));
         assert_eq!(shown(&mut jobs, 6.9).0, Some((true, false)));
         assert_eq!(shown(&mut jobs, 7.1).0, None);
+
+        let done = Outcome {
+            text: "Off".to_string(),
+            ..Outcome::default()
+        };
+        jobs.tell(chosen("m"), done, CLOSED, start);
+        assert_eq!(shown(&mut jobs, 1.0).0, Some((true, false)));
+        jobs.palette_opened();
+        assert!(jobs.of("m").is_none());
 
         jobs.begin(chosen("c"), 3, OPEN, start);
         jobs.hear("plugin", 3, said("Got it", false), OPEN, start);

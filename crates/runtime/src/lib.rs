@@ -11,8 +11,8 @@
 //! is acceptable; the api traits are `Send`-only for that reason.
 
 use api::{
-    ApiError, BrowserApi, ClipboardApi, ClipboardContent, ClipboardImage, FileInfo, FileSearchApi,
-    LauncherSystemApi, WindowInfo, WindowsApi,
+    ApiError, BrowserApi, ClipboardApi, ClipboardContent, ClipboardImage, ComputerApi, FileInfo,
+    FileSearchApi, LauncherSystemApi, SystemAction, WindowInfo, WindowsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
 pub use config::{SettingsFile, theme};
@@ -216,6 +216,10 @@ impl LumosRuntime {
     /// integration) do not go through the API traits. The app uses
     /// this accessor instead of constructing a second platform instance, so
     /// all OS access flows through the one runtime-owned instance.
+    pub fn computer(&self) -> Computer {
+        Computer(self.platform.clone())
+    }
+
     pub fn platform_services(&self) -> &Arc<dyn PlatformServices> {
         &self.platform
     }
@@ -399,6 +403,21 @@ impl WindowsApi for LumosRuntime {
         self.platform
             .activate_window(id)
             .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+/// What the computer itself can do, for any thread.
+pub struct Computer(Arc<dyn PlatformServices>);
+
+impl ComputerApi for Computer {
+    fn perform(&self, action: SystemAction) -> Result<String, ApiError> {
+        self.0
+            .perform(action)
+            .map_err(|e| ApiError::Plugin(e.to_string()))
+    }
+
+    fn recycle_bin(&self) -> (u64, u64) {
+        self.0.recycle_bin()
     }
 }
 

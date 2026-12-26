@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
-    RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
@@ -34,7 +34,7 @@ fn login_command() -> Result<Vec<u16>, PlatformError> {
     Ok(wide(command))
 }
 
-fn number(key: &str, value: &str) -> Option<u32> {
+pub(super) fn number(key: &str, value: &str) -> Option<u32> {
     let mut stored = 0u32;
     let mut size = size_of_val(&stored) as u32;
     // SAFETY: The size passed matches the buffer.
@@ -50,6 +50,25 @@ fn number(key: &str, value: &str) -> Option<u32> {
         )
     };
     (status == ERROR_SUCCESS).then_some(stored)
+}
+
+pub(super) fn set_number(key: &str, name: &str, value: u32) -> Result<(), PlatformError> {
+    // SAFETY: Null-terminated names, and the size of the value.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            REG_DWORD,
+            (&raw const value).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    if status == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(PlatformError::Refused("Windows refused the change".into()))
+    }
 }
 
 pub fn appearance() -> SystemAppearance {

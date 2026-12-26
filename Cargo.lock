@@ -2700,6 +2700,7 @@ dependencies = [
 name = "lumos-platform"
 version = "0.3.0"
 dependencies = [
+ "lumos-api",
  "png",
  "raw-window-handle",
  "thiserror 2.0.20",

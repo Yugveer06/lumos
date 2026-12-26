@@ -172,7 +172,7 @@ fn open(palette: &Palette, window: &LauncherWindow, item_id: Option<&str>) {
         return;
     }
     if let Some((id, Activation::Run)) = &activation {
-        if palette.run_host_command(window, id) {
+        if palette.run_host_command(window, id) || palette.ask_first(window, id) {
             return;
         }
         let ran = palette.core.borrow().execute_item(id);

@@ -5,9 +5,9 @@
 
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
-    CommandMode, CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem,
-    PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi,
-    UpdatesApi, WindowsApi,
+    CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, ItemDetail,
+    MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi,
+    StorageApi, UpdatesApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -120,6 +120,9 @@ pub struct HostServices {
     pub clipboard_history: Arc<ClipboardHistory>,
     pub settings: Arc<dyn SettingsApi>,
     pub updates: Rc<dyn UpdatesApi>,
+    pub computer: Arc<dyn ComputerApi>,
+    /// Makes the host call [`LauncherCore::follow_jobs`], from any thread.
+    pub wake: Arc<dyn Fn() + Send + Sync>,
     pub plugins_folder: PathBuf,
     pub check_permissions: CheckPermissions,
 }
@@ -153,6 +156,8 @@ impl LauncherCore {
             clipboard_history,
             settings,
             updates,
+            computer,
+            wake,
             plugins_folder,
             check_permissions,
         } = services;
@@ -213,6 +218,11 @@ impl LauncherCore {
         registry.register(
             plugins::windows::manifest(),
             Box::new(plugins::windows::WindowsPlugin::new(windows)),
+        );
+
+        registry.register(
+            plugins::computer::manifest(),
+            Box::new(plugins::computer::ComputerPlugin::new(computer, wake)),
         );
 
         registry.register(
@@ -289,6 +299,7 @@ impl LauncherCore {
     /// ready later waits for the next one: a new first row would take the
     /// Enter meant for another.
     pub fn begin_session(&self) {
+        self.jobs.borrow_mut().palette_opened();
         let update = plugins::system::offer(self.updates.as_ref());
         self.update.replace(update.map(|update| Command {
             section: Some("Update".to_string()),
@@ -838,6 +849,12 @@ impl LauncherCore {
             .map(|plugin| plugin.provider.as_ref())
     }
 
+    /// The question to answer before a command of the root search runs.
+    #[must_use]
+    pub fn confirmation(&self, id: &str) -> Option<String> {
+        self.plugin(self.plugin_of(id)?)?.provider.confirmation(id)
+    }
+
     pub fn execute_item(&self, id: &str) -> Result<AfterAction, CoreError> {
         // Some take any id for their own, such as that of a program.
         let owner = self.plugin_of(id);
@@ -1063,6 +1080,16 @@ mod tests {
         }
     }
 
+    struct NoComputer;
+    impl ComputerApi for NoComputer {
+        fn perform(&self, _action: api::SystemAction) -> Result<String, ApiError> {
+            Ok(String::new())
+        }
+        fn recycle_bin(&self) -> (u64, u64) {
+            (0, 0)
+        }
+    }
+
     fn services() -> HostServices {
         HostServices {
             applications: Rc::new(MockApps),
@@ -1075,6 +1102,8 @@ mod tests {
             clipboard_history: Arc::default(),
             settings: Arc::new(MemorySettings::default()),
             updates: Rc::new(FakeUpdates::default()),
+            computer: Arc::new(NoComputer),
+            wake: Arc::new(|| {}),
             plugins_folder: PathBuf::new(),
             check_permissions: |_| Ok(()),
         }

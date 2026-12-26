@@ -7,6 +7,7 @@ mod error;
 pub mod image;
 pub use error::PlatformError;
 
+use api::SystemAction;
 use raw_window_handle::RawWindowHandle;
 use std::path::{Path, PathBuf};
 
@@ -186,6 +187,15 @@ pub trait PlatformServices: Send + Sync {
     /// Windows a user would expect in Alt+Tab, front to back, without our own.
     fn list_open_windows(&self) -> Result<Vec<OpenWindowInfo>, PlatformError>;
     fn activate_window(&self, window_id: u64) -> Result<(), PlatformError>;
+
+    /// Returns what to tell the user; empty if it can be seen or heard anyway.
+    fn perform(&self, _action: SystemAction) -> Result<String, PlatformError> {
+        Err(PlatformError::Unsupported)
+    }
+    /// How many things the recycle bin holds, and their bytes.
+    fn recycle_bin(&self) -> (u64, u64) {
+        (0, 0)
+    }
 
     /// Whether something may appear on the screen that the user did not ask for.
     fn accepts_messages(&self) -> bool {

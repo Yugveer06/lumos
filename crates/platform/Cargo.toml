@@ -9,6 +9,7 @@ repository.workspace = true
 name = "platform"
 
 [dependencies]
+api.workspace = true
 windows-sys.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true

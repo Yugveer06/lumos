@@ -1,0 +1,143 @@
+[plugin]
+id = "lumos.computer"
+name = "Computer"
+description = "Power, sound, media and the recycle bin"
+author = "lumos"
+version = "1.0.0"
+icon = "power"
+
+[capabilities]
+required = []
+
+[[commands]]
+id = "lock-screen"
+title = "Lock Screen"
+description = "Lock the computer"
+mode = "NoView"
+icon = "lock"
+
+[[commands]]
+id = "sleep"
+title = "Sleep"
+description = "Put the computer to sleep"
+mode = "NoView"
+icon = "moon"
+
+[[commands]]
+id = "hibernate"
+title = "Hibernate"
+description = "Save everything and turn off"
+mode = "NoView"
+icon = "moon"
+
+[[commands]]
+id = "shut-down"
+title = "Shut Down"
+description = "Turn off the computer"
+mode = "NoView"
+icon = "power"
+
+[[commands]]
+id = "restart"
+title = "Restart"
+description = "Restart the computer"
+mode = "NoView"
+icon = "restart"
+
+[[commands]]
+id = "log-out"
+title = "Log Out"
+description = "Close all programs and log out"
+mode = "NoView"
+icon = "power"
+
+[[commands]]
+id = "turn-off-displays"
+title = "Turn Off Displays"
+description = "The computer keeps running"
+mode = "NoView"
+icon = "monitor"
+
+[[commands]]
+id = "toggle-mute"
+title = "Toggle Mute"
+description = "Turn the sound off or on"
+mode = "NoView"
+icon = "volume-off"
+
+[[commands]]
+id = "volume-up"
+title = "Volume Up"
+description = "Make the sound louder"
+mode = "NoView"
+icon = "volume"
+
+[[commands]]
+id = "volume-down"
+title = "Volume Down"
+description = "Make the sound quieter"
+mode = "NoView"
+icon = "volume"
+
+[[commands]]
+id = "toggle-microphone"
+title = "Toggle Microphone"
+description = "Mute the microphone or turn it on, for all programs"
+mode = "NoView"
+icon = "microphone"
+
+[[commands]]
+id = "play-pause"
+title = "Play or Pause"
+description = "Pause music or a video, or go on"
+mode = "NoView"
+icon = "play"
+
+[[commands]]
+id = "next-track"
+title = "Next Track"
+description = "Go to the next track"
+mode = "NoView"
+icon = "skip-forward"
+
+[[commands]]
+id = "previous-track"
+title = "Previous Track"
+description = "Go to the previous track"
+mode = "NoView"
+icon = "skip-back"
+
+[[commands]]
+id = "toggle-dark-mode"
+title = "Toggle Dark Mode"
+description = "Switch Windows between light and dark"
+mode = "NoView"
+icon = "moon"
+
+[[commands]]
+id = "show-desktop"
+title = "Show Desktop"
+description = "Hide all windows, or bring them back"
+mode = "NoView"
+icon = "monitor"
+
+[[commands]]
+id = "open-recycle-bin"
+title = "Open Recycle Bin"
+description = "See what was deleted"
+mode = "NoView"
+icon = "trash"
+
+[[commands]]
+id = "empty-recycle-bin"
+title = "Empty Recycle Bin"
+description = "Delete everything in it for good"
+mode = "NoView"
+icon = "trash"
+
+[[commands]]
+id = "toggle-hidden-files"
+title = "Toggle Hidden Files"
+description = "Show or hide hidden files in Explorer"
+mode = "NoView"
+icon = "eye"
