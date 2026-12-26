@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.5.0 - 2026-12-26
+
+- Added shortcuts that Windows keeps for itself, such as `Win+V`, which Lumos now takes over
+- Added the Windows key alone as the shortcut that opens Lumos
+- Added a super key: hold Caps Lock, Right Ctrl or Right Shift for shortcuts of your own
+- Fixed a long search pushing the filter out of the window, and its end being out of sight
+- Fixed Lumos opening without the focus when another program started it
+
 ## 0.4.2 - 2026-12-26
 
 - Added a menu to the tray icon
