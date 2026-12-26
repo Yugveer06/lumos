@@ -42,8 +42,15 @@ pub enum AfterAction {
 pub struct Outcome {
     pub text: String,
     pub is_failure: bool,
-    /// Name of what can be done now, which `run_next` does.
-    pub next: Option<String>,
+    pub next: Option<NextAction>,
+}
+
+/// What can be done after an action, which `run_next` does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NextAction {
+    pub title: String,
+    /// A question to answer before it runs.
+    pub confirm: Option<String>,
 }
 
 /// How far an action has come.

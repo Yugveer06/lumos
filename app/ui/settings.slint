@@ -970,7 +970,11 @@ export component SettingsWindow inherits Window {
                 are-filters-open: root.are-filters-open;
                 leaves-with-tab: true;
                 edited(text) => { root.search-changed(text); }
-                accepted => { root.accepted(); }
+                accepted => {
+                    if (Results.items.length > 0) {
+                        root.accepted();
+                    }
+                }
                 moved(delta, wraps) => { Results.move(delta, wraps); }
                 escaped => {
                     if (root.filter-name != "") {
@@ -982,7 +986,7 @@ export component SettingsWindow inherits Window {
                 backspace-on-empty => { root.filter-left(); }
                 mark-clicked => { root.filter-left(); }
                 filters-clicked => { root.filters-clicked(); }
-                control-key(text, shift) => { root.control-key(text, shift) }
+                control-key(text, shift) => { Results.items.length > 0 && root.control-key(text, shift) }
             }
 
             Line { }

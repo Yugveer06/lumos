@@ -66,10 +66,10 @@ impl ClipboardRecorder {
         let Some(source) = source else {
             return false;
         };
+        let program = format!("{source}.exe");
         self.settings.list("ignored_apps").iter().any(|app| {
             let app = app.trim();
-            let app = app.strip_suffix(".exe").unwrap_or(app);
-            app.eq_ignore_ascii_case(source)
+            app.eq_ignore_ascii_case(source) || app.eq_ignore_ascii_case(&program)
         })
     }
 }
@@ -490,9 +490,11 @@ mod tests {
         let count = || history.matching("", |_| true, usize::MAX).len();
         let set = |key: &str, value| store.set_value("lumos.clipboard", key, Some(value));
 
-        set("ignored_apps", json!(["keepass.exe"]));
-        copy("secret", "KeePass");
-        assert_eq!(count(), 0);
+        for ignored in ["keepass.exe", "KeePass.EXE", " KEEPASS "] {
+            set("ignored_apps", json!([ignored]));
+            copy("secret", "KeePass");
+            assert_eq!(count(), 0, "{ignored}");
+        }
         copy("note", "KeePassHelper");
         assert_eq!(count(), 1);
 

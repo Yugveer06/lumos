@@ -2,8 +2,8 @@
 #![cfg(windows)]
 
 use api::{
-    AfterAction, CommandManifest, CommandMode, CommandProvider, Outcome, PageFilter, PageStatus,
-    PluginManifest, PluginSource, Progress, RunNews,
+    AfterAction, CommandManifest, CommandMode, CommandProvider, NextAction, Outcome, PageFilter,
+    PageStatus, PluginManifest, PluginSource, Progress, RunNews,
 };
 use plugin_host::{HostActions, ScriptPlugin};
 use serde_json::{Map, json};
@@ -396,6 +396,22 @@ fn a_filter_ignores_case_in_every_alphabet() {
 }
 
 #[test]
+fn a_search_can_report_progress() {
+    let bench = Bench::new(
+        r#"
+        return { search = function(query)
+            lumos.progress("Looking")
+            if query == "bad" then error("no luck") end
+            return { { title = query } }
+        end }
+        "#,
+        &[],
+    );
+    assert_eq!(bench.search("a").unwrap(), ["a"]);
+    assert!(bench.search("bad").unwrap_err().contains("no luck"));
+}
+
+#[test]
 fn runs_report_their_own_progress_and_what_comes_next() {
     let bench = Bench::new(
         r#"
@@ -410,7 +426,7 @@ fn runs_report_their_own_progress_and_what_comes_next() {
                                 lumos.progress("Getting\nmore", 7)
                                 return {
                                     done = "Got it",
-                                    action = { title = "Again", run = function() return { copy = "again" } end },
+                                    action = { title = "Again", confirm = "Sure?", run = function() return { copy = "again" } end },
                                 }
                             end },
                             { run = function()
@@ -448,18 +464,21 @@ fn runs_report_their_own_progress_and_what_comes_next() {
         let text = text.to_string();
         RunNews::Progress(Progress { text, part })
     };
-    let said = |text: &str, is_failure, next: &str| {
+    let said = |text: &str, is_failure, next: &str, confirm: Option<&str>| {
         RunNews::Ended(AfterAction::Say(Outcome {
             text: text.to_string(),
             is_failure,
-            next: Some(next.to_string()),
+            next: Some(NextAction {
+                title: next.to_string(),
+                confirm: confirm.map(String::from),
+            }),
         }))
     };
     let expected = [
         (get, progress("Getting", Some(1.0))),
-        (get, said("Got it", false, "Again")),
+        (get, said("Got it", false, "Again", Some("Sure?"))),
         (fail, progress("Trying", None)),
-        (fail, said("main.luau:19: no luck", true, "Try Again")),
+        (fail, said("main.luau:19: no luck", true, "Try Again", None)),
     ];
     assert_eq!(news, expected);
 

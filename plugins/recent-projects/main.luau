@@ -226,6 +226,7 @@ end
 
 local function item(project, installed, isPinned: boolean)
 	return {
+		id = project.key,
 		title = project.title,
 		subtitle = project.subtitle,
 		kind = if project.host then "Remote" elseif project.workspace then "Workspace" else "Project",

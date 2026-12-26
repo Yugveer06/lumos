@@ -42,6 +42,19 @@ pub fn ask(about: &str, action: PageAction) {
     QUESTION.set(Some(Question { about, action }));
 }
 
+/// What a job offers next, if that has a question to answer first.
+pub fn next_question(job: &Job) -> Option<PageAction> {
+    let JobState::Ended(outcome) = &job.state else {
+        return None;
+    };
+    let next = outcome.next.as_ref()?;
+    next.confirm.as_ref()?;
+    Some(PageAction {
+        confirm: next.confirm.clone(),
+        ..action(NEXT, &next.title, "")
+    })
+}
+
 /// The action that the open question is about, which is closed with it.
 pub fn take_question() -> Option<PageAction> {
     QUESTION.take().map(|question| question.action)
@@ -105,7 +118,7 @@ fn with_job(mut actions: Vec<PageAction>, job: &Job) -> Vec<PageAction> {
     let (id, title) = match &job.state {
         JobState::Running(_) => (RUNNING, job.words()),
         JobState::Ended(outcome) => match (&outcome.next, chosen) {
-            (Some(next), _) => (NEXT, next.as_str()),
+            (Some(next), _) => (NEXT, next.title.as_str()),
             (None, Some(_)) if outcome.is_failure => (job.chosen.action_id.as_str(), "Try Again"),
             (None, _) if actions.is_empty() => (CLEAR, "Clear"),
             _ => return actions,
@@ -178,7 +191,7 @@ pub fn refresh(window: &LauncherWindow, core: &Core, is_visible: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{AfterAction, Command, Outcome, Progress, RunNews};
+    use api::{AfterAction, Command, NextAction, Outcome, Progress, RunNews};
     use launcher::{Chosen, Jobs};
     use std::time::Duration;
 
@@ -223,7 +236,10 @@ mod tests {
             RunNews::Ended(AfterAction::Say(Outcome {
                 text: "words".to_string(),
                 is_failure,
-                next: next.map(String::from),
+                next: next.map(|title| NextAction {
+                    title: title.to_string(),
+                    confirm: None,
+                }),
             }))
         };
         for (action_id, news, expected) in [
@@ -271,6 +287,33 @@ mod tests {
         let alone = |news| shown("0", news, Vec::new());
         assert_eq!(alone(ended(true, None)), ["job:clear Clear Enter"]);
         assert_eq!(alone(getting()), ["job:running Getting Enter"]);
+    }
+
+    #[test]
+    fn what_comes_next_can_ask_first() {
+        let question = |confirm: Option<&str>| {
+            let mut jobs = Jobs::default();
+            let chosen = Chosen {
+                about: "a".to_string(),
+                item: Command::default(),
+                plugin_id: "plugin".to_string(),
+                action_id: "0".to_string(),
+                action_title: "Get".to_string(),
+            };
+            let outcome = Outcome {
+                next: Some(NextAction {
+                    title: "Delete".to_string(),
+                    confirm: confirm.map(String::from),
+                }),
+                ..Outcome::default()
+            };
+            jobs.tell(chosen, outcome, session(true), Instant::now());
+            next_question(jobs.of("a").unwrap())
+        };
+        assert_eq!(question(None), None);
+        let asked = question(Some("Delete it?")).unwrap();
+        assert_eq!((asked.id.as_str(), asked.title.as_str()), (NEXT, "Delete"));
+        assert_eq!(asked.confirm.as_deref(), Some("Delete it?"));
     }
 
     #[test]
