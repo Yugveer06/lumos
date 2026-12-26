@@ -1,8 +1,10 @@
 //! Runs the script of one plugin.
 
-use crate::http::{WebRequest, WebResponse, encoded};
+use crate::http::{WebRequest, encoded};
 use crate::items::{Functions, read_items, read_outcome};
+use crate::outside::{Answer, Task};
 use crate::permissions::{Permissions, known_folders};
+use crate::speed::SpeedTest;
 use crate::sqlite;
 use mlua::{
     Error, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, SerializeOptions, Table, Thread,
@@ -30,11 +32,11 @@ const REMEMBERED_RUNS: usize = 32;
 /// More does not fit where it is shown.
 const MAX_PROGRESS_LETTERS: usize = 60;
 
-/// A script that waits for a website.
+/// A script that waits for something outside.
 pub struct Waiting {
     thread: Thread,
     function: Function,
-    pub request: WebRequest,
+    pub task: Task,
     pub call: Call,
 }
 
@@ -54,7 +56,7 @@ pub struct Engine {
     next: VecDeque<(u64, Function)>,
 }
 
-struct Prepared(WebRequest);
+struct Prepared(Task);
 impl UserData for Prepared {}
 
 impl Engine {
@@ -162,12 +164,7 @@ impl Engine {
         }
     }
 
-    pub fn answer(
-        &mut self,
-        id: u64,
-        waiting: Waiting,
-        answer: Result<WebResponse, String>,
-    ) -> Step {
+    pub fn answer(&mut self, id: u64, waiting: Waiting, answer: Result<Answer, String>) -> Step {
         let table = match self.answer_table(answer) {
             Ok(table) => table,
             Err(e) => return Step::Finished(Reply::Failed(readable(&e))),
@@ -181,10 +178,15 @@ impl Engine {
         self.resume(id, function, thread, call, Value::Table(table))
     }
 
-    fn answer_table(&self, answer: Result<WebResponse, String>) -> mlua::Result<Table> {
+    fn answer_table(&self, answer: Result<Answer, String>) -> mlua::Result<Table> {
         let table = self.lua.create_table()?;
         match answer {
-            Ok(response) => {
+            Ok(Answer::Numbers(numbers)) => {
+                for (name, value) in numbers {
+                    table.set(name, value)?;
+                }
+            }
+            Ok(Answer::Web(response)) => {
                 table.set("status", response.status)?;
                 table.set("text", self.lua.create_string(&response.body)?)?;
             }
@@ -207,15 +209,15 @@ impl Engine {
             Err(e) => return Step::Finished(self.failed(id, function, &call, readable(&e))),
         };
         if thread.status() == ThreadStatus::Resumable {
-            let request = result
+            let task = result
                 .as_userdata()
                 .and_then(|data| data.borrow::<Prepared>().ok())
                 .map(|prepared| prepared.0.clone());
-            return match request {
-                Some(request) => Step::Waits(Box::new(Waiting {
+            return match task {
+                Some(task) => Step::Waits(Box::new(Waiting {
                     thread,
                     function,
-                    request,
+                    task,
                     call,
                 })),
                 None => Step::Finished(Reply::Failed(
@@ -341,11 +343,17 @@ fn library(
     let prepare = lua.create_function(move |lua, options: Table| {
         let request = web_request(lua, &options)?;
         request.check(&allowed).map_err(Error::runtime)?;
-        Ok(Prepared(request))
+        Ok(Prepared(Task::Web(request)))
+    })?;
+    let allowed = permissions.clone();
+    let prepare_test = lua.create_function(move |_, options: Table| {
+        let test = speed_test(&options)?;
+        test.check(&allowed).map_err(Error::runtime)?;
+        Ok(Prepared(Task::Speed(test)))
     })?;
     lua.load(include_str!("prelude.luau"))
         .set_name("=lumos")
-        .call::<()>((api.clone(), prepare))?;
+        .call::<()>((api.clone(), prepare, prepare_test))?;
 
     let globals = lua.globals();
     globals.set("lumos", &api)?;
@@ -485,6 +493,26 @@ fn storage(lua: &Lua, file: PathBuf) -> mlua::Result<Table> {
         })?,
     )?;
     Ok(storage)
+}
+
+fn speed_test(options: &Table) -> mlua::Result<SpeedTest> {
+    let number = |key: &str, usual: f64, most: f64| -> mlua::Result<f64> {
+        let given: Option<f64> = options.get(key)?;
+        Ok(given.unwrap_or(usual).clamp(0.0, most))
+    };
+    let kind: String = options.get("kind")?;
+    let from = number("from", 0.0, 1.0)? as f32;
+    Ok(SpeedTest {
+        url: options
+            .get::<Option<String>>("url")?
+            .ok_or_else(|| Error::runtime("a speed test needs a url"))?,
+        kind: kind
+            .parse()
+            .map_err(|()| Error::runtime("kind must be ping, download or upload"))?,
+        connections: number("connections", 4.0, 8.0)?.max(1.0) as usize,
+        time: Duration::from_secs_f64(number("seconds", 8.0, 20.0)?.max(1.0)),
+        progress: from..(number("to", 1.0, 1.0)? as f32).max(from),
+    })
 }
 
 fn web_request(lua: &Lua, options: &Table) -> mlua::Result<WebRequest> {

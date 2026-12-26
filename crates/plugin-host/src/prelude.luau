@@ -1,5 +1,5 @@
 -- The part of the `lumos` library that is easier to write in the language itself.
-local lumos, prepare = ...
+local lumos, prepare, prepareTest = ...
 
 -- Hands a request to the host, which continues here once there is an answer.
 function lumos.fetch(options)
@@ -7,6 +7,15 @@ function lumos.fetch(options)
 		options = { url = options }
 	end
 	local answer = coroutine.yield(prepare(options))
+	if answer.error then
+		error(answer.error, 2)
+	end
+	return answer
+end
+
+-- Measures the connection to a website that has a page for it. Says itself how far it is.
+function lumos.measureSpeed(options)
+	local answer = coroutine.yield(prepareTest(options))
 	if answer.error then
 		error(answer.error, 2)
 	end

@@ -3,9 +3,11 @@
 mod engine;
 mod http;
 mod items;
+mod outside;
 mod permissions;
 mod plugin;
 mod process;
+mod speed;
 mod sqlite;
 mod worker;
 
