@@ -5,9 +5,9 @@
 
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
-    CommandMode, CommandProvider, FileSearchApi, Form, FormError, ItemDetail, MetadataItem,
-    PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi, StorageApi,
-    WindowsApi,
+    CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, ItemDetail,
+    MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi,
+    StorageApi, UpdatesApi, WindowsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -119,6 +119,10 @@ pub struct HostServices {
     pub exchange_rates: Arc<ExchangeRates>,
     pub clipboard_history: Arc<ClipboardHistory>,
     pub settings: Arc<dyn SettingsApi>,
+    pub updates: Rc<dyn UpdatesApi>,
+    pub computer: Arc<dyn ComputerApi>,
+    /// Makes the host call [`LauncherCore::follow_jobs`], from any thread.
+    pub wake: Arc<dyn Fn() + Send + Sync>,
     pub plugins_folder: PathBuf,
     pub check_permissions: CheckPermissions,
 }
@@ -134,6 +138,9 @@ pub struct LauncherCore {
     /// Pages that the root search is searching.
     addressed: RefCell<Vec<ListView>>,
     jobs: RefCell<Jobs>,
+    updates: Rc<dyn UpdatesApi>,
+    /// The result that installs an update, if one was ready when Lumos was opened.
+    update: RefCell<Option<Command>>,
 }
 
 impl LauncherCore {
@@ -148,6 +155,9 @@ impl LauncherCore {
             exchange_rates,
             clipboard_history,
             settings,
+            updates,
+            computer,
+            wake,
             plugins_folder,
             check_permissions,
         } = services;
@@ -211,8 +221,13 @@ impl LauncherCore {
         );
 
         registry.register(
+            plugins::computer::manifest(),
+            Box::new(plugins::computer::ComputerPlugin::new(computer, wake)),
+        );
+
+        registry.register(
             plugins::system::manifest(),
-            Box::new(plugins::system::SystemPlugin),
+            Box::new(plugins::system::SystemPlugin::new(updates.clone())),
         );
 
         registry.register(
@@ -234,10 +249,22 @@ impl LauncherCore {
             sources: RefCell::default(),
             addressed: RefCell::default(),
             jobs: RefCell::default(),
+            updates,
+            update: RefCell::default(),
         };
+        core.register_calculator(history, clipboard, exchange_rates);
+        core
+    }
+
+    fn register_calculator(
+        &mut self,
+        history: Arc<History>,
+        clipboard: Rc<dyn ClipboardApi>,
+        exchange_rates: Arc<ExchangeRates>,
+    ) {
         let calculator_manifest = plugins::calculator::manifest();
         let plugin_id = calculator_manifest.id.clone();
-        core.register_with_widget(
+        self.register_with_widget(
             calculator_manifest,
             Box::new(CalculatorPlugin::new(history.clone(), clipboard)),
             RegisteredWidget {
@@ -249,7 +276,6 @@ impl LauncherCore {
                 provider: Box::new(CalculatorWidget::new(history, exchange_rates)),
             },
         );
-        core
     }
 
     /// Access the underlying registry (for Settings window, diagnostics, etc.).
@@ -269,6 +295,18 @@ impl LauncherCore {
         self.registry.replace_installed(plugins);
     }
 
+    /// Call before showing the results of a new session. An update that gets
+    /// ready later waits for the next one: a new first row would take the
+    /// Enter meant for another.
+    pub fn begin_session(&self) {
+        self.jobs.borrow_mut().palette_opened();
+        let update = plugins::system::offer(self.updates.as_ref());
+        self.update.replace(update.map(|update| Command {
+            section: Some("Update".to_string()),
+            ..update
+        }));
+    }
+
     pub fn jobs(&self) -> RefMut<'_, Jobs> {
         self.jobs.borrow_mut()
     }
@@ -281,6 +319,10 @@ impl LauncherCore {
         let mut found = self.find(scope, text, max_results);
         if text.trim().is_empty() && scope == Scope::All {
             found = self.happening_before(self.recent_before(found));
+            if let Some(update) = self.update.borrow().clone() {
+                in_sections(&mut found);
+                found.insert(0, update);
+            }
             found.truncate(max_results);
         }
         let addressed = if scope == Scope::All {
@@ -311,10 +353,7 @@ impl LauncherCore {
             now.iter().any(|job| job.identity == about)
         };
         let mut others: Vec<Command> = others.into_iter().filter(|c| !is_listed(c)).collect();
-        for other in &mut others {
-            let section = other.section.take();
-            other.section = section.or_else(|| Some("Everything Else".to_string()));
-        }
+        in_sections(&mut others);
         in_section("Happening Now", now).chain(others).collect()
     }
 
@@ -810,8 +849,18 @@ impl LauncherCore {
             .map(|plugin| plugin.provider.as_ref())
     }
 
+    /// The question to answer before a command of the root search runs.
+    #[must_use]
+    pub fn confirmation(&self, id: &str) -> Option<String> {
+        self.plugin(self.plugin_of(id)?)?.provider.confirmation(id)
+    }
+
     pub fn execute_item(&self, id: &str) -> Result<AfterAction, CoreError> {
-        for plugin in self.registry.plugins() {
+        // Some take any id for their own, such as that of a program.
+        let owner = self.plugin_of(id);
+        let plugins = self.registry.plugins().iter();
+        let asked = plugins.filter(|plugin| owner.is_none_or(|owner| owner == plugin.manifest.id));
+        for plugin in asked {
             match plugin.provider.run(id) {
                 Ok(after) => return Ok(after),
                 Err(ApiError::ItemNotFound(_)) => {}
@@ -855,6 +904,14 @@ impl LauncherCore {
     #[must_use]
     pub fn widget_async(&self, query: &str) -> Option<api::WidgetDescriptor> {
         self.registry.evaluate_widget_async(query)
+    }
+}
+
+/// Gives those without a section one, for when others get one above them.
+fn in_sections(commands: &mut [Command]) {
+    for command in commands {
+        let section = command.section.take();
+        command.section = section.or_else(|| Some("Everything Else".to_string()));
     }
 }
 
@@ -976,6 +1033,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage};
+    use api::UpdateState;
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -998,6 +1056,40 @@ mod tests {
         }
     }
 
+    struct FakeUpdates {
+        state: RefCell<UpdateState>,
+        did: RefCell<Vec<&'static str>>,
+    }
+    impl Default for FakeUpdates {
+        fn default() -> Self {
+            Self {
+                state: RefCell::new(UpdateState::Unknown),
+                did: RefCell::default(),
+            }
+        }
+    }
+    impl UpdatesApi for FakeUpdates {
+        fn state(&self) -> UpdateState {
+            self.state.borrow().clone()
+        }
+        fn check(&self) {
+            self.did.borrow_mut().push("check");
+        }
+        fn install(&self) {
+            self.did.borrow_mut().push("install");
+        }
+    }
+
+    struct NoComputer;
+    impl ComputerApi for NoComputer {
+        fn perform(&self, _action: api::SystemAction) -> Result<String, ApiError> {
+            Ok(String::new())
+        }
+        fn recycle_bin(&self) -> (u64, u64) {
+            (0, 0)
+        }
+    }
+
     fn services() -> HostServices {
         HostServices {
             applications: Rc::new(MockApps),
@@ -1009,6 +1101,9 @@ mod tests {
             exchange_rates: Arc::default(),
             clipboard_history: Arc::default(),
             settings: Arc::new(MemorySettings::default()),
+            updates: Rc::new(FakeUpdates::default()),
+            computer: Arc::new(NoComputer),
+            wake: Arc::new(|| {}),
             plugins_folder: PathBuf::new(),
             check_permissions: |_| Ok(()),
         }
@@ -1540,5 +1635,71 @@ mod tests {
         assert_eq!(core.query("only-apps", 1).len(), 1);
         // Over-requesting clamps to what the provider returns.
         assert_eq!(core.query("only-apps", 100).len(), 10);
+    }
+
+    #[test]
+    fn an_update_is_offered_first_but_never_slips_in() {
+        let updates = Rc::new(FakeUpdates::default());
+        let core = LauncherCore::new(HostServices {
+            updates: updates.clone(),
+            ..services()
+        });
+        core.begin_session();
+        let before = core.query("", 50);
+        updates.state.replace(UpdateState::Ready("9.0.0".into()));
+        assert_eq!(core.query("", 50), before);
+
+        core.begin_session();
+        let found = core.query("", 50);
+        assert_eq!(found[0].title, "Update to Lumos 9.0.0");
+        assert_eq!(titles(&found)[1..], titles(&before));
+        assert!(found[1..].iter().all(|it| it.section != found[0].section));
+        assert!(!titles(&core.query("switch", 50)).contains(&"Update to Lumos 9.0.0"));
+        assert_eq!(core.execute_item(&found[0].id).unwrap(), AfterAction::Close);
+        assert_eq!(*updates.did.borrow(), ["install"]);
+    }
+
+    #[test]
+    fn checking_for_updates_leads_to_the_next_step() {
+        let updates = Rc::new(FakeUpdates::default());
+        let core = LauncherCore::new(HostServices {
+            updates: updates.clone(),
+            ..services()
+        });
+        let item = core.root_command("lumos.system/check-for-updates").unwrap();
+        let session = Session {
+            number: 1,
+            is_open: true,
+        };
+        let AfterAction::Wait(run) = core.execute_item(&item.id).unwrap() else {
+            panic!("the check is no run");
+        };
+        let chosen = Chosen {
+            about: item.id.clone(),
+            plugin_id: "lumos.system".into(),
+            action_id: "open".into(),
+            action_title: "Check".into(),
+            item: item.clone(),
+        };
+        core.jobs().begin(chosen, run, session, Instant::now());
+        for (state, words) in [
+            (UpdateState::Checking, "Checking"),
+            (
+                UpdateState::Downloading("9.0.0".into(), 50),
+                "Downloading 9.0.0",
+            ),
+            (UpdateState::Failed("no luck".into()), "no luck"),
+        ] {
+            updates.state.replace(state);
+            assert!(core.follow_jobs(session).is_empty());
+            assert_eq!(core.jobs().of(&item.id).unwrap().words(), words);
+        }
+        assert_eq!(core.run_next(&item.id, session).unwrap(), AfterAction::Stay);
+        updates.state.replace(UpdateState::Ready("9.0.0".into()));
+        assert!(core.follow_jobs(session).is_empty());
+        assert_eq!(core.jobs().of(&item.id).unwrap().words(), "9.0.0 is ready");
+        let after = core.run_next(&item.id, session).unwrap();
+        assert_eq!(after, AfterAction::Close);
+        assert_eq!(*updates.did.borrow(), ["check", "check", "install"]);
     }
 }

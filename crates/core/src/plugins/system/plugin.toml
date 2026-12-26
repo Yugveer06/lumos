@@ -16,6 +16,13 @@ description = "Open the settings window"
 mode = "NoView"
 
 [[commands]]
+id = "check-for-updates"
+title = "Check for Updates"
+description = "Look for a newer version of Lumos and download it"
+mode = "NoView"
+icon = "download"
+
+[[commands]]
 id = "quit"
 title = "Quit Lumos"
 description = "Exit Lumos"

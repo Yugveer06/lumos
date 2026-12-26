@@ -1,7 +1,7 @@
 //! Reading, writing and watching the Windows clipboard.
 
 use super::open_windows::process_path;
-use super::wide;
+use super::{keyboard, wide};
 use crate::image::RgbaImage;
 use crate::{ClipboardCapture, ClipboardData, PlatformError};
 use std::ffi::{OsStr, OsString};
@@ -19,10 +19,7 @@ use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
-};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_V};
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
@@ -303,7 +300,7 @@ fn snapshot(clipboard: &OpenedClipboard) -> Vec<(u32, Vec<u8>)> {
 pub fn paste_into_active_app() {
     std::thread::spawn(|| {
         if wait_for_target() {
-            send_paste();
+            keyboard::press(&[VK_CONTROL, VK_V]);
         }
     });
 }
@@ -332,7 +329,7 @@ fn swap_and_paste(text: &str) -> Result<(), PlatformError> {
     drop(clipboard);
     // SAFETY: Plain query.
     let pasted = unsafe { GetClipboardSequenceNumber() };
-    send_paste();
+    keyboard::press(&[VK_CONTROL, VK_V]);
     std::thread::sleep(PASTE_TIME);
 
     let clipboard = OpenedClipboard::open()?;
@@ -363,37 +360,4 @@ fn wait_for_target() -> bool {
     }
     std::thread::sleep(Duration::from_millis(30));
     true
-}
-
-fn send_paste() {
-    const MODIFIERS: [u16; 5] = [VK_MENU, VK_SHIFT, VK_CONTROL, VK_LWIN, VK_RWIN];
-    // SAFETY: Plain query; the sign bit means the key is down.
-    let is_held = |key: &u16| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0;
-    // A shortcut's own keys would turn Ctrl+V into something else.
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while MODIFIERS.iter().any(is_held) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let key = |key: u16, flags: u32| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: key,
-                wScan: 0,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    };
-    let held = MODIFIERS.into_iter().filter(is_held);
-    let mut keys: Vec<INPUT> = held.map(|held| key(held, KEYEVENTF_KEYUP)).collect();
-    keys.extend([
-        key(VK_CONTROL, 0),
-        key(VK_V, 0),
-        key(VK_V, KEYEVENTF_KEYUP),
-        key(VK_CONTROL, KEYEVENTF_KEYUP),
-    ]);
-    // SAFETY: The array and element size match.
-    unsafe { SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32) };
 }

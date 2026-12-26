@@ -17,20 +17,6 @@ pub struct ReleaseInfo {
     pub checksum_url: Option<String>,
 }
 
-/// Current state of the update checker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UpdateState {
-    Idle,
-    UpdateAvailable(ReleaseInfo),
-    Downloading,
-    ReadyToInstall {
-        staged_dir: PathBuf,
-        new_version: String,
-    },
-    UpToDate,
-    Error(String),
-}
-
 /// Auto-update client manager.
 #[derive(Debug, Clone)]
 pub struct UpdateChecker {
@@ -90,6 +76,7 @@ impl UpdateChecker {
         &self,
         release: &ReleaseInfo,
         base_updates_dir: &Path,
+        on_progress: &mut dyn FnMut(u8),
     ) -> Result<PathBuf, UpdaterError> {
         let downloads_dir = base_updates_dir.join("downloads");
         let staged_install_dir = base_updates_dir.join("install");
@@ -127,7 +114,7 @@ impl UpdateChecker {
 
         if !archive_verified {
             let part_path = downloads_dir.join("update.zip.part");
-            let digest = download_to_file(&release.archive_url, &part_path)?;
+            let digest = download_to_file(&release.archive_url, &part_path, on_progress)?;
             let digest_hex = format!("{digest:x}");
             if digest_hex != expected_hash {
                 return Err(UpdaterError::ChecksumMismatch {
@@ -199,14 +186,15 @@ fn staged_ready(staged_install_dir: &Path, version: &Version, channel: Channel) 
         && staged_install_dir.join("auto-update-helper.exe").is_file()
 }
 
-/// Whether a complete update beyond the version `current` waits to be installed.
-pub fn has_newer_stage(staged_install_dir: &Path, current: &str) -> bool {
+/// Version of a complete update beyond `current` that waits to be installed.
+pub fn newer_stage(staged_install_dir: &Path, current: &str) -> Option<String> {
     let channel = Channel::for_version(current);
     let (Some(staged), Ok(current)) = (staged_version(staged_install_dir), Version::parse(current))
     else {
-        return false;
+        return None;
     };
-    staged > current && staged_ready(staged_install_dir, &staged, channel)
+    let is_ready = staged > current && staged_ready(staged_install_dir, &staged, channel);
+    is_ready.then(|| staged.to_string())
 }
 
 #[cfg(test)]
@@ -250,8 +238,8 @@ mod tests {
 
         fs::write(dir.join("auto-update-helper.exe"), b"").unwrap();
         assert!(staged_ready(&dir, &version, Channel::Stable));
-        assert!(has_newer_stage(&dir, "0.1.9"));
-        assert!(!has_newer_stage(&dir, "0.2.0"));
+        assert_eq!(newer_stage(&dir, "0.1.9").as_deref(), Some("0.2.0"));
+        assert_eq!(newer_stage(&dir, "0.2.0"), None);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -268,8 +256,8 @@ mod tests {
         ] {
             fs::write(dir.join(file), content).unwrap();
         }
-        assert!(!has_newer_stage(&dir, "1.0.0"));
-        assert!(has_newer_stage(&dir, "1.0.0-pre.1"));
+        assert_eq!(newer_stage(&dir, "1.0.0"), None);
+        assert!(newer_stage(&dir, "1.0.0-pre.1").is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 

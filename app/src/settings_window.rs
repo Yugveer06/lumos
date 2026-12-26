@@ -11,7 +11,7 @@ use crate::{
 };
 use api::{
     CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
-    SettingsFieldType,
+    SettingsFieldType, UpdateState, UpdatesApi,
 };
 use launcher::{LauncherCore, PluginSettings};
 use platform::PlatformServices;
@@ -46,6 +46,7 @@ pub struct Host {
     pub core: Rc<RefCell<LauncherCore>>,
     pub runtime: Rc<LumosRuntime>,
     pub settings: Arc<dyn SettingsApi>,
+    pub updates: Rc<dyn UpdatesApi>,
     pub hotkeys: Rc<Hotkeys>,
     pub set_tray_icon: Box<dyn Fn(bool)>,
     pub refresh_files: Box<dyn Fn()>,
@@ -148,7 +149,6 @@ struct State {
     rows: Rc<VecModel<SettingRow>>,
     /// Row index and message of the last rejected input.
     error: Option<(usize, String)>,
-    update_status: String,
 }
 
 thread_local! {
@@ -191,7 +191,6 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         targets: Vec::new(),
         rows,
         error: None,
-        update_status: String::new(),
     };
     state.set_filter(None);
     state.window.show()?;
@@ -1077,18 +1076,15 @@ impl State {
     }
 
     fn about_rows(&self) -> Vec<Row> {
+        let (status, button) = update_words(self.host.updates.state());
         vec![
             Row::new(
                 Target::CheckForUpdates,
                 SettingKind::Button,
                 "Updates",
-                &format!(
-                    "Version {}. {}",
-                    env!("CARGO_PKG_VERSION"),
-                    self.update_status
-                ),
+                &format!("You have {}. {status}", env!("CARGO_PKG_VERSION")),
             )
-            .value("Check for Updates"),
+            .value(button),
             Row::new(
                 Target::OpenDataFolder,
                 SettingKind::Button,
@@ -1477,16 +1473,10 @@ impl State {
 
     fn press(&mut self, row: usize) {
         match self.target(row) {
-            Target::CheckForUpdates => {
-                self.update_status = "Checking...".to_string();
-                self.refresh();
-                crate::check_for_updates(|status| {
-                    with_state(|state| {
-                        state.update_status = status;
-                        state.refresh();
-                    });
-                });
-            }
+            Target::CheckForUpdates => match self.host.updates.state() {
+                UpdateState::Ready(_) => self.host.updates.install(),
+                _ => self.host.updates.check(),
+            },
             Target::OpenThemesFolder => {
                 let opened = theme::prepare_folder().map_err(|e| e.to_string());
                 let opened = opened.and_then(|folder| {
@@ -1610,6 +1600,28 @@ fn value_of(view: &SettingRow) -> String {
             count => count.to_string(),
         },
         _ => String::new(),
+    }
+}
+
+/// What to say about updates, and what the button beside it does.
+fn update_words(state: UpdateState) -> (String, String) {
+    let check = "Check for Updates".to_string();
+    match state {
+        UpdateState::Unknown => (String::new(), check),
+        UpdateState::Checking => (
+            "Looking for a newer one".to_string(),
+            "Checking".to_string(),
+        ),
+        UpdateState::Downloading(version, percent) => (
+            format!("Version {version} is being downloaded"),
+            format!("Downloading {percent} %"),
+        ),
+        UpdateState::Ready(version) => (
+            format!("Version {version} is ready"),
+            "Restart to Update".to_string(),
+        ),
+        UpdateState::Current => ("This is the latest one".to_string(), check),
+        UpdateState::Failed(reason) => (reason, check),
     }
 }
 

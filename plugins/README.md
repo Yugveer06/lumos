@@ -153,12 +153,13 @@ appears, also while Lumos is closed, is up to Lumos and the theme of the user.
 
 Plugins, commands, items and filters use the same names; filters also take an emoji:
 
-`app`, `archive`, `arrow-down`, `arrow-left`, `arrow-right`, `arrow-up`, `audio`, `bell`,
-`calculator`, `camera`, `check`, `clipboard`, `clock`, `code`, `color`, `command`, `download`,
-`emoji`, `eye`, `file`, `file-search`, `folder`, `github`, `globe`, `heart`, `home`, `image`,
-`keyboard`, `link`, `lock`, `mail`, `map-pin`, `minus`, `monitor`, `package`, `pause`, `pdf`,
-`play`, `plus`, `puzzle`, `search`, `settings`, `sheet`, `slides`, `snippet`, `sort`, `star`,
-`terminal`, `text-file`, `trash`, `upload`, `video`, `web`, `wifi`, `window`, `x`, `zap`
+`app`, `archive`, `arrow-down`, `arrow-left`, `arrow-right`, `arrow-up`, `audio`, `bell`, `calculator`,
+`camera`, `check`, `clipboard`, `clock`, `code`, `color`, `command`, `download`, `emoji`, `eye`, `file`,
+`file-search`, `folder`, `github`, `globe`, `heart`, `home`, `image`, `keyboard`, `link`, `lock`,
+`mail`, `map-pin`, `microphone`, `minus`, `monitor`, `moon`, `package`, `pause`, `pdf`, `play`, `plus`,
+`power`, `puzzle`, `restart`, `search`, `settings`, `sheet`, `skip-back`, `skip-forward`, `slides`,
+`snippet`, `sort`, `star`, `terminal`, `text-file`, `trash`, `upload`, `video`, `volume`, `volume-off`,
+`web`, `wifi`, `window`, `x`, `zap`
 
 ### The `lumos` library
 

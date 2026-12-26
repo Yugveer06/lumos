@@ -1,0 +1,44 @@
+//! Pressing keys on behalf of the user.
+
+use std::time::{Duration, Instant};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+
+/// Presses the keys in this order and lets go of them in the opposite one.
+/// Waits until the user holds no modifier.
+pub fn press(keys: &[u16]) {
+    const MODIFIERS: [u16; 5] = [VK_MENU, VK_SHIFT, VK_CONTROL, VK_LWIN, VK_RWIN];
+    // SAFETY: Plain query; the sign bit means the key is down.
+    let is_held = |key: &u16| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0;
+    // A shortcut's own keys would turn Ctrl+V into something else.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while MODIFIERS.iter().any(is_held) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let key = |key: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let held = MODIFIERS.into_iter().filter(is_held);
+    let mut inputs: Vec<INPUT> = held.map(|held| key(held, KEYEVENTF_KEYUP)).collect();
+    inputs.extend(keys.iter().map(|code| key(*code, 0)));
+    inputs.extend(keys.iter().rev().map(|code| key(*code, KEYEVENTF_KEYUP)));
+    // SAFETY: The array and element size match.
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        )
+    };
+}

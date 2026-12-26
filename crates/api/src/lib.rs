@@ -135,6 +135,11 @@ pub trait CommandProvider {
         Err(ApiError::ItemNotFound(command_id.to_string()))
     }
 
+    /// The question to answer before a command runs that cannot be undone.
+    fn confirmation(&self, _command_id: &str) -> Option<String> {
+        None
+    }
+
     /// Runs a command chosen in the root search or by its shortcut.
     fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
         self.execute(command_id).map(|()| AfterAction::Close)
@@ -235,6 +240,63 @@ pub trait CommandProvider {
     fn execute_view_item(&self, _command_id: &str, item_id: &str) -> Result<(), ApiError> {
         self.execute(item_id)
     }
+}
+
+/// What is known about a newer version of Lumos.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UpdateState {
+    /// Nobody has looked yet.
+    Unknown,
+    Checking,
+    /// How many percent of this version have arrived.
+    Downloading(String, u8),
+    /// This version waits to be installed.
+    Ready(String),
+    /// There is no newer version.
+    Current,
+    Failed(String),
+}
+
+pub trait UpdatesApi {
+    fn state(&self) -> UpdateState;
+    /// Starts looking for a newer version, which is downloaded as well.
+    fn check(&self);
+    /// Quits, puts the version that is ready in place and starts it.
+    fn install(&self);
+}
+
+/// Something the computer itself does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemAction {
+    LockScreen,
+    Sleep,
+    Hibernate,
+    ShutDown,
+    Restart,
+    LogOut,
+    TurnOffDisplays,
+    ToggleMute,
+    VolumeUp,
+    VolumeDown,
+    /// From 0 to 100.
+    SetVolume(u8),
+    ToggleMicrophone,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    ToggleDarkMode,
+    ShowDesktop,
+    OpenRecycleBin,
+    /// Takes a while when there is much in it.
+    EmptyRecycleBin,
+    ToggleHiddenFiles,
+}
+
+pub trait ComputerApi: Send + Sync {
+    /// Returns what to tell the user; empty if it can be seen or heard anyway.
+    fn perform(&self, action: SystemAction) -> Result<String, ApiError>;
+    /// How many things the recycle bin holds, and their bytes.
+    fn recycle_bin(&self) -> (u64, u64);
 }
 
 /// Host-level system actions.

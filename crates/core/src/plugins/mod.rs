@@ -6,6 +6,7 @@ pub(crate) use manifest_file::{builtin_manifest, plugin_manifest_from_toml};
 pub mod applications;
 pub mod calculator;
 pub mod clipboard;
+pub mod computer;
 pub mod emoji;
 pub mod file_search;
 pub mod installed;
