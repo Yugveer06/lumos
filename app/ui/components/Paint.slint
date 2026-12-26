@@ -222,6 +222,8 @@ export component Frost inherits Rectangle {
     in property <float> strength: 1;
     border-radius: root.part.radius;
     drop-shadow-blur: -22px;
+    // What is up to 33px away shines into it, and has to be drawn again with it.
+    drop-shadow-spread: 55px;
     drop-shadow-color: black.with-alpha(root.strength);
 }
 
