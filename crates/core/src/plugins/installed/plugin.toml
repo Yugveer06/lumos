@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "puzzle"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "create"
 title = "Create Plugin"

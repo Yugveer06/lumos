@@ -129,10 +129,6 @@ fn move_with_retry(from: &Path, to: &Path) -> Result<(), String> {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 return Err(format!("{} is missing: {e}", from.display()));
             }
-            // EXDEV: source and destination are on different volumes (e.g.
-            // a staged update on D: swapped into C:). Waiting 2s per retry
-            // would waste the whole budget; fail fast so the caller's
-            // copy + delete fallback runs immediately.
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
                 return Err(format!(
                     "Failed to move {} -> {}: cross-device rename requires copy fallback: {e}",

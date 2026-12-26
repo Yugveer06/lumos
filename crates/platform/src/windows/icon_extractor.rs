@@ -260,7 +260,6 @@ unsafe fn read_lnk_target_from_interface(
 fn load_hicon_for_path(path: &Path, size: i32) -> Option<HICON> {
     let path_wide = wide(path);
 
-    // 1. Try PrivateExtractIconsW
     let mut extracted_hicon: HICON = std::ptr::null_mut();
     let mut icon_id = 0u32;
     // SAFETY: Extract an icon from executable or shortcut file path.
@@ -281,7 +280,6 @@ fn load_hicon_for_path(path: &Path, size: i32) -> Option<HICON> {
         return Some(extracted_hicon);
     }
 
-    // 2. Try ExtractIconExW
     let mut hicon_large: HICON = std::ptr::null_mut();
     // SAFETY: Fallback icon extraction via ExtractIconExW.
     let res_ex = unsafe {

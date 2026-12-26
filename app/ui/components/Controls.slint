@@ -1,7 +1,7 @@
 //! Small parts that every screen is made of.
 import { LumosTheme } from "../tokens.slint";
 import { Progress } from "Progress.slint";
-import { Skin, PartEnter, Painted, Touched, Tips, Tip, Lingering, Frost, Words } from "Paint.slint";
+import { Skin, PartEnter, Painted, Touched, Tips, Lingering, Frost, Words } from "Paint.slint";
 
 // Lets a scrolling page keep what has the focus in view.
 export global FocusKeeper {
@@ -168,7 +168,6 @@ export component Keys inherits HorizontalLayout {
 export component Hint inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;
-    // It goes on right now, and `part` says how far it is.
     in property <bool> is-running;
     in property <float> part;
     callback clicked();
@@ -258,8 +257,6 @@ export component TipView inherits Rectangle {
 // Floats above everything else, and appears gently.
 export component MenuSurface inherits Rectangle {
     in property <duration> appears-in: LumosTheme.calm;
-    // How far it still is from its place.
-    // Where it comes from, seen from itself.
     in property <bool> is-from-top;
     in property <bool> is-from-left;
     out property <float> scale: root.is-own && root.enters == PartEnter.grow ? 0.6 + 0.4 * root.come : 1;
@@ -308,7 +305,6 @@ export component Button inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;
     in property <bool> primary: false;
-    // It goes on right now, and `part` says how far it is.
     in property <bool> is-running;
     in property <float> part;
     callback clicked();

@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "web"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "google"
 title = "Google Search"
@@ -26,9 +23,6 @@ id = "duckduckgo"
 title = "DuckDuckGo"
 description = "Search with DuckDuckGo"
 mode = "WebSearch"
-
-[settings]
-has_reset = false
 
 [[settings.fields]]
 key = "default_fallback"

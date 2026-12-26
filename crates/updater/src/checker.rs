@@ -125,7 +125,6 @@ impl UpdateChecker {
             fs::rename(&part_path, &archive_path)?;
         }
 
-        // Stream-extract into the temporary directory first.
         if staging_tmp_dir.exists() {
             fs::remove_dir_all(&staging_tmp_dir)?;
         }
@@ -149,7 +148,6 @@ impl UpdateChecker {
             release.version.to_string(),
         )?;
 
-        // Drop the downloaded archive now that the update is staged.
         let _ = fs::remove_dir_all(&downloads_dir);
 
         Ok(staged_install_dir)

@@ -226,15 +226,12 @@ mod tests {
 
     #[test]
     fn test_icon_source_bare_strings() {
-        // Known icon name
         let source: IconSource = serde_json::from_str("\"package\"").unwrap();
         assert_eq!(source, IconSource::Builtin(Icon::Package));
 
-        // Future or unknown icon name falls back to Builtin(Unknown)
         let source_unknown: IconSource = serde_json::from_str("\"sparkles\"").unwrap();
         assert_eq!(source_unknown, IconSource::Builtin(Icon::Unknown));
 
-        // Relative file path
         let source_file: IconSource = serde_json::from_str("\"icons/app.png\"").unwrap();
         assert_eq!(source_file, IconSource::BundledFile("icons/app.png".into()));
 

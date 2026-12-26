@@ -1,11 +1,11 @@
 //! Draws the launcher the way a theme describes it. See `crates/config/src/skin.rs`.
 import { ScrollView } from "std-widgets.slint";
-import { LumosTheme, ProgressSign } from "../tokens.slint";
+import { LumosTheme } from "../tokens.slint";
 import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton } from "Results.slint";
-import { Icons, KindIcon, CheckIcon } from "Icons.slint";
+import { Icons, CheckIcon } from "Icons.slint";
 import { Progress, Drawing } from "Progress.slint";
 import { Keys } from "Controls.slint";
-import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Clock, Spring, Scroller, Touched, Frost, Tip, Painted, Words } from "Paint.slint";
+import { Skin, Part, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Spring, Scroller, Touched, Frost, Tip, Painted, Words } from "Paint.slint";
 
 // One part, for one result.
 export component PartView inherits Rectangle {

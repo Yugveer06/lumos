@@ -6,9 +6,6 @@ author = "lumos"
 version = "1.0.0"
 icon = "file-search"
 
-[capabilities]
-required = []
-
 [[commands]]
 id = "search-files"
 title = "Search Files"

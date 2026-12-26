@@ -1846,7 +1846,6 @@ mod tests {
         let core = core();
         assert!(core.query("only-apps", 0).is_empty());
         assert_eq!(core.query("only-apps", 1).len(), 1);
-        // Over-requesting clamps to what the provider returns.
         assert_eq!(core.query("only-apps", 100).len(), 10);
     }
 

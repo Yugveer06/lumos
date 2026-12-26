@@ -17,9 +17,6 @@ description = "Measure ping, download and upload, and look at earlier results"
 mode = "ListView"
 icon = "zap"
 
-[settings]
-has_reset = false
-
 [[settings.fields]]
 key = "light"
 label = "Use Less Data"

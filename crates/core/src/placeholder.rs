@@ -233,7 +233,6 @@ mod tests {
             PlaceholderResolver::resolve("https://google.com/search?q={Query}", &ctx),
             "https://google.com/search?q=rust ownership"
         );
-        // Case-insensitive token
         assert_eq!(
             PlaceholderResolver::resolve("https://google.com/search?q={query}", &ctx),
             "https://google.com/search?q=rust ownership"
@@ -246,12 +245,10 @@ mod tests {
             query: Some("val".into()),
             ..Default::default()
         };
-        // Escaped braces
         assert_eq!(
             PlaceholderResolver::resolve("{{escaped}} and {query}", &ctx),
             "{escaped} and val"
         );
-        // Unclosed brace before valid token
         assert_eq!(
             PlaceholderResolver::resolve("{ unclosed {query}", &ctx),
             "{ unclosed val"
