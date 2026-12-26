@@ -1,0 +1,340 @@
+//! Decides what a key press means when some keys have a meaning of their own.
+//! Knows nothing of Windows but its key codes.
+
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU,
+    VK_RSHIFT, VK_RWIN, VK_SHIFT,
+};
+
+/// Held longer, the super key was not meant as a tap.
+const TAP_MS: u32 = 350;
+/// Stands for nothing, but keeps Windows from opening Start after a shortcut.
+const NO_KEY: u16 = 0xE8;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    /// The key that stands for all others.
+    pub super_key: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chord {
+    pub modifiers: Modifiers,
+    pub key: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SuperKey {
+    pub key: u16,
+    /// Pressed when it was only tapped.
+    pub tap: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct KeyEvent {
+    pub key: u16,
+    pub is_down: bool,
+    /// In milliseconds, from any start; it may wrap around.
+    pub time: u32,
+    /// Of the real modifiers, before this event.
+    pub held: Modifiers,
+}
+
+/// A key to press or to let go of.
+pub type Stroke = (u16, bool);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Verdict {
+    /// Nobody else gets to see the event.
+    pub is_swallowed: bool,
+    /// Position of the chord that was pressed.
+    pub fires: Option<usize>,
+    /// In place of the event.
+    pub sends: Vec<Stroke>,
+}
+
+#[derive(Debug, Default)]
+pub struct Chords {
+    super_key: Option<SuperKey>,
+    chords: Vec<Chord>,
+    held: Option<HeldSuper>,
+    /// Keys whose press nobody saw, so nobody must see their release.
+    swallowed: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HeldSuper {
+    since: u32,
+    was_used: bool,
+    /// Other programs were told that all modifiers are down.
+    is_passed_on: bool,
+}
+
+const ALL: [u16; 4] = [VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN];
+
+fn is_modifier(key: u16) -> bool {
+    [
+        VK_CONTROL,
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_MENU,
+        VK_LMENU,
+        VK_RMENU,
+        VK_SHIFT,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_LWIN,
+        VK_RWIN,
+    ]
+    .contains(&key)
+}
+
+impl Chords {
+    pub fn new(super_key: Option<SuperKey>, chords: Vec<Chord>) -> Self {
+        Self {
+            super_key,
+            chords,
+            ..Self::default()
+        }
+    }
+
+    pub fn judge(&mut self, event: KeyEvent) -> Verdict {
+        match self.super_key {
+            Some(super_key) if super_key.key == event.key => self.judge_super(super_key, event),
+            _ if is_modifier(event.key) => Verdict::default(),
+            _ if event.is_down => self.judge_press(event),
+            _ => Verdict {
+                is_swallowed: self.forget_swallowed(event.key),
+                ..Verdict::default()
+            },
+        }
+    }
+
+    fn judge_super(&mut self, super_key: SuperKey, event: KeyEvent) -> Verdict {
+        let mut sends = Vec::new();
+        if event.is_down {
+            // Held keys repeat their press.
+            self.held.get_or_insert(HeldSuper {
+                since: event.time,
+                was_used: false,
+                is_passed_on: false,
+            });
+        } else if let Some(held) = self.held.take() {
+            if held.is_passed_on {
+                sends.extend(ALL.iter().rev().map(|key| (*key, false)));
+            }
+            let is_tap = !held.was_used && event.time.wrapping_sub(held.since) <= TAP_MS;
+            if let Some(tap) = super_key.tap.filter(|_| is_tap) {
+                sends.extend([(tap, true), (tap, false)]);
+            }
+        }
+        Verdict {
+            is_swallowed: true,
+            fires: None,
+            sends,
+        }
+    }
+
+    fn judge_press(&mut self, event: KeyEvent) -> Verdict {
+        if self.swallowed.contains(&event.key) {
+            return Verdict {
+                is_swallowed: true,
+                ..Verdict::default()
+            };
+        }
+        let pressed = Chord {
+            modifiers: match self.held {
+                // Those that are down were pressed on behalf of the super key.
+                Some(held) if held.is_passed_on => Modifiers {
+                    super_key: true,
+                    ..Modifiers::default()
+                },
+                held => Modifiers {
+                    super_key: held.is_some(),
+                    ..event.held
+                },
+            },
+            key: event.key,
+        };
+        let fires = self.chords.iter().position(|chord| *chord == pressed);
+        let mut sends = Vec::new();
+        if let Some(held) = &mut self.held {
+            held.was_used = true;
+            if fires.is_none() {
+                if !held.is_passed_on {
+                    held.is_passed_on = true;
+                    sends.extend(ALL.map(|key| (key, true)));
+                    // In this order, the modifiers would come too late for it.
+                    sends.push((event.key, true));
+                }
+                return Verdict {
+                    is_swallowed: !sends.is_empty(),
+                    fires,
+                    sends,
+                };
+            }
+        }
+        if fires.is_some() {
+            self.swallowed.push(event.key);
+            if event.held.win {
+                sends.extend([(NO_KEY, true), (NO_KEY, false)]);
+            }
+        }
+        Verdict {
+            is_swallowed: fires.is_some(),
+            fires,
+            sends,
+        }
+    }
+
+    fn forget_swallowed(&mut self, key: u16) -> bool {
+        let position = self.swallowed.iter().position(|other| *other == key);
+        position.map(|index| self.swallowed.remove(index)).is_some()
+    }
+
+    /// Windows did not tell of some releases, such as while the screen was
+    /// locked. Returns what other programs still believe to be down.
+    pub fn reset(&mut self) -> Vec<Stroke> {
+        self.swallowed.clear();
+        let held = self.held.take().filter(|held| held.is_passed_on);
+        held.map_or_else(Vec::new, |_| {
+            ALL.iter().rev().map(|key| (*key, false)).collect()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAPS: u16 = 0x14;
+    const ESCAPE: u16 = 0x1B;
+    const C: u16 = b'C' as u16;
+    const V: u16 = b'V' as u16;
+    const X: u16 = b'X' as u16;
+    const NONE: Modifiers = Modifiers {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        win: false,
+        super_key: false,
+    };
+    const WIN: Modifiers = Modifiers { win: true, ..NONE };
+
+    /// Super+C is the first chord, Win+V the second.
+    fn chords() -> Chords {
+        let super_key = SuperKey {
+            key: CAPS,
+            tap: Some(ESCAPE),
+        };
+        let with_super = Modifiers {
+            super_key: true,
+            ..NONE
+        };
+        let chord = |modifiers, key| Chord { modifiers, key };
+        Chords::new(Some(super_key), vec![chord(with_super, C), chord(WIN, V)])
+    }
+
+    fn press(chords: &mut Chords, key: u16, is_down: bool, time: u32, held: Modifiers) -> Verdict {
+        chords.judge(KeyEvent {
+            key,
+            is_down,
+            time,
+            held,
+        })
+    }
+
+    fn swallowed() -> Verdict {
+        Verdict {
+            is_swallowed: true,
+            ..Verdict::default()
+        }
+    }
+
+    #[test]
+    fn a_super_shortcut_fires_once_and_nobody_else_sees_it() {
+        let mut chords = chords();
+        assert_eq!(press(&mut chords, CAPS, true, 0, NONE), swallowed());
+        let fired = Verdict {
+            fires: Some(0),
+            ..swallowed()
+        };
+        assert_eq!(press(&mut chords, C, true, 50, NONE), fired);
+        assert_eq!(press(&mut chords, C, true, 80, NONE), swallowed());
+        assert_eq!(press(&mut chords, CAPS, false, 100, NONE), swallowed());
+        assert_eq!(press(&mut chords, C, false, 120, NONE), swallowed());
+        assert_eq!(press(&mut chords, C, true, 200, NONE), Verdict::default());
+        assert_eq!(press(&mut chords, C, false, 210, NONE), Verdict::default());
+    }
+
+    #[test]
+    fn a_tap_is_short_and_alone() {
+        let tapped = |held_for: u32, start: u32, other: bool| {
+            let mut chords = chords();
+            press(&mut chords, CAPS, true, start, NONE);
+            press(&mut chords, CAPS, true, start.wrapping_add(10), NONE);
+            if other {
+                press(&mut chords, C, true, start, NONE);
+            }
+            let end = start.wrapping_add(held_for);
+            press(&mut chords, CAPS, false, end, NONE).sends
+        };
+        let escape = [(ESCAPE, true), (ESCAPE, false)];
+        assert_eq!(tapped(100, 0, false), escape);
+        assert_eq!(tapped(100, u32::MAX - 20, false), escape);
+        assert_eq!(tapped(TAP_MS + 1, 0, false), []);
+        assert_eq!(tapped(100, 0, true), []);
+    }
+
+    #[test]
+    fn other_programs_get_all_modifiers_for_other_keys() {
+        let mut chords = chords();
+        press(&mut chords, CAPS, true, 0, NONE);
+        let first = press(&mut chords, X, true, 10, NONE);
+        let mut sent: Vec<Stroke> = ALL.iter().map(|key| (*key, true)).collect();
+        sent.push((X, true));
+        assert_eq!((first.is_swallowed, first.sends), (true, sent));
+        assert_eq!(press(&mut chords, X, false, 20, NONE), Verdict::default());
+        assert_eq!(press(&mut chords, X, true, 30, NONE), Verdict::default());
+        let all = Modifiers {
+            ctrl: true,
+            alt: true,
+            shift: true,
+            ..WIN
+        };
+        assert_eq!(press(&mut chords, C, true, 35, all).fires, Some(0));
+        let end = press(&mut chords, CAPS, false, 40, all);
+        let released: Vec<Stroke> = ALL.iter().rev().map(|key| (*key, false)).collect();
+        assert_eq!(end.sends, released);
+    }
+
+    #[test]
+    fn win_shortcuts_do_not_open_start() {
+        let mut chords = chords();
+        let fired = press(&mut chords, V, true, 0, WIN);
+        assert_eq!((fired.is_swallowed, fired.fires), (true, Some(1)));
+        assert_eq!(fired.sends, [(NO_KEY, true), (NO_KEY, false)]);
+        assert_eq!(press(&mut chords, V, false, 10, NONE), swallowed());
+        let with_ctrl = Modifiers { ctrl: true, ..WIN };
+        assert_eq!(press(&mut chords, V, true, 20, with_ctrl).fires, None);
+        assert_eq!(press(&mut chords, V, true, 30, NONE), Verdict::default());
+        assert_eq!(
+            press(&mut chords, VK_LWIN, true, 40, NONE),
+            Verdict::default()
+        );
+    }
+
+    #[test]
+    fn a_missed_release_leaves_nothing_behind() {
+        let mut chords = chords();
+        press(&mut chords, CAPS, true, 0, NONE);
+        press(&mut chords, X, true, 10, NONE);
+        assert_eq!(chords.reset().len(), ALL.len());
+        assert_eq!(press(&mut chords, C, true, 20, NONE), Verdict::default());
+        assert_eq!(chords.reset(), []);
+    }
+}

@@ -2,6 +2,7 @@
 
 pub mod app_indexer;
 mod audio;
+mod chords;
 mod clipboard;
 mod desktop;
 pub mod hotkey;
