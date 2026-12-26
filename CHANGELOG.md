@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.0 - 2026-12-26
+
+- Added updates as the first result once one is ready: Enter installs it and restarts Lumos ([#8](https://github.com/Yugveer06/lumos/pull/8))
+- Added a Check for Updates command, and a button in Settings that installs what was found ([#8](https://github.com/Yugveer06/lumos/pull/8))
+- Added system commands: lock, sleep, hibernate, shut down, restart, log out, displays off, sound, microphone, media, dark mode, Show Desktop, hidden files and the Recycle Bin ([#8](https://github.com/Yugveer06/lumos/pull/8))
+- Added `volume 40` to set the volume ([#8](https://github.com/Yugveer06/lumos/pull/8))
+- Fixed shortcuts for Lumos's own commands, such as Lumos Settings, that did nothing ([#8](https://github.com/Yugveer06/lumos/pull/8))
+
 ## 0.3.0 - 2026-12-26
 
 - Added progress for actions that take a while, with the result or the reason of a failure at the item, and Try Again
