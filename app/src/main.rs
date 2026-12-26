@@ -365,6 +365,7 @@ fn setup_backdrop_and_handlers(
 
         #[cfg(target_os = "windows")]
         {
+            platform::windows::hotkey::stop_raw_input();
             if let Err(e) = realize_hidden_window(&window, handle) {
                 eprintln!("Failed to prepare window: {e}");
             }

@@ -2,8 +2,10 @@
 
 pub mod app_indexer;
 mod audio;
+mod chords;
 mod clipboard;
 mod desktop;
+mod hook;
 pub mod hotkey;
 pub mod icon_extractor;
 mod keyboard;
@@ -15,14 +17,15 @@ pub mod vibrancy;
 pub mod window;
 
 use crate::{
-    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, HotkeyHandle, KnownFolder,
-    OpenWindowInfo, PlatformError, PlatformServices, SystemAppearance, WindowBackdrop,
+    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, HotkeyHandle, KnownFolder, OnRecorded,
+    OpenWindowInfo, PlatformError, PlatformServices, SuperKey, SystemAppearance, WindowBackdrop,
 };
 use api::SystemAction;
 use raw_window_handle::RawWindowHandle;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Where Windows keeps apps from the Store, by their id.
 const APPS_FOLDER: &str = "shell:AppsFolder\\";
@@ -80,7 +83,19 @@ impl PlatformServices for WindowsPlatformServices {
         hotkey: &str,
         callback: Box<dyn Fn() + Send + Sync + 'static>,
     ) -> Result<HotkeyHandle, PlatformError> {
-        hotkey::register_hotkey(hotkey, callback).map_err(PlatformError::HotkeyFailed)
+        hotkey::register(hotkey, callback.into()).map_err(PlatformError::HotkeyFailed)
+    }
+
+    fn record_hotkeys(&self, super_key: Option<SuperKey>, on_press: Option<OnRecorded>) {
+        let super_key = super_key.map(chords::SuperKey::from);
+        hook::record(on_press.map(|on_press| {
+            let on_chord = move |chord| on_press(hotkey::name(chord));
+            (super_key, Arc::new(on_chord) as Arc<_>)
+        }));
+    }
+
+    fn set_super_key(&self, super_key: Option<SuperKey>) {
+        hook::set_super_key(super_key.map(chords::SuperKey::from));
     }
 
     fn launch_path(&self, path: &Path) -> Result<(), PlatformError> {

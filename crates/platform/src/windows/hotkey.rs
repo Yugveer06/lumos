@@ -1,23 +1,93 @@
 //! Win32 Global Hotkey listener using `RegisterHotKey` & message loop thread.
 
-use crate::HotkeyHandle;
+use super::chords::{self, Chord, Modifiers};
+use super::hook;
+use crate::{HotkeyHandle, SuperKey, SuperKeyChoice, SuperKeyTap};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+    VK_BACK, VK_CAPITAL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F1, VK_F12, VK_LEFT, VK_LWIN,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RSHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, TranslateMessage, WM_HOTKEY,
+    DispatchMessageW, GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
+    TranslateMessage, WM_HOTKEY, WM_QUIT,
 };
 
 /// Unique per thread is enough, and every shortcut has its own.
 const HOTKEY_ID: i32 = 1;
 
-pub fn register_hotkey(
-    hotkey_str: &str,
-    callback: Box<dyn Fn() + Send + Sync + 'static>,
+/// A shortcut that works until this is dropped.
+#[derive(Debug)]
+pub(crate) enum Registration {
+    /// Windows tells this thread about it.
+    Thread(u32, Option<JoinHandle<()>>),
+    Hook(u64),
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        match self {
+            Self::Hook(id) => hook::remove(*id),
+            Self::Thread(thread_id, thread) => {
+                // SAFETY: Posts plain numbers; the thread lives until it gets this.
+                unsafe { PostThreadMessageW(*thread_id, WM_QUIT, 0, 0) };
+                if let Some(thread) = thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+    }
+}
+
+/// winit asks for the raw input of keyboards and mice, which nobody here reads.
+/// While a window of a program that did so has the focus, Windows does not tell
+/// the program's own keyboard hook about any key. Call once the event loop runs.
+pub fn stop_raw_input() {
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::{
+        HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_GENERIC_MOUSE, HID_USAGE_PAGE_GENERIC,
+    };
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
+    let devices =
+        [HID_USAGE_GENERIC_KEYBOARD, HID_USAGE_GENERIC_MOUSE].map(|usage| RAWINPUTDEVICE {
+            usUsagePage: HID_USAGE_PAGE_GENERIC,
+            usUsage: usage,
+            dwFlags: RIDEV_REMOVE,
+            hwndTarget: std::ptr::null_mut(),
+        });
+    let size = size_of::<RAWINPUTDEVICE>() as u32;
+    // SAFETY: The number of devices and their size match the array.
+    if unsafe { RegisterRawInputDevices(devices.as_ptr(), devices.len() as u32, size) } == 0 {
+        eprintln!("Shortcuts with the super key do not work while Lumos is open");
+    }
+}
+
+/// Leaves to Windows what it offers, and listens to all keys only for the rest.
+pub fn register(
+    hotkey: &str,
+    callback: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<HotkeyHandle, String> {
-    let (modifiers, vk) = parse_hotkey_string(hotkey_str)?;
-    let hotkey_name = hotkey_str.to_string();
+    let chord = parse(hotkey)?;
+    let is_own = chord.modifiers.has(Modifiers::SUPER) || chord.key == VK_LWIN;
+    if !is_own {
+        let registered = register_with_windows(hotkey, chord, callback.clone());
+        if registered.is_ok() || !chord.modifiers.has(Modifiers::WIN) {
+            return registered.map(HotkeyHandle::new);
+        }
+    }
+    let id = hook::add(chord, callback).ok_or_else(|| format!("{hotkey} is used already"))?;
+    Ok(HotkeyHandle::new(Registration::Hook(id)))
+}
+
+fn register_with_windows(
+    hotkey: &str,
+    chord: Chord,
+    callback: Arc<dyn Fn() + Send + Sync>,
+) -> Result<Registration, String> {
+    let hotkey_name = hotkey.to_string();
+    let (modifiers, vk) = (flags(chord.modifiers), u32::from(chord.key));
 
     let (tx, rx) = std::sync::mpsc::channel();
 
@@ -60,7 +130,7 @@ pub fn register_hotkey(
 
     rx.recv()
         .map_err(|_| "Hotkey registration thread terminated unexpectedly".to_string())?
-        .map(|thread_id| HotkeyHandle::new(thread_id, thread))
+        .map(|thread_id| Registration::Thread(thread_id, Some(thread)))
 }
 
 /// Keys held down as of the message being handled: the modifiers in the order
@@ -91,52 +161,157 @@ pub fn held_keys() -> (Vec<&'static str>, Option<char>) {
     )
 }
 
-fn parse_hotkey_string(s: &str) -> Result<(u32, u32), String> {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MOD_WIN, VK_BACK, VK_DELETE, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7,
-        VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_RETURN, VK_TAB,
-    };
+fn flags(modifiers: Modifiers) -> u32 {
+    [
+        (Modifiers::CTRL, MOD_CONTROL),
+        (Modifiers::ALT, MOD_ALT),
+        (Modifiers::SHIFT, MOD_SHIFT),
+        (Modifiers::WIN, MOD_WIN),
+    ]
+    .into_iter()
+    .filter(|(modifier, _)| modifiers.has(*modifier))
+    .fold(MOD_NOREPEAT, |flags, (_, flag)| flags | flag)
+}
 
-    let mut modifiers = 0u32;
-    let mut vk = 0u32;
-
-    for part in s.split('+') {
+/// `Win` on its own is the Windows key pressed alone.
+fn parse(hotkey: &str) -> Result<Chord, String> {
+    if hotkey.trim().eq_ignore_ascii_case("win") {
+        return Ok(Chord {
+            modifiers: Modifiers::NONE,
+            key: VK_LWIN,
+        });
+    }
+    let mut modifiers = Modifiers::NONE;
+    let mut key = None;
+    for part in hotkey.split('+') {
         let part = part.trim().to_uppercase();
-        match part.as_str() {
-            "ALT" => modifiers |= MOD_ALT,
-            "CTRL" | "CONTROL" => modifiers |= MOD_CONTROL,
-            "SHIFT" => modifiers |= MOD_SHIFT,
-            "WIN" | "SUPER" | "CMD" => modifiers |= MOD_WIN,
-            "SPACE" => vk = u32::from(VK_SPACE),
-            "TAB" => vk = u32::from(VK_TAB),
-            "ESC" | "ESCAPE" => vk = u32::from(VK_ESCAPE),
-            "ENTER" | "RETURN" => vk = u32::from(VK_RETURN),
-            "BACKSPACE" => vk = u32::from(VK_BACK),
-            "DELETE" => vk = u32::from(VK_DELETE),
-            "F1" => vk = u32::from(VK_F1),
-            "F2" => vk = u32::from(VK_F2),
-            "F3" => vk = u32::from(VK_F3),
-            "F4" => vk = u32::from(VK_F4),
-            "F5" => vk = u32::from(VK_F5),
-            "F6" => vk = u32::from(VK_F6),
-            "F7" => vk = u32::from(VK_F7),
-            "F8" => vk = u32::from(VK_F8),
-            "F9" => vk = u32::from(VK_F9),
-            "F10" => vk = u32::from(VK_F10),
-            "F11" => vk = u32::from(VK_F11),
-            "F12" => vk = u32::from(VK_F12),
-            other => match other.as_bytes() {
-                [key] if key.is_ascii_alphanumeric() => vk = u32::from(*key),
-                _ => return Err(format!("Unsupported hotkey key: {part}")),
+        let code = match part.as_str() {
+            "ALT" => {
+                modifiers = modifiers.with(Modifiers::ALT);
+                continue;
+            }
+            "CTRL" | "CONTROL" => {
+                modifiers = modifiers.with(Modifiers::CTRL);
+                continue;
+            }
+            "SHIFT" => {
+                modifiers = modifiers.with(Modifiers::SHIFT);
+                continue;
+            }
+            "WIN" => {
+                modifiers = modifiers.with(Modifiers::WIN);
+                continue;
+            }
+            "SUPER" => {
+                modifiers = modifiers.with(Modifiers::SUPER);
+                continue;
+            }
+            "SPACE" => VK_SPACE,
+            "TAB" => VK_TAB,
+            "ESC" | "ESCAPE" => VK_ESCAPE,
+            "ENTER" | "RETURN" => VK_RETURN,
+            "BACKSPACE" => VK_BACK,
+            "DELETE" => VK_DELETE,
+            "LEFT" => VK_LEFT,
+            "RIGHT" => VK_RIGHT,
+            "UP" => VK_UP,
+            "DOWN" => VK_DOWN,
+            other => character(other).ok_or_else(|| format!("{part} cannot be used"))?,
+        };
+        key = Some(code);
+    }
+    let key = key.ok_or("a shortcut needs a key besides its modifiers")?;
+    Ok(Chord { modifiers, key })
+}
+
+/// What [`parse`] reads as this chord, if there is a name for its key.
+pub(super) fn name(chord: Chord) -> Option<String> {
+    if chord.modifiers == Modifiers::NONE && chord.key == VK_LWIN {
+        return Some("Win".to_string());
+    }
+    let key = match chord.key {
+        VK_SPACE => "Space".to_string(),
+        VK_TAB => "Tab".to_string(),
+        VK_ESCAPE => "Esc".to_string(),
+        VK_RETURN => "Enter".to_string(),
+        VK_BACK => "Backspace".to_string(),
+        VK_DELETE => "Delete".to_string(),
+        VK_LEFT => "Left".to_string(),
+        VK_RIGHT => "Right".to_string(),
+        VK_UP => "Up".to_string(),
+        VK_DOWN => "Down".to_string(),
+        key @ VK_F1..=VK_F12 => format!("F{}", key - VK_F1 + 1),
+        key => {
+            let character = char::from(u8::try_from(key).ok()?);
+            let is_plain = character.is_ascii_uppercase() || character.is_ascii_digit();
+            is_plain.then(|| character.to_string())?
+        }
+    };
+    let names = [
+        (Modifiers::SUPER, "Super+"),
+        (Modifiers::CTRL, "Ctrl+"),
+        (Modifiers::ALT, "Alt+"),
+        (Modifiers::SHIFT, "Shift+"),
+        (Modifiers::WIN, "Win+"),
+    ];
+    let held = names
+        .into_iter()
+        .filter(|(modifier, _)| chord.modifiers.has(*modifier));
+    Some(held.map(|(_, name)| name).collect::<String>() + &key)
+}
+
+/// Codes of letters and digits equal their ASCII characters.
+fn character(name: &str) -> Option<u16> {
+    if let [key] = name.as_bytes() {
+        return key.is_ascii_alphanumeric().then(|| u16::from(*key));
+    }
+    let number: u16 = name.strip_prefix('F')?.parse().ok()?;
+    (1..=12).contains(&number).then(|| VK_F1 + number - 1)
+}
+
+impl From<SuperKey> for chords::SuperKey {
+    fn from(super_key: SuperKey) -> Self {
+        Self {
+            key: match super_key.key {
+                SuperKeyChoice::CapsLock => VK_CAPITAL,
+                SuperKeyChoice::RightCtrl => VK_RCONTROL,
+                SuperKeyChoice::RightShift => VK_RSHIFT,
+            },
+            tap: match super_key.tap {
+                SuperKeyTap::Nothing => None,
+                SuperKeyTap::Escape => Some(VK_ESCAPE),
+                SuperKeyTap::CapsLock => Some(VK_CAPITAL),
             },
         }
     }
+}
 
-    if vk == 0 {
-        return Err("No main key specified in hotkey string".to_string());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_shortcuts() {
+        let read = |text: &str| parse(text).map(|chord| (flags(chord.modifiers), chord.key));
+        let space = (MOD_NOREPEAT | MOD_ALT, VK_SPACE);
+        assert_eq!(read("Alt+Space"), Ok(space));
+        let f12 = (MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT | MOD_WIN, 0x7B);
+        assert_eq!(read("Ctrl+Shift+Win+F12"), Ok(f12));
+        let c = parse("Super+c").unwrap();
+        assert!(c.modifiers == Modifiers::SUPER);
+        assert_eq!(c.key, u16::from(b'C'));
+        assert_eq!(parse("Win").unwrap().key, VK_LWIN);
+        for text in [
+            "Win",
+            "Super+C",
+            "Ctrl+Alt+Shift+Win+F12",
+            "Alt+Space",
+            "Win+Left",
+        ] {
+            assert_eq!(name(parse(text).unwrap()).as_deref(), Some(text));
+        }
+        for text in ["Ctrl", "Ctrl+Alt", "Alt+F13", "Alt+F0", "Alt+ü", ""] {
+            assert!(parse(text).is_err(), "{text}");
+        }
     }
-
-    modifiers |= MOD_NOREPEAT;
-
-    Ok((modifiers, vk))
 }

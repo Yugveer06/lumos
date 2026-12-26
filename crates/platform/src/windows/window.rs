@@ -245,7 +245,7 @@ pub fn show_at_pointer(
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, HWND_TOPMOST, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+        GetCursorPos, HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos,
     };
     let hwnd = hwnd_from(handle)?;
     cloak_until_painted(hwnd)?;
@@ -269,8 +269,7 @@ pub fn show_at_pointer(
     if !is_placed {
         return Err(PlatformError::Win32Failed("SetWindowPos failed".into()));
     }
-    // SAFETY: Accepts any window handle.
-    unsafe { SetForegroundWindow(hwnd) };
+    take_focus(hwnd);
     Ok(())
 }
 
@@ -285,18 +284,32 @@ pub(super) fn accepts_messages() -> bool {
     result < 0 || [QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP].contains(&state)
 }
 
+/// Windows refuses the focus to a program that the user did not use last. A key
+/// from Lumos makes it the last one.
+fn take_focus(hwnd: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    // SAFETY: Accepts any window handle.
+    unsafe {
+        SetForegroundWindow(hwnd);
+        if GetForegroundWindow() != hwnd {
+            super::keyboard::press_nothing();
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
 /// Show the window, position it, and steal foreground focus.
 /// Uses `SW_SHOW` without `SW_RESTORE` to prevent Windows Shell taskbar button creation.
 pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOW, SetForegroundWindow, ShowWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOW, ShowWindow};
     let hwnd = hwnd_from(handle)?;
     center_window(handle)?;
     cloak_until_painted(hwnd)?;
-    // SAFETY: Show and steal foreground focus on active HWND.
+    // SAFETY: Accepts any window handle.
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
     }
+    take_focus(hwnd);
     remove_from_taskbar(hwnd);
     Ok(())
 }

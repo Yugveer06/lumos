@@ -7,7 +7,8 @@ use crate::icons;
 use crate::palette::{action, held_digit, lay_out, shown_action, split_at_match};
 use crate::theme;
 use crate::{
-    Action, ChoiceCard, Controls, ResultItem, Results, SettingKind, SettingRow, SettingsWindow,
+    Action, ChoiceCard, Controls, Recording, ResultItem, Results, SettingKind, SettingRow,
+    SettingsWindow,
 };
 use api::{
     CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
@@ -65,6 +66,8 @@ enum Target {
     PaletteHotkey,
     LaunchAtLogin,
     TrayIcon,
+    SuperKey,
+    SuperKeyTap,
     Field(SettingsField),
     Command(String),
     CommandHotkey(String),
@@ -252,7 +255,7 @@ fn connect_frame(window: &SettingsWindow) {
         // Dropped later: the window is still running this callback.
         let _ = slint::invoke_from_event_loop(|| {
             if let Some(state) = OPEN.take() {
-                state.host.hotkeys.set_paused(false);
+                state.host.hotkeys.stop_recording();
             }
         });
         CloseRequestResponse::HideWindow
@@ -372,9 +375,15 @@ fn connect_rows(window: &SettingsWindow) {
         with_state(|state| state.pick_folder(index(row)));
     });
     // Focus moves while the state is borrowed, so this one must wait.
-    window.on_recording(|active| {
+    window.on_recording(|row, active| {
         let _ = slint::invoke_from_event_loop(move || {
-            with_state(|state| state.host.hotkeys.set_paused(active));
+            with_state(|state| {
+                if active {
+                    state.record(index(row));
+                } else {
+                    state.host.hotkeys.stop_recording();
+                }
+            });
         });
     });
     window.on_key_pressed(|row, text| {
@@ -712,6 +721,8 @@ impl State {
         match &self.place.only {
             Some(Target::PaletteHotkey) => settings.value(GENERAL, "hotkey").is_some(),
             Some(Target::TrayIcon) => !shows_tray_icon(settings),
+            Some(Target::SuperKey) => self.host.hotkeys.super_key_choice() != 0,
+            Some(Target::SuperKeyTap) => self.host.hotkeys.super_key_tap() != 0,
             Some(Target::Themes) => self.look().theme.name != DEFAULT_THEME,
             Some(Target::Layouts) => theme::has_own_layout(settings),
             Some(Target::Mode) => theme::mode(settings) != 0,
@@ -732,6 +743,7 @@ impl State {
         match self.place.only.clone() {
             Some(Target::PaletteHotkey) => return self.store_hotkey(0, None),
             Some(Target::TrayIcon) => return self.toggle(0),
+            Some(Target::SuperKey | Target::SuperKeyTap) => return self.choose(0, 0),
             Some(Target::Field(field)) => {
                 if let Some((_, settings)) = self.plugin() {
                     settings.set(&field.key, field.default);
@@ -920,6 +932,20 @@ impl State {
                 "Works from anywhere. Click it, then press the new keys",
             )
             .value(shown_hotkey(&self.host.hotkeys.palette_hotkey())),
+            choice_row(
+                Target::SuperKey,
+                "Super Key",
+                "Held down, it makes every other key a shortcut of its own. Other programs get Ctrl + Alt + Shift + Win",
+                &hotkeys::SUPER_KEYS,
+                self.host.hotkeys.super_key_choice(),
+            ),
+            choice_row(
+                Target::SuperKeyTap,
+                "Super Key Pressed Alone",
+                "What it does when you let go of it without another key",
+                &hotkeys::SUPER_KEY_TAPS,
+                self.host.hotkeys.super_key_tap(),
+            ),
             Row::new(
                 Target::LaunchAtLogin,
                 SettingKind::Toggle,
@@ -1002,13 +1028,6 @@ impl State {
             row
         };
         let settings = self.host.settings.as_ref();
-        let choice = |target, title, description, choices: &[(&str, &str)], chosen: usize| {
-            let mut row = Row::new(target, SettingKind::Choice, title, description);
-            let names: Vec<String> = choices.iter().map(|(_, name)| name.to_string()).collect();
-            row.view.options = strings(&names);
-            row.view.option = chosen as i32;
-            row.value(choices[chosen].1)
-        };
         let mut own = Row::new(
             Target::OpenThemesFolder,
             SettingKind::Button,
@@ -1030,21 +1049,21 @@ impl State {
                 "How the launcher arranges results",
                 layout_cards.collect(),
             ),
-            choice(
+            choice_row(
                 Target::Mode,
                 "Light or Dark",
                 "Which colors of the theme to use",
                 &theme::MODES,
                 theme::mode(settings),
             ),
-            choice(
+            choice_row(
                 Target::Motion,
                 "Animations",
                 "Windows turns them off with Animation Effects in its Accessibility settings",
                 &theme::MOTIONS,
                 theme::motion(settings),
             ),
-            choice(
+            choice_row(
                 Target::Progress,
                 "Progress",
                 "What shows how far something is",
@@ -1329,6 +1348,14 @@ impl State {
             return;
         }
         match target {
+            Target::SuperKey => {
+                self.host.hotkeys.choose_super_key(option);
+                return self.refresh();
+            }
+            Target::SuperKeyTap => {
+                self.host.hotkeys.choose_super_key_tap(option);
+                return self.refresh();
+            }
             Target::Mode => theme::choose_mode(settings, option),
             Target::Motion => theme::choose_motion(settings, option),
             Target::Progress => theme::choose_progress(settings, option),
@@ -1431,6 +1458,21 @@ impl State {
         });
     }
 
+    /// The window itself hears of all shortcuts but some.
+    fn record(&self, row: usize) {
+        self.host.hotkeys.record(Box::new(move |hotkey| {
+            let hotkey = hotkey.ok_or_else(|| "This key cannot be used".to_string());
+            let _ = slint::invoke_from_event_loop(move || {
+                with_state(|state| {
+                    if state.record_hotkey(row, hotkey) {
+                        let recording = state.window.global::<Recording>();
+                        recording.set_taken(recording.get_taken() + 1);
+                    }
+                });
+            });
+        }));
+    }
+
     fn record_hotkey(&mut self, row: usize, hotkey: Result<String, String>) -> bool {
         let owner = match self.target(row) {
             Target::Command(id) | Target::CommandHotkey(id) => {
@@ -1466,7 +1508,7 @@ impl State {
             _ => return,
         }
         self.error = None;
-        self.host.hotkeys.set_paused(false);
+        self.host.hotkeys.stop_recording();
         self.host.hotkeys.reload();
         self.refresh();
     }
@@ -1603,6 +1645,20 @@ fn value_of(view: &SettingRow) -> String {
     }
 }
 
+fn choice_row(
+    target: Target,
+    title: &str,
+    description: &str,
+    choices: &[(&str, &str)],
+    chosen: usize,
+) -> Row {
+    let mut row = Row::new(target, SettingKind::Choice, title, description);
+    let names: Vec<String> = choices.iter().map(|(_, name)| name.to_string()).collect();
+    row.view.options = strings(&names);
+    row.view.option = chosen as i32;
+    row.value(choices[chosen].1)
+}
+
 /// What to say about updates, and what the button beside it does.
 fn update_words(state: UpdateState) -> (String, String) {
     let check = "Check for Updates".to_string();
@@ -1627,7 +1683,7 @@ fn update_words(state: UpdateState) -> (String, String) {
 
 fn own_icon(target: &Target) -> &'static str {
     match target {
-        Target::PaletteHotkey => "keyboard",
+        Target::PaletteHotkey | Target::SuperKey | Target::SuperKeyTap => "keyboard",
         Target::LaunchAtLogin => "play",
         Target::TrayIcon => "monitor",
         Target::Themes => "color",
