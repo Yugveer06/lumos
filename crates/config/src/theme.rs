@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn examples_in_the_guide_work() {
-        let examples = GUIDE.split("```toml\n").skip(1);
+        let examples = GUIDE.split("```toml").skip(1);
         let themes: Vec<Theme> = examples
             .map(|rest| Theme::parse(rest.split("```").next().unwrap()).unwrap())
             .collect();
