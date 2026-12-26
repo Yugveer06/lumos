@@ -1,5 +1,8 @@
 //! How Lumos looks. Everything here is set from the chosen theme.
 
+import "../assets/fonts/Geist.ttf";
+import "../assets/fonts/GeistMono.ttf";
+
 export enum LayoutKind { side-view, best-match, columns }
 export enum ProgressSign { circle, outline, rays, number }
 
@@ -39,7 +42,9 @@ export global LumosTheme {
     out property <length> tile-height: 54px;
     out property <length> tile-gap: 5px;
     out property <length> inset: 6px;
-    out property <length> small: 12px;
-    out property <length> body: 13px;
-    out property <length> heading: 16px;
+    out property <length> small: root.body - 1px;
+    in property <length> body: 13px;
+    out property <length> heading: root.body + 3px;
+    in property <bool> selection-bar;
+    in property <image> glow;
 }

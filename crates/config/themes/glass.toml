@@ -14,6 +14,8 @@ window_corners = "small"
 # Rounding of rows, buttons and fields, and the height of a row, in pixels.
 radius = 3
 row_height = 28
+font_size = 13
+selection_bar = false
 
 font = "Segoe UI Variable Text"
 heading_font = "Segoe UI Variable Display"

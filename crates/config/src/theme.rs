@@ -64,6 +64,11 @@ pub struct Theme {
     pub window_corners: WindowCorners,
     pub radius: u8,
     pub row_height: u8,
+    pub font_size: u8,
+    pub selection_bar: bool,
+    /// A picture behind everything, by the name of its file.
+    #[serde(default)]
+    pub glow: Option<String>,
     pub font: String,
     pub heading_font: String,
     pub code_font: String,

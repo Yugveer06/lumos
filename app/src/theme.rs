@@ -295,6 +295,11 @@ pub fn set_tokens(tokens: &LumosTheme, look: &Look) {
     tokens.set_calm(calm);
     tokens.set_radius(f32::from(theme.radius));
     tokens.set_row_height(f32::from(theme.row_height));
+    tokens.set_body(f32::from(theme.font_size));
+    tokens.set_selection_bar(theme.selection_bar);
+    let glow = theme.glow.as_ref().map(|file| folder().join(file));
+    let glow = glow.and_then(|file| slint::Image::load_from_path(&file).ok());
+    tokens.set_glow(glow.unwrap_or_default());
 }
 
 pub fn color(color: Rgba) -> Color {

@@ -107,6 +107,14 @@ export component Selectable inherits Rectangle {
     border-color: LumosTheme.selection-edge;
     background: root.selected ? LumosTheme.selection : (root.hovered ? LumosTheme.layer : transparent);
     animate background { duration: root.selected || root.hovered ? 0ms : LumosTheme.quick; }
+
+    if root.selected && LumosTheme.selection-bar: Rectangle {
+        x: 0px;
+        width: 3px;
+        height: min(16px, root.height / 2);
+        border-radius: 1.5px;
+        background: LumosTheme.accent;
+    }
 }
 
 export component Keys inherits HorizontalLayout {
