@@ -159,6 +159,24 @@ pub fn encoded(text: &str) -> String {
 
 #[cfg(windows)]
 pub(crate) use native::Connection;
+
+#[cfg(not(windows))]
+pub(crate) struct Connection(std::convert::Infallible);
+
+#[cfg(not(windows))]
+impl Connection {
+    pub fn open(Address { host, port, path }: &Address) -> Result<Self, String> {
+        Err(format!("connecting to {host}:{port}{path} needs Windows"))
+    }
+
+    pub fn drain(&self, _: &Address, _: impl FnMut(usize) -> bool) -> Result<(), String> {
+        match self.0 {}
+    }
+
+    pub fn fill(&self, _: &Address, _: u32, _: impl FnMut(usize) -> bool) -> Result<(), String> {
+        match self.0 {}
+    }
+}
 #[cfg(windows)]
 use native::send_once;
 

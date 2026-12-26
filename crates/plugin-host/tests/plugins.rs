@@ -486,3 +486,27 @@ fn run_of(after: AfterAction) -> u64 {
         other => panic!("{other:?} is no run"),
     }
 }
+
+#[test]
+fn items_are_asked_for_again_after_something_was_done() {
+    let bench = Bench::new(
+        r#"
+        local count = 0
+        local function add(outcome) return function() count += 1 return outcome end end
+        return {
+            search = function()
+                return { { title = `{count}`, id = "count", actions = {
+                    { run = add({ failed = "no" }) },
+                    { run = add({ done = "yes" }) },
+                } } }
+            end,
+        }
+        "#,
+        &[],
+    );
+    assert_eq!(bench.search("").unwrap(), ["0"]);
+    assert!(bench.act("", "0").is_err());
+    assert_eq!(bench.search("").unwrap(), ["0"]);
+    assert!(bench.act("", "1").is_ok());
+    assert_eq!(bench.search("").unwrap(), ["2"]);
+}
