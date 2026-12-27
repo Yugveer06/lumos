@@ -335,6 +335,7 @@ pub(super) fn accepts_messages() -> bool {
 /// Windows refuses the focus to a program that the user did not use last. A key
 /// from Lumos makes it the last one.
 fn take_focus(hwnd: HWND) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
     // SAFETY: Accepts any window handle.
     unsafe {
@@ -343,6 +344,9 @@ fn take_focus(hwnd: HWND) {
             super::keyboard::press_nothing();
             SetForegroundWindow(hwnd);
         }
+        // A window that was hidden while it was active comes to the front
+        // without the keyboard focus, and Windows then beeps at every key.
+        SetFocus(hwnd);
     }
 }
 
