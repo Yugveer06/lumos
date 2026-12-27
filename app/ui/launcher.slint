@@ -271,6 +271,7 @@ export component LauncherWindow inherits Window {
                     }
                 }
                 has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open && !root.details-open;
+                has-page: root.details-open;
                 moved-across(delta) => {
                     if (Results.is-grid) {
                         Results.select(Results.neighbor(Results.selected, delta, 0));

@@ -71,6 +71,10 @@ export enum HeroKind { icon, text, image, color, answer }
 
 // What is known about the selected item.
 export struct Detail {
+    // The item, as in `ResultItem`.
+    about: string,
+    // There is something to open as a page, and the plugin allows it.
+    has-more: bool,
     hero: HeroKind,
     title: string,
     // Only if none of the facts says the same.

@@ -81,6 +81,8 @@ export component SearchBar inherits Rectangle {
     // Tiles to go, where there is anything to the side.
     callback moved-across(int);
     in property <bool> has-tiles: false;
+    // Home and End are for a page below, also with text in the box.
+    in property <bool> has-page: false;
     callback escaped();
     callback backspace-on-empty();
     callback mark-clicked();
@@ -194,10 +196,10 @@ export component SearchBar inherits Rectangle {
                     } else if (event.text == Key.PageDown) {
                         root.moved(8, false);
                         return accept;
-                    } else if (event.text == Key.Home && (self.text == "" || event.modifiers.control)) {
+                    } else if (event.text == Key.Home && (self.text == "" || root.has-page || event.modifiers.control)) {
                         root.moved(-100000, false);
                         return accept;
-                    } else if (event.text == Key.End && (self.text == "" || event.modifiers.control)) {
+                    } else if (event.text == Key.End && (self.text == "" || root.has-page || event.modifiers.control)) {
                         root.moved(100000, false);
                         return accept;
                     } else if (event.text == Key.Escape) {

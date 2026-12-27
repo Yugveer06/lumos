@@ -51,8 +51,9 @@ pub fn send(window: &(impl ComponentHandle + 'static), key: Key) {
         let press = |key: Key| window.dispatch_event(WindowEvent::KeyPressed { text: key.into() });
         let release =
             |key: Key| window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
-        // Slint moves the focus only without Alt, which is still held.
-        let hides_alt = matches!(key, Key::Tab | Key::Backtab) && is_alt_held();
+        // Alt is still held. Slint moves the focus only without it, and Alt with
+        // Enter shows details.
+        let hides_alt = matches!(key, Key::Tab | Key::Backtab | Key::Return) && is_alt_held();
         if hides_alt {
             release(Key::Alt);
         }
