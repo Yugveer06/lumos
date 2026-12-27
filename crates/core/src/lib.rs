@@ -932,6 +932,12 @@ impl LauncherCore {
             .collect()
     }
 
+    pub fn settings_closed(&self) {
+        for plugin in self.registry.plugins() {
+            plugin.provider.settings_closed();
+        }
+    }
+
     /// The plugin that a result with this id belongs to, if its id says so.
     #[must_use]
     pub fn plugin_of(&self, item_id: &str) -> Option<&str> {
@@ -1199,12 +1205,12 @@ fn starts_with(title: &str, query: &str) -> bool {
 pub(crate) mod test_support {
     use crate::{Command, LauncherCore};
     use api::{
-        ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingTarget, SettingsApi,
-        StorageApi, WindowsSetting, WindowsSettingsApi,
+        ApiError, BrowserApi, ClipboardApi, ClipboardContent, SecretFilesApi, SettingTarget,
+        SettingsApi, StorageApi, WindowsSetting, WindowsSettingsApi,
     };
     use std::cell::RefCell;
-    use std::collections::HashMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// What the search finds, without the fallback commands below it.
@@ -1226,6 +1232,37 @@ pub(crate) mod test_support {
         }
         fn save(&self, key: &str, text: &str) -> Result<(), ApiError> {
             self.0.lock().unwrap().insert(key.into(), text.into());
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    pub struct MemorySecretFiles {
+        files: Mutex<BTreeMap<String, Vec<u8>>>,
+        fails: AtomicBool,
+    }
+    impl MemorySecretFiles {
+        pub fn fail(&self, fails: bool) {
+            self.fails.store(fails, Ordering::Relaxed);
+        }
+    }
+    impl SecretFilesApi for MemorySecretFiles {
+        fn names(&self) -> Vec<String> {
+            self.files.lock().unwrap().keys().cloned().collect()
+        }
+        fn load(&self, name: &str) -> Option<Vec<u8>> {
+            self.files.lock().unwrap().get(name).cloned()
+        }
+        fn save(&self, name: &str, bytes: &[u8]) -> Result<(), ApiError> {
+            if self.fails.load(Ordering::Relaxed) {
+                return Err(ApiError::Platform("The disk is full".to_string()));
+            }
+            let mut files = self.files.lock().unwrap();
+            files.insert(name.to_string(), bytes.to_vec());
+            Ok(())
+        }
+        fn remove(&self, name: &str) -> Result<(), ApiError> {
+            self.files.lock().unwrap().remove(name);
             Ok(())
         }
     }
@@ -1304,7 +1341,8 @@ pub(crate) mod test_support {
 pub(crate) mod tests {
     use super::*;
     use crate::test_support::{
-        MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage, MockWindowsSettings, results,
+        MemoryBrowser, MemoryClipboard, MemorySecretFiles, MemorySettings, MemoryStorage,
+        MockWindowsSettings, results,
     };
     use api::UpdateState;
     use serde_json::json;
@@ -1374,7 +1412,9 @@ pub(crate) mod tests {
             clipboard: Rc::new(MemoryClipboard::default()),
             storage: Arc::new(MemoryStorage::default()),
             exchange_rates: Arc::default(),
-            clipboard_history: Arc::default(),
+            clipboard_history: Arc::new(ClipboardHistory::new(Arc::new(
+                MemorySecretFiles::default(),
+            ))),
             settings: Arc::new(MemorySettings::default()),
             updates: Rc::new(FakeUpdates::default()),
             computer: Arc::new(NoComputer),

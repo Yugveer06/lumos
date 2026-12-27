@@ -2,6 +2,7 @@
 
 mod history;
 mod pinned;
+mod saved;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,8 +15,8 @@ use api::{
     ItemDetail, MetadataItem, Outcome, PageAction, PageFilter, PluginManifest, Preview,
     SettingsApi,
 };
-pub use history::ClipboardHistory;
-use history::{Entry, Kind};
+pub use history::{ClipboardHistory, Limits};
+use history::{Content, Entry, Kind};
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
 
@@ -65,13 +66,9 @@ impl ClipboardRecorder {
         if !self.is_recording() || self.is_ignored(source.as_deref()) {
             return;
         }
-        let max_entries = self.settings.text("max_entries").parse();
-        self.history.record(
-            content,
-            source,
-            ZonedDateTime::now(),
-            max_entries.unwrap_or(history::DEFAULT_MAX_ENTRIES),
-        );
+        let limits = Limits::of(&self.settings);
+        self.history
+            .record(content, source, ZonedDateTime::now(), limits);
     }
 
     fn is_ignored(&self, source: Option<&str>) -> bool {
@@ -140,6 +137,14 @@ impl CommandProvider for ClipboardPlugin {
         }))
     }
 
+    fn settings_closed(&self) {
+        self.history.follow(Limits::of(&self.settings));
+    }
+
+    fn page_opened(&self, _command_id: &str) {
+        self.history.follow(Limits::of(&self.settings));
+    }
+
     fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
         FILTERS
             .map(|(title, icon)| PageFilter::new(title, icon))
@@ -166,7 +171,6 @@ impl CommandProvider for ClipboardPlugin {
         let paused = is_paused.then(|| Command {
             id: RESUME.to_string(),
             title: "Recording is paused".to_string(),
-            subtitle: "What you copy is not kept".to_string(),
             icon: Some("clipboard".to_string()),
             ..Command::default()
         });
@@ -188,7 +192,8 @@ impl CommandProvider for ClipboardPlugin {
 
     fn view_detail(&self, _command_id: &str, item_id: &str) -> Option<ItemDetail> {
         let entry = self.entry(item_id)?;
-        Some(detail(&entry, ZonedDateTime::now().date()))
+        let thumbnail = self.history.thumbnail(&entry);
+        Some(detail(&entry, thumbnail, ZonedDateTime::now().date()))
     }
 
     fn view_actions(&self, _command_id: &str, item_id: &str) -> Vec<PageAction> {
@@ -229,22 +234,24 @@ impl CommandProvider for ClipboardPlugin {
         let entry = self.entry(item_id).ok_or_else(not_found)?;
         match action_id {
             "paste" => {
-                self.clipboard.set_content(&entry.content)?;
+                self.clipboard.set_content(&self.history.content(&entry)?)?;
                 Ok(AfterAction::Paste)
             }
             "copy" => {
-                self.clipboard.set_content(&entry.content)?;
+                self.clipboard.set_content(&self.history.content(&entry)?)?;
                 Ok(AfterAction::Close)
             }
             "open-link" => {
-                let ClipboardContent::Text(link) = &entry.content else {
+                let Content::Text(link) = &entry.content else {
                     return Err(not_found());
                 };
                 self.browser.open_url(link.trim())?;
                 Ok(AfterAction::Close)
             }
             "pin" | "unpin" => {
-                self.history.set_pinned(entry.id, action_id == "pin")?;
+                let limits = Limits::of(&self.settings);
+                self.history
+                    .set_pinned(entry.id, action_id == "pin", limits)?;
                 Ok(AfterAction::Reload)
             }
             "delete" => {
@@ -252,7 +259,7 @@ impl CommandProvider for ClipboardPlugin {
                 Ok(AfterAction::Reload)
             }
             "clear" => {
-                self.history.clear();
+                self.history.clear()?;
                 Ok(AfterAction::Reload)
             }
             _ => Err(ApiError::ItemNotFound(action_id.to_string())),
@@ -270,17 +277,17 @@ fn icon(kind: Kind) -> &'static str {
     }
 }
 
-fn title(content: &ClipboardContent) -> String {
+fn title(content: &Content) -> String {
     match content {
-        ClipboardContent::Text(text) => {
+        Content::Text(text) => {
             let line = text.lines().map(str::trim).find(|line| !line.is_empty());
             line.unwrap_or_default()
                 .chars()
                 .take(MAX_TITLE_CHARS)
                 .collect()
         }
-        ClipboardContent::Image(image) => format!("Image ({} × {})", image.width, image.height),
-        ClipboardContent::Files(files) => match files.as_slice() {
+        Content::Image(image) => format!("Image ({} × {})", image.width, image.height),
+        Content::Files(files) => match files.as_slice() {
             [file] => file_name(file).to_string(),
             _ => format!("{} files", files.len()),
         },
@@ -299,7 +306,7 @@ pub(crate) fn day_name(date: Date, today: Date) -> String {
     }
 }
 
-fn detail(entry: &Entry, today: Date) -> ItemDetail {
+fn detail(entry: &Entry, thumbnail: Option<Arc<[u8]>>, today: Date) -> ItemDetail {
     let mut metadata = Vec::new();
     let mut add = |label: &str, value: String| {
         metadata.push(MetadataItem {
@@ -319,7 +326,7 @@ fn detail(entry: &Entry, today: Date) -> ItemDetail {
     };
     add("Type", type_name.to_string());
     let preview = match &entry.content {
-        ClipboardContent::Text(text) => {
+        Content::Text(text) => {
             if entry.kind == Kind::Text {
                 add("Characters", text.chars().count().to_string());
                 add("Words", text.split_whitespace().count().to_string());
@@ -329,12 +336,12 @@ fn detail(entry: &Entry, today: Date) -> ItemDetail {
                 _ => Preview::Text(text.chars().take(MAX_PREVIEW_CHARS).collect()),
             }
         }
-        ClipboardContent::Image(image) => {
+        Content::Image(image) => {
             add("Dimensions", format!("{} × {}", image.width, image.height));
-            add("Size", readable_size(image.png.len()));
-            Preview::Png(image.thumbnail.clone())
+            add("Size", readable_size(image.size));
+            thumbnail.map_or(Preview::Icon, Preview::Png)
         }
-        ClipboardContent::Files(files) => {
+        Content::Files(files) => {
             add("Count", files.len().to_string());
             Preview::Text(files.join("\n"))
         }
@@ -359,7 +366,7 @@ fn readable_size(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings};
+    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySecretFiles, MemorySettings};
     use api::ClipboardImage;
     struct Page {
         plugin: ClipboardPlugin,
@@ -368,20 +375,20 @@ mod tests {
     }
 
     fn page(contents: &[ClipboardContent]) -> Page {
-        let history = Arc::new(ClipboardHistory::default());
+        let history = Arc::new(ClipboardHistory::new(
+            Arc::new(MemorySecretFiles::default()),
+        ));
+        let settings = PluginSettings::new(Arc::new(MemorySettings::default()), &manifest());
+        let limits = Limits::of(&settings);
+        assert_eq!((limits.days, limits.entries), (Some(7), 200));
         for content in contents {
             let source = Some("Editor".to_string());
-            history.record(content.clone(), source, ZonedDateTime::now(), 200);
+            history.record(content.clone(), source, ZonedDateTime::now(), limits);
         }
         let clipboard = Rc::new(MemoryClipboard::default());
         let browser = Rc::new(MemoryBrowser::default());
         Page {
-            plugin: ClipboardPlugin::new(
-                history,
-                PluginSettings::new(Arc::new(MemorySettings::default()), &manifest()),
-                clipboard.clone(),
-                browser.clone(),
-            ),
+            plugin: ClipboardPlugin::new(history, settings, clipboard.clone(), browser.clone()),
             clipboard,
             browser,
         }
@@ -531,7 +538,9 @@ mod tests {
         use serde_json::json;
 
         let store = Arc::new(MemorySettings::default());
-        let history = Arc::new(ClipboardHistory::default());
+        let history = Arc::new(ClipboardHistory::new(
+            Arc::new(MemorySecretFiles::default()),
+        ));
         let recorder = ClipboardRecorder::new(history.clone(), store.clone());
         let copy = |text: &str, app: &str| {
             recorder.copied(ClipboardContent::Text(text.into()), Some(app.into()));

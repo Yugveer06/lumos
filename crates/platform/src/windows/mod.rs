@@ -191,6 +191,14 @@ impl PlatformServices for WindowsPlatformServices {
         secret::decrypt(encrypted)
     }
 
+    fn protect(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        secret::protect(bytes)
+    }
+
+    fn unprotect(&self, protected: &[u8]) -> Option<Vec<u8>> {
+        secret::unprotect(protected)
+    }
+
     fn pick_folder(&self, title: &str) -> Option<PathBuf> {
         desktop::pick_folder(title)
     }

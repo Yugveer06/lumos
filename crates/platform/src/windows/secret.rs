@@ -1,4 +1,4 @@
-//! Texts that Windows encrypts for the user who is signed in.
+//! Contents that Windows encrypts for the user who is signed in.
 
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
@@ -8,7 +8,7 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 pub fn encrypt(text: &str) -> Option<String> {
-    let encrypted = convert(text.as_bytes(), true)?;
+    let encrypted = protect(text.as_bytes())?;
     let mut digits = String::with_capacity(encrypted.len() * 2);
     for byte in encrypted {
         write!(digits, "{byte:02x}").ok()?;
@@ -21,7 +21,15 @@ pub fn decrypt(encrypted: &str) -> Option<String> {
     let bytes: Option<Vec<u8>> = digits
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect();
-    String::from_utf8(convert(&bytes?, false)?).ok()
+    String::from_utf8(unprotect(&bytes?)?).ok()
+}
+
+pub fn protect(bytes: &[u8]) -> Option<Vec<u8>> {
+    convert(bytes, true)
+}
+
+pub fn unprotect(protected: &[u8]) -> Option<Vec<u8>> {
+    convert(protected, false)
 }
 
 fn convert(bytes: &[u8], encrypts: bool) -> Option<Vec<u8>> {

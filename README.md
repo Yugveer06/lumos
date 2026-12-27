@@ -53,8 +53,9 @@ The arrow keys, `Enter` and `Escape` work as well.
 
 ## Privacy
 
-Your clipboard history, file index and settings stay on your PC, in `%LOCALAPPDATA%\Lumos`. There is
-no telemetry. Lumos itself goes online only to look for updates on GitHub and to download exchange
+Your clipboard history, file index and settings stay on your PC, in `%LOCALAPPDATA%\Lumos`. The
+clipboard history is encrypted for your Windows account and goes after 7 days, or as soon as Lumos
+closes if you like. There is no telemetry. Lumos itself goes online only to look for updates on GitHub and to download exchange
 rates, which you can turn off. Plugins reach only the websites you allow.
 
 ## Plugins
