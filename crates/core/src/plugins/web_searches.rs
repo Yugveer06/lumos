@@ -6,6 +6,8 @@ use crate::settings::PluginSettings;
 use api::{ApiError, BrowserApi, Command, PluginManifest};
 use std::rc::Rc;
 
+pub const ID: &str = "lumos.web-searches";
+
 #[must_use]
 pub fn manifest() -> PluginManifest {
     builtin_manifest(include_str!("web_searches/plugin.toml"))
@@ -76,7 +78,7 @@ impl WebSearchesPlugin {
 
 impl api::CommandProvider for WebSearchesPlugin {
     fn id(&self) -> &'static str {
-        "lumos.web-searches"
+        ID
     }
 
     fn name(&self) -> &'static str {
@@ -90,7 +92,7 @@ impl api::CommandProvider for WebSearchesPlugin {
                 let terms = search_terms(entry.title, &alias, text)?;
                 let (id, action) = if terms.is_empty() {
                     (
-                        format!("{}:{}", self.id(), entry.id),
+                        format!("{}/{}", self.id(), entry.id),
                         entry.homepage.to_string(),
                     )
                 } else {
@@ -133,15 +135,14 @@ impl api::CommandProvider for WebSearchesPlugin {
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
         let not_found = || ApiError::ItemNotFound(command_id.to_string());
-        let target = command_id
-            .strip_prefix(self.id())
-            .and_then(|rest| rest.strip_prefix(':'))
-            .ok_or_else(not_found)?;
-        if target.starts_with("https://") {
-            return self.browser.open_url(target);
+        let target = command_id.strip_prefix(self.id()).ok_or_else(not_found)?;
+        if let Some(url) = target.strip_prefix(':')
+            && url.starts_with("https://")
+        {
+            return self.browser.open_url(url);
         }
         let mut entries = ENTRIES.iter();
-        let entry = entries.find(|entry| entry.id == target);
+        let entry = entries.find(|entry| target.strip_prefix('/') == Some(entry.id));
         self.browser.open_url(entry.ok_or_else(not_found)?.homepage)
     }
 }
@@ -267,7 +268,11 @@ mod tests {
                 "https://duckduckgo.com"
             ]
         );
-        for id in ["lumos.web-searches:nope", "google", "https://a.example"] {
+        for id in [
+            "lumos.web-searches/nope",
+            "lumos.web-searches:google",
+            "https://a.example",
+        ] {
             assert!(plugin.execute(id).is_err(), "{id}");
         }
     }

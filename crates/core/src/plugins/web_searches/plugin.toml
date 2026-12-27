@@ -10,19 +10,19 @@ icon = "web"
 id = "google"
 title = "Google Search"
 description = "Search with Google"
-mode = "WebSearch"
+mode = "NoView"
 
 [[commands]]
 id = "bing"
 title = "Bing"
 description = "Search with Bing"
-mode = "WebSearch"
+mode = "NoView"
 
 [[commands]]
 id = "duckduckgo"
 title = "DuckDuckGo"
 description = "Search with DuckDuckGo"
-mode = "WebSearch"
+mode = "NoView"
 
 [[settings.fields]]
 key = "default_fallback"
