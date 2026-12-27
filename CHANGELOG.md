@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.6.0 - 2026-12-27
+
+- Added themes that change everything: Windows, Beam, Islands, Ink, Terminal, Paper, Block and 2000. Windows is the new default
+- Added a way to write such themes yourself, with a guide in the themes folder
+- Added a shortcut, an alias and an off switch for every application
+- Added the plugin of the selected result at the bottom left, with what else it offers
+- Added groups, icons, `Set Shortcut`, `Configure` and `Turn Off` to the actions of commands
+- Added tooltips
+- Added a setting for the screen that Lumos opens on: the one with the mouse, with the active app, or the main one
+- Added shortcuts for commands that act right away, such as Toggle Mute and Lock Screen
+- Improved shortcuts, which can use any key now, such as `Win+.`
+- Improved opening with more than one screen: Lumos opens on the one with the mouse pointer, not always on the main one
+- Improved deleting a snippet or quicklink, and resetting the shortcut that opens Lumos, which ask first
+- Improved the messages about updates, which say what went wrong, such as a damaged download or a full disk
+- Improved Settings, which says so when the chosen theme no longer exists
+- Removed the Slate and Ember themes and the Layout setting
+- Fixed most apps from the Microsoft Store not being found
+- Fixed an empty window after showing the desktop with `Win+,`
+- Fixed plugin searches that never finished when they reported progress
+- Fixed actions offered after another one running without asking first
+- Fixed date ranges in the calculator that cross into a new year or week, such as `20 dec to 5 jan`
+- Fixed ignored clipboard apps not being recognized when written like `KeePass.EXE`
+- Fixed Enter and shortcuts acting in Settings when a search finds nothing
+- Fixed bookmarks and remote projects with the same title sharing their status
+- Fixed a possible crash when checking whether Lumos opens at login
+- Fixed `Ctrl X` deleting the selected result while text in the search box was selected
+- Fixed the selection jumping to the first result shortly after Lumos starts
+- Fixed one failed start erasing how often an app or file was used, and apps opened with a shortcut missing from Recent
+
 ## 0.5.1 - 2026-12-26
 
 - Added game mode: while you play, Lumos uses no shortcuts and listens to no keys. Games are recognized by themselves
