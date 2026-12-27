@@ -98,7 +98,7 @@ impl Scope {
             Self::All => true,
             Self::Apps => plugin_id == "lumos.applications",
             // Its results, such as the volume that was typed, are commands.
-            Self::Commands => plugin_id == "lumos.computer",
+            Self::Commands => ["lumos.computer", plugins::web_searches::ID].contains(&plugin_id),
             Self::Files => plugin_id == "lumos.file-search",
             Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
         }
@@ -540,6 +540,10 @@ impl LauncherCore {
         let lists_all = scope != Scope::All && query.is_empty();
         for command in self.root_commands() {
             if !scope.includes_command(&command) {
+                continue;
+            }
+            let is_same = |other: &Command| other.title == command.result.title;
+            if command.is_found_by_its_plugin && commands.iter().any(is_same) {
                 continue;
             }
             if lists_all {
@@ -1590,6 +1594,12 @@ mod tests {
         core.run_item(GOOGLE).unwrap();
         assert_eq!(*browser.0.borrow(), ["https://www.google.com"]);
         assert_eq!(core.query("", 10)[0].id, GOOGLE);
+
+        for text in ["google rust", "google sea"] {
+            let searched = found(Scope::Commands, text);
+            assert_eq!(searched, found(Scope::All, text));
+            assert!(searched.len() == 1 && searched[0].contains("?q="), "{text}");
+        }
 
         settings.set_value(PLUGIN, "aliases", Some(json!({"google": "gg"})));
         assert_eq!(found(Scope::Commands, "gg"), [GOOGLE]);
