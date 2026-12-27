@@ -45,6 +45,9 @@ export component Popover inherits MenuSurface {
         return index < 0 || index >= root.actions.length ? 0px : index * root.row-height + root.actions[index].room-above;
     }
     function move(delta: int) {
+        if (root.actions.length == 0) {
+            return;
+        }
         let last = root.actions.length - 1;
         let target = root.selected + delta;
         root.selected = target < 0 ? last : target > last ? 0 : target;
