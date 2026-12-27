@@ -396,23 +396,50 @@ impl LauncherCore {
         })
     }
 
-    /// Remembers that the user opened the shown result with this id.
+    /// Runs a result of the root search, and remembers that if it worked. What is
+    /// not there any more is forgotten.
+    pub fn run_item(&self, id: &str) -> Result<AfterAction, CoreError> {
+        let ran = self.execute_item(id);
+        match &ran {
+            Ok(_) => self.record_use(id),
+            Err(CoreError::ItemNotFound(_)) => self.forget_use(id),
+            Err(CoreError::Provider(_)) => {}
+        }
+        ran
+    }
+
+    /// Remembers that the user opened the result with this id, which a shortcut
+    /// does without showing it.
     pub fn record_use(&self, id: &str) {
         let shown = self.shown.borrow();
         let mut known = self.root_commands().map(|command| command.result);
         // An id that carries what was typed is no use next time.
         let is_of_plugin = id.starts_with("lumos.") || self.command_of(id).is_some();
         let is_lasting = !is_of_plugin || known.any(|command| command.id == id);
-        if let Some(command) = shown.iter().find(|command| command.id == id)
-            && is_lasting
-        {
+        if !is_lasting {
+            return;
+        }
+        let source = self.sources.borrow().get(id).cloned();
+        let shown = shown.iter().find(|command| command.id == id).cloned();
+        let found = shown
+            .or_else(|| self.root_command(id))
+            .map(|command| (command, source))
+            .or_else(|| self.listed(id));
+        if let Some((command, source)) = found {
             let command = Command {
                 section: None,
-                ..command.clone()
+                ..command
             };
-            let source = self.sources.borrow().get(id).cloned();
             self.usage.record(command, source);
         }
+    }
+
+    /// A command that a plugin lists, such as an application, and that plugin.
+    fn listed(&self, id: &str) -> Option<(Command, Option<String>)> {
+        self.registry.plugins().iter().find_map(|plugin| {
+            let command = plugin.provider.listed_command(id)?;
+            Some((command, Some(plugin.manifest.id.clone())))
+        })
     }
 
     pub fn forget_use(&self, id: &str) {
@@ -1670,6 +1697,7 @@ mod tests {
         let core = LauncherCore::new(HostServices {
             applications: Rc::new(MockApps {
                 forgotten: forgotten.clone(),
+                ..MockApps::default()
             }),
             ..services()
         });
@@ -1750,9 +1778,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_what_worked_counts_as_used() {
+        let refusal = Arc::<Mutex<Option<ApiError>>>::default();
+        let refuse = |error| *refusal.lock().unwrap() = error;
+        let core = LauncherCore::new(HostServices {
+            applications: Rc::new(MockApps {
+                refusal: refusal.clone(),
+                ..MockApps::default()
+            }),
+            ..services()
+        });
+        let opened = || core.usage_facts("app-3").first().map(|it| it.value.clone());
+
+        refuse(Some(ApiError::Platform("busy".into())));
+        assert!(core.run_item("app-3").is_err());
+        assert_eq!(opened(), None);
+
+        // As by a shortcut: nothing was searched for.
+        refuse(None);
+        core.run_item("app-3").unwrap();
+        core.run_item("app-3").unwrap();
+        assert_eq!(opened().as_deref(), Some("2 times"));
+        let apps = core.settings_of(core.manifest("lumos.applications").unwrap());
+        apps.set_enabled(false);
+        assert!(!titles(&core.query("", 20)).contains(&"App 3"));
+        apps.set_enabled(true);
+        assert_eq!(titles(&core.query("", 20))[0], "App 3");
+
+        refuse(Some(ApiError::Platform("busy".into())));
+        assert!(core.run_item("app-3").is_err());
+        assert_eq!(opened().as_deref(), Some("2 times"));
+
+        refuse(Some(ApiError::ItemNotFound("app-3".into())));
+        assert!(core.run_item("app-3").is_err());
+        assert_eq!(opened(), None);
+    }
+
     #[derive(Default)]
     struct MockApps {
         forgotten: Arc<Mutex<Vec<String>>>,
+        refusal: Arc<Mutex<Option<ApiError>>>,
     }
     impl ApplicationsApi for MockApps {
         fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
@@ -1782,7 +1848,11 @@ mod tests {
             apps.into_iter().find(|app| app.id == app_id)
         }
         fn launch_app(&self, _app_id: &str) -> Result<(), ApiError> {
-            Ok(())
+            match &*self.refusal.lock().unwrap() {
+                Some(ApiError::ItemNotFound(id)) => Err(ApiError::ItemNotFound(id.clone())),
+                Some(refusal) => Err(ApiError::Platform(refusal.to_string())),
+                None => Ok(()),
+            }
         }
         fn forget_app_usage(&self, app_id: &str) {
             self.forgotten.lock().unwrap().push(app_id.to_string());
