@@ -188,25 +188,39 @@ component TitlePart inherits Text {
     vertical-alignment: center;
 }
 
-component Title inherits HorizontalLayout {
+// Only the end of a name that is too long may go missing.
+component Title inherits Rectangle {
     in property <ResultItem> item;
-    alignment: start;
+    // What follows the match can end in an ellipsis. A match that would be cut
+    // off is not marked, as texts side by side cannot share one.
+    property <bool> is-marked: root.item.matching != "" && (parts.preferred-width <= root.width || before.preferred-width + match.preferred-width + LumosTheme.body <= root.width);
 
-    if root.item.matching == "": TitlePart {
+    parts := HorizontalLayout {
+        x: 0px;
+        width: root.width;
+        alignment: start;
+        visible: root.is-marked;
+        // An empty text is not quite without width.
+        before := TitlePart {
+            text: root.item.before;
+            width: self.text == "" ? 0px : self.preferred-width;
+        }
+        match := TitlePart {
+            text: root.item.matching;
+            font-weight: 700;
+        }
+        TitlePart {
+            text: root.item.after;
+            max-width: self.text == "" ? 0px : self.preferred-width;
+            min-width: 0px;
+            overflow: elide;
+        }
+    }
+    if !root.is-marked: TitlePart {
+        x: 0px;
+        width: root.width;
         text: root.item.title;
         overflow: elide;
-        min-width: 0px;
-    }
-    if root.item.matching != "" && root.item.before != "": TitlePart { text: root.item.before; }
-    if root.item.matching != "": TitlePart {
-        text: root.item.matching;
-        font-weight: 700;
-    }
-    // Only the end of a name that is too long may go missing.
-    if root.item.matching != "" && root.item.after != "": TitlePart {
-        text: root.item.after;
-        overflow: elide;
-        min-width: 0px;
     }
 }
 
