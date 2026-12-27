@@ -166,7 +166,6 @@ impl CommandProvider for ClipboardPlugin {
         let paused = is_paused.then(|| Command {
             id: RESUME.to_string(),
             title: "Recording is paused".to_string(),
-            subtitle: "What you copy is not kept".to_string(),
             icon: Some("clipboard".to_string()),
             ..Command::default()
         });
