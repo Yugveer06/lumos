@@ -334,9 +334,7 @@ fn send_request(url: &str) -> Result<WinHandles, UpdaterError> {
     let status_code = query_status_code(handles.request)?;
 
     if status_code != 200 {
-        return Err(UpdaterError::Http(format!(
-            "HTTP status {status_code} for '{url}'"
-        )));
+        return Err(UpdaterError::Status(status_code));
     }
 
     Ok(handles)

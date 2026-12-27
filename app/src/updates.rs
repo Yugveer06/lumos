@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
-use updater::{Channel, UpdateChecker};
+use updater::{Channel, UpdateChecker, UpdaterError};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Puts the new files in place while Lumos is not running.
@@ -101,8 +101,27 @@ fn look(channel: Channel, state: &Shared) -> UpdateState {
         (None, Ok(())) => UpdateState::Current,
         (None, Err(e)) => {
             eprintln!("[updater] {e}");
-            UpdateState::Failed("Could not reach the download server".to_string())
+            UpdateState::Failed(explained(&e))
         }
+    }
+}
+
+fn explained(error: &UpdaterError) -> String {
+    match error {
+        UpdaterError::Http(_) | UpdaterError::System(_) => {
+            "Could not reach the download server".to_string()
+        }
+        UpdaterError::Status(status) => {
+            format!("The download server answered with error {status}")
+        }
+        UpdaterError::ChecksumMismatch { .. } | UpdaterError::Zip(_) => {
+            "The download arrived damaged".to_string()
+        }
+        UpdaterError::Io(_) => "The update could not be saved on this computer".to_string(),
+        UpdaterError::Json(_)
+        | UpdaterError::Semver(..)
+        | UpdaterError::ChecksumMissing
+        | UpdaterError::ChecksumEmpty => "The update was not published correctly".to_string(),
     }
 }
 
@@ -149,5 +168,31 @@ pub fn install_on_exit() {
         .spawn();
     if let Err(e) = started {
         eprintln!("[updater] The helper did not start: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    #[test]
+    fn only_a_lost_connection_blames_the_connection() {
+        let offline = explained(&UpdaterError::Http("no route".into()));
+        assert_eq!(offline, "Could not reach the download server");
+        let full = io::Error::from(io::ErrorKind::StorageFull);
+        let others = [
+            UpdaterError::Status(403),
+            UpdaterError::Io(full),
+            UpdaterError::Zip("bad header".into()),
+            UpdaterError::ChecksumMissing,
+        ];
+        let mut told: Vec<String> = others.iter().map(explained).collect();
+        assert!(told[0].contains("403"));
+        told.push(offline);
+        let count = told.len();
+        told.sort();
+        told.dedup();
+        assert_eq!(told.len(), count);
     }
 }

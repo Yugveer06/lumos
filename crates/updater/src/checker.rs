@@ -130,11 +130,9 @@ impl UpdateChecker {
         }
 
         let archive_file = fs::File::open(&archive_path)?;
-        let mut zip =
-            ZipArchive::new(archive_file).map_err(|e| UpdaterError::Zip(e.to_string()))?;
+        let mut zip = ZipArchive::new(archive_file)?;
 
-        zip.extract(&staging_tmp_dir)
-            .map_err(|e| UpdaterError::Zip(e.to_string()))?;
+        zip.extract(&staging_tmp_dir)?;
 
         // Publish the complete extraction. The install dir is briefly absent
         // between remove and rename; on a crash the exit hook finds no

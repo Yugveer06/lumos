@@ -1,10 +1,14 @@
 use std::io;
 use thiserror::Error;
+use zip::result::ZipError;
 
 #[derive(Debug, Error)]
 pub enum UpdaterError {
     #[error("HTTP request failed: {0}")]
     Http(String),
+
+    #[error("HTTP status {0}")]
+    Status(u32),
 
     #[error("Failed to parse JSON response: {0}")]
     Json(#[from] serde_json::Error),
@@ -32,4 +36,13 @@ pub enum UpdaterError {
 
     #[error("System error: {0}")]
     System(String),
+}
+
+impl From<ZipError> for UpdaterError {
+    fn from(error: ZipError) -> Self {
+        match error {
+            ZipError::Io(error) if error.kind() != io::ErrorKind::UnexpectedEof => Self::Io(error),
+            error => Self::Zip(error.to_string()),
+        }
+    }
 }
