@@ -53,6 +53,28 @@ const SCOPES: [(&str, &str, Scope); 4] = [
     ("Links & Snippets", "link", Scope::Yours),
 ];
 
+/// Where the screen to open on is stored.
+pub const SCREEN: (&str, &str) = ("general", "screen");
+/// Stored value and name; the first is the default.
+pub const SCREENS: [(&str, &str); 3] = [
+    ("pointer", "Screen with the Mouse Pointer"),
+    ("active-window", "Screen with the Active Window"),
+    ("main", "Main Screen"),
+];
+
+#[cfg(target_os = "windows")]
+fn chosen_screen() -> platform::windows::window::Screen {
+    use platform::windows::window::Screen;
+    let settings = SETTINGS.with_borrow(Clone::clone);
+    let (section, key) = SCREEN;
+    let chosen = settings.and_then(|settings| settings.value(section, key));
+    match chosen.as_ref().and_then(|chosen| chosen.as_str()) {
+        Some("active-window") => Screen::WithActiveWindow,
+        Some("main") => Screen::Main,
+        _ => Screen::WithPointer,
+    }
+}
+
 pub struct OpenPage {
     pub view: ListView,
     pub parent_query: SharedString,
@@ -1679,7 +1701,8 @@ impl Palette {
 
         #[cfg(target_os = "windows")]
         if let Ok(handle) = window.window().window_handle().window_handle() {
-            let _ = platform::windows::window::show_and_focus_window(handle.as_raw());
+            let _ =
+                platform::windows::window::show_and_focus_window(handle.as_raw(), chosen_screen());
         } else {
             let _ = window.show();
         }

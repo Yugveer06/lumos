@@ -169,37 +169,59 @@ fn cloak_until_painted(hwnd: HWND) -> Result<(), PlatformError> {
     Ok(())
 }
 
-/// Where the pointer is, and the work area of the monitor it is on.
-fn pointer_and_work_area() -> Result<(POINT, RECT), PlatformError> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    };
+/// The screen that a window opens on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    WithPointer,
+    WithActiveWindow,
+    Main,
+}
+
+fn pointer() -> POINT {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let mut pointer = POINT::default();
-    let mut monitor = MONITORINFO {
+    // SAFETY: Writes to a live structure.
+    unsafe { GetCursorPos(&raw mut pointer) };
+    pointer
+}
+
+/// What the taskbar leaves of a screen.
+fn work_area(screen: Screen) -> Result<RECT, PlatformError> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+        MonitorFromPoint, MonitorFromWindow,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: Both structures are live, and the second one knows its size.
+    // SAFETY: Any point and window are accepted, also none, and the structure
+    // is live and knows its size.
     let is_known = unsafe {
-        GetCursorPos(&raw mut pointer);
-        let nearest = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(nearest, &raw mut monitor) != 0
+        let monitor = match screen {
+            Screen::WithPointer => MonitorFromPoint(pointer(), MONITOR_DEFAULTTONEAREST),
+            Screen::WithActiveWindow => {
+                MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)
+            }
+            // The main screen is where the coordinates begin.
+            Screen::Main => MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
+        };
+        GetMonitorInfoW(monitor, &raw mut info) != 0
     };
     if is_known {
-        Ok((pointer, monitor.rcWork))
+        Ok(info.rcWork)
     } else {
         Err(PlatformError::Win32Failed("GetMonitorInfoW failed".into()))
     }
 }
 
-/// Center the window on the monitor with the pointer (upper third,
-/// so the palette floats above the taskbar like Raycast).
-pub fn center_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
-    let hwnd = hwnd_from(handle)?;
-    let (_, work_area) = pointer_and_work_area()?;
+/// Center the window on a screen (upper third, so the palette floats above
+/// the taskbar like Raycast).
+fn center_window(hwnd: HWND, screen: Screen) -> Result<(), PlatformError> {
+    let work_area = work_area(screen)?;
     center_in(hwnd, work_area)?;
-    // A monitor with another scale changes the size of the window that arrives.
+    // A screen with another scale changes the size of the window that arrives.
     center_in(hwnd, work_area)
 }
 
@@ -280,7 +302,7 @@ pub fn show_at_pointer(
     use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos};
     let hwnd = hwnd_from(handle)?;
     cloak_until_painted(hwnd)?;
-    let (pointer, area) = pointer_and_work_area()?;
+    let (pointer, area) = (pointer(), work_area(Screen::WithPointer)?);
     let x = pointer.x.min(area.right - width).max(area.left);
     let y = (pointer.y - height).min(area.bottom - height).max(area.top);
     // SAFETY: Accepts any window handle.
@@ -320,10 +342,10 @@ fn take_focus(hwnd: HWND) {
 
 /// Show the window, position it, and steal foreground focus.
 /// Uses `SW_SHOW` without `SW_RESTORE` to prevent Windows Shell taskbar button creation.
-pub fn show_and_focus_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
+pub fn show_and_focus_window(handle: RawWindowHandle, screen: Screen) -> Result<(), PlatformError> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOW, ShowWindow};
     let hwnd = hwnd_from(handle)?;
-    center_window(handle)?;
+    center_window(hwnd, screen)?;
     cloak_until_painted(hwnd)?;
     // SAFETY: Accepts any window handle.
     unsafe {

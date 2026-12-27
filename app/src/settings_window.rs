@@ -4,7 +4,7 @@
 use crate::home_row::{self, Place as HomeRowPlace};
 use crate::hotkeys::{self, Hotkeys};
 use crate::icons;
-use crate::palette::{action, held_digit, place_rows, shown_action, split_at_match};
+use crate::palette::{self, action, held_digit, place_rows, shown_action, split_at_match};
 use crate::skin;
 use crate::theme;
 use crate::{
@@ -67,6 +67,7 @@ enum Target {
     PaletteHotkey,
     LaunchAtLogin,
     TrayIcon,
+    Screen,
     SuperKey,
     SuperKeyTap,
     Field(SettingsField),
@@ -779,6 +780,7 @@ impl State {
         match &self.place.only {
             Some(Target::PaletteHotkey) => settings.value(GENERAL, "hotkey").is_some(),
             Some(Target::TrayIcon) => !shows_tray_icon(settings),
+            Some(Target::Screen) => screen(settings) != 0,
             Some(Target::SuperKey) => self.host.hotkeys.super_key_choice() != 0,
             Some(Target::SuperKeyTap) => self.host.hotkeys.super_key_tap() != 0,
             Some(Target::Themes) => self.look().theme.name != DEFAULT_THEME,
@@ -800,7 +802,9 @@ impl State {
         match self.place.only.clone() {
             Some(Target::PaletteHotkey) => return self.store_hotkey(0, None),
             Some(Target::TrayIcon) => return self.toggle(0),
-            Some(Target::SuperKey | Target::SuperKeyTap) => return self.choose(0, 0),
+            Some(Target::Screen | Target::SuperKey | Target::SuperKeyTap) => {
+                return self.choose(0, 0);
+            }
             Some(Target::Field(field)) => {
                 if let Some((_, settings)) = self.plugin() {
                     settings.set(&field.key, field.default);
@@ -1005,6 +1009,13 @@ impl State {
                 "Works from anywhere. Click it, then press the new keys",
             )
             .value(shown_hotkey(&self.host.hotkeys.palette_hotkey())),
+            choice_row(
+                Target::Screen,
+                "Open Lumos On",
+                "Which screen, if you have more than one",
+                &palette::SCREENS,
+                screen(self.host.settings.as_ref()),
+            ),
             choice_row(
                 Target::SuperKey,
                 "Super Key",
@@ -1397,6 +1408,11 @@ impl State {
             return;
         }
         match target {
+            Target::Screen => {
+                let (section, key) = palette::SCREEN;
+                theme::choose(settings, section, key, &palette::SCREENS, option);
+                return self.refresh();
+            }
             Target::SuperKey => {
                 self.host.hotkeys.choose_super_key(option);
                 return self.refresh();
@@ -1709,6 +1725,11 @@ fn choice_row(
     row.value(choices[chosen].1)
 }
 
+fn screen(settings: &dyn SettingsApi) -> usize {
+    let (section, key) = palette::SCREEN;
+    theme::choice(settings, section, key, &palette::SCREENS)
+}
+
 fn mode_row(theme: &Theme, settings: &dyn SettingsApi) -> Row {
     const TITLE: &str = "Light or Dark";
     let Some(only) = theme.only else {
@@ -1754,7 +1775,7 @@ fn own_icon(target: &Target) -> &'static str {
     match target {
         Target::PaletteHotkey | Target::SuperKey | Target::SuperKeyTap => "keyboard",
         Target::LaunchAtLogin => "play",
-        Target::TrayIcon => "monitor",
+        Target::TrayIcon | Target::Screen => "monitor",
         Target::Themes => "color",
         Target::Mode => "eye",
         Target::Motion => "video",
