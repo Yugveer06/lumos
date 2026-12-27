@@ -21,8 +21,8 @@ pub use indexer::CrawlScope;
 use indexer::{AppCache, FileIndexer};
 use platform::image::RgbaImage;
 use platform::{
-    ClipboardData, DiscoveredApp, KnownFolder, PlatformServices, create_platform_services,
-    launch_target,
+    ClipboardCapture, ClipboardData, DiscoveredApp, KnownFolder, PlatformServices,
+    create_platform_services, launch_target,
 };
 use search::{SearchEngine, SearchItem};
 use std::{
@@ -373,18 +373,22 @@ impl ClipboardApi for LumosRuntime {
 
 impl LumosRuntime {
     /// Calls back on a background thread with everything copied that is not
-    /// private, and the name of the program it came from.
+    /// private, and the name of the program it came from. Reads nothing while
+    /// it is not wanted.
     pub fn watch_clipboard(
         &self,
+        is_wanted: impl Fn() -> bool + Send + 'static,
         on_change: impl Fn(ClipboardContent, Option<String>) + Send + 'static,
     ) {
-        self.platform.watch_clipboard(Box::new(move |capture| {
+        let on_capture = move |capture: ClipboardCapture| {
             let source = capture.source.as_deref().and_then(Path::file_stem);
             let source = source.map(|name| name.to_string_lossy().into_owned());
             if let Some(content) = to_clipboard_content(capture.data) {
                 on_change(content, source);
             }
-        }));
+        };
+        self.platform
+            .watch_clipboard(Box::new(is_wanted), Box::new(on_capture));
     }
 }
 

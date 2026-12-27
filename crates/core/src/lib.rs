@@ -225,14 +225,14 @@ impl LauncherCore {
 
         // Results keep registration order, and fuzzy file matches are plentiful
         // enough to bury anything registered after them.
-        registry.register(
-            plugins::clipboard::manifest(),
-            Box::new(ClipboardPlugin::new(
-                clipboard_history,
-                clipboard.clone(),
-                browser.clone(),
-            )),
+        let clipboard_manifest = plugins::clipboard::manifest();
+        let clipboard_plugin = ClipboardPlugin::new(
+            clipboard_history,
+            PluginSettings::new(settings.clone(), &clipboard_manifest),
+            clipboard.clone(),
+            browser.clone(),
         );
+        registry.register(clipboard_manifest, Box::new(clipboard_plugin));
 
         register_windows_settings(&mut registry, windows_settings);
 

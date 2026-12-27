@@ -167,8 +167,12 @@ impl PlatformServices for WindowsPlatformServices {
         clipboard::set(data)
     }
 
-    fn watch_clipboard(&self, on_change: Box<dyn Fn(ClipboardCapture) + Send>) {
-        clipboard::watch(on_change);
+    fn watch_clipboard(
+        &self,
+        is_wanted: Box<dyn Fn() -> bool + Send>,
+        on_change: Box<dyn Fn(ClipboardCapture) + Send>,
+    ) {
+        clipboard::watch(is_wanted, on_change);
     }
 
     fn launches_at_login(&self) -> bool {

@@ -201,7 +201,11 @@ fn le_bytes(units: &[u16]) -> Vec<u8> {
 }
 
 /// Calls back on a background thread for every change that is not private.
-pub fn watch(on_change: Box<dyn Fn(ClipboardCapture) + Send>) {
+/// Reads nothing while it is not wanted.
+pub fn watch(
+    is_wanted: Box<dyn Fn() -> bool + Send>,
+    on_change: Box<dyn Fn(ClipboardCapture) + Send>,
+) {
     std::thread::spawn(move || {
         // SAFETY: A message-only window owned by this thread, which pumps it.
         unsafe {
@@ -230,11 +234,16 @@ pub fn watch(on_change: Box<dyn Fn(ClipboardCapture) + Send>) {
                     DispatchMessageW(&raw const message);
                     continue;
                 }
+                // What was copied during a pause must not count when it ends now.
+                let was_wanted = is_wanted();
                 std::thread::sleep(SETTLE_TIME);
                 let current = GetClipboardSequenceNumber();
                 if current != seen {
                     seen = current;
-                    if let Some(capture) = capture() {
+                    if was_wanted
+                        && is_wanted()
+                        && let Some(capture) = capture()
+                    {
                         on_change(capture);
                     }
                 }

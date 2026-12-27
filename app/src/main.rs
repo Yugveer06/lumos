@@ -138,8 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         plugins_folder: plugins::folder(),
         check_permissions: plugins::check_permissions,
     })));
-    let recorder = ClipboardRecorder::new(clipboard_history, settings.clone());
-    runtime.watch_clipboard(move |content, source| recorder.copied(content, source));
+    record_clipboard(&runtime, clipboard_history, settings.clone());
     keep_rates_current(rates, storage, settings.clone());
     CORE_STATE.set(Some(core.clone()));
     UPDATES.set(Some(updates));
@@ -288,6 +287,19 @@ fn open_settings(window: &LauncherWindow) {
     if let Err(e) = opened {
         eprintln!("Failed to open settings: {e}");
     }
+}
+
+fn record_clipboard(
+    runtime: &LumosRuntime,
+    history: Arc<ClipboardHistory>,
+    settings: Arc<dyn SettingsApi>,
+) {
+    let recorder = Arc::new(ClipboardRecorder::new(history, settings));
+    let recording = recorder.clone();
+    runtime.watch_clipboard(
+        move || recording.is_recording(),
+        move |content, source| recorder.copied(content, source),
+    );
 }
 
 /// Crawling the Start Menu and resolving shortcuts is too slow for the UI
