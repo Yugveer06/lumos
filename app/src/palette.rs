@@ -1677,6 +1677,8 @@ impl Palette {
         chosen: Chosen,
         result: Result<AfterAction, CoreError>,
     ) {
+        // It can have changed a setting, as a pause does.
+        settings_window::refresh();
         match result {
             Ok(AfterAction::Wait(run)) => self.begin(window, chosen, run),
             Ok(AfterAction::Say(outcome)) => {
