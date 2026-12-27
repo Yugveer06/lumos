@@ -2,7 +2,8 @@
 //! it. What can be done with the selected item is in `palette.rs`.
 
 use crate::palette::{
-    ANSWER, Palette, action, current_page, open_menu, selected_item, shown_action, update_results,
+    ANSWER, DETAILS, Palette, action, current_page, open_menu, selected_item, shown_action,
+    update_results,
 };
 use crate::{
     Action, LauncherWindow, Location, MenuKind, UPDATES, open_settings, plugins, settings_window,
@@ -83,7 +84,8 @@ pub fn lay_out(entries: &mut [Action]) {
 
 /// Plugins name their actions as they like, so the words decide.
 fn icon_of(action: &PageAction) -> &'static str {
-    const BY_ID: [(&str, &str); 13] = [
+    const BY_ID: [(&str, &str); 14] = [
+        (DETAILS, "eye"),
         (COMMAND_SETTINGS, "settings"),
         (PLUGIN_SETTINGS, "settings"),
         (SHORTCUT, "keyboard"),

@@ -41,6 +41,7 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 | `Alt J`, `Alt K` | Down, up |
 | `Alt L`, `Alt H` | Open, back |
 | `Ctrl K` | All actions for the selected result |
+| `Alt Enter` | Everything about it: facts, text and picture |
 | `Ctrl Shift K` | What its plugin offers |
 | `Ctrl Shift ,` | Set it up: shortcut, alias, on or off |
 | `Ctrl P` | Choose what the list shows |

@@ -341,6 +341,7 @@ pub fn apply(target: &Skin<'_>, look: &Look, folder: &Path, has_glass: bool) {
         ACTION.take();
         MOST_ACTIONS.set(usize::MAX);
         target.set_actions_frame(Part::default());
+        target.set_has_foot(false);
         return;
     };
     let source = Source { look, folder };
@@ -388,8 +389,73 @@ pub fn apply(target: &Skin<'_>, look: &Look, folder: &Path, has_glass: bool) {
     target.set_actions_in_result(actions.is_in_result);
     ACTION.set(actions.text.clone());
     target.set_hides_scrollbar(skin.results.hides_scrollbar);
+    apply_foot(target, skin, window);
     apply_controls(target, &source, skin, window);
     apply_motion(target, skin, look.has_motion);
+}
+
+/// Where the row at the bottom begins that says where the user is. Pages leave
+/// it free, so that it looks the same as below the results. `None` if the theme
+/// has this elsewhere, or lets it float above the page.
+fn foot_of(skin: &skin::Skin, window: Room) -> Option<f32> {
+    /// How far above the name its line or surface may begin.
+    const EDGE: f32 = 12.0;
+    let usual = usual_location();
+    let mut parts = skin.parts.iter();
+    let location = parts.find(|part| part.show == Content::Location);
+    let location = location.unwrap_or(&usual);
+    let top = |part: &skin::Part| window.place(part.x, part.y, part.width, part.height).y;
+    let name = top(location);
+    if skin.actions.frame.is_some() || location.layer == Layer::Above || name < window.height / 2.0
+    {
+        return None;
+    }
+    let tops = skin.parts.iter().filter(|part| part.when == When::List);
+    let tops = tops
+        .map(top)
+        .filter(|top| (name - EDGE..=name).contains(top));
+    Some(tops.fold(name, f32::min))
+}
+
+/// Pages have the same actions in the row at the bottom, also if the theme
+/// has them beside the selected result.
+fn apply_foot(target: &Skin<'_>, skin: &skin::Skin, window: Room) {
+    let foot = foot_of(skin, window);
+    target.set_has_foot(foot.is_some());
+    let Some(foot) = foot else {
+        return;
+    };
+    let page = target.get_page();
+    target.set_page(Place {
+        height: page.height.min(foot - page.y),
+        ..page
+    });
+    let actions = target.get_actions();
+    let are_there = !skin.actions.is_in_result && !skin.actions.is_column && actions.y >= foot;
+    let location = target.get_location();
+    let padding = skin
+        .parts
+        .iter()
+        .find(|part| part.show == Content::Location);
+    let edge = location.x + padding.map_or(0.0, |part| part.padding);
+    let x = (location.x + location.width).min(window.width / 3.0);
+    target.set_foot_align(if are_there {
+        target.get_actions_align()
+    } else {
+        PartAlign::Right
+    });
+    target.set_foot(if are_there {
+        actions
+    } else {
+        // Buttons can be higher than the name beside them.
+        let height = target.get_first_action().height.max(location.height);
+        Place {
+            x,
+            y: location.y + (location.height - height) / 2.0,
+            width: window.width - edge - x,
+            height,
+        }
+    });
 }
 
 fn apply_parts(
@@ -402,6 +468,14 @@ fn apply_parts(
     let mut own = source.readable(&skin.parts, has_glass);
     if !own.iter().any(|part| part.show == Content::Location) {
         own.push(usual_location());
+    }
+    if let Some(foot) = foot_of(skin, window) {
+        for part in &mut own {
+            let place = window.place(part.x, part.y, part.width, part.height);
+            if part.when == When::List && place.y >= foot {
+                part.when = When::Always;
+            }
+        }
     }
     let (above, own): (Vec<_>, Vec<_>) =
         own.into_iter().partition(|part| part.layer == Layer::Above);
@@ -819,6 +893,35 @@ fn outline(part: &Part, row: usize) -> Vec<CardShape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_leave_the_row_at_the_bottom_free() {
+        let window = Room {
+            width: 700.0,
+            height: 440.0,
+        };
+        let part = |show, y, height| skin::Part {
+            show,
+            when: When::List,
+            y,
+            height,
+            ..skin::Part::default()
+        };
+        let skin = |parts| skin::Skin {
+            parts,
+            ..skin::Skin::default()
+        };
+        let frame = part(Content::Box, 67.0, -46.0);
+        let line = part(Content::Box, -38.0, 1.0);
+        let name = part(Content::Location, -32.0, 26.0);
+        let below_line = skin(vec![frame.clone(), line, name.clone()]);
+        assert_eq!(foot_of(&below_line, window), Some(402.0));
+        let alone = skin(vec![frame.clone(), name]);
+        assert_eq!(foot_of(&alone, window), Some(408.0));
+        assert_eq!(foot_of(&skin(vec![frame]), window), Some(406.0));
+        let on_top = skin(vec![part(Content::Location, 10.0, 26.0)]);
+        assert_eq!(foot_of(&on_top, window), None);
+    }
 
     #[test]
     fn lengths_below_zero_count_from_the_other_edge() {

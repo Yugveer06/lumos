@@ -111,6 +111,10 @@ export global Skin {
     in property <length> actions-gap;
     in property <bool> actions-are-column;
     in property <bool> actions-in-result;
+    // The row at the bottom is there in pages too, with actions here.
+    in property <bool> has-foot;
+    in property <Place> foot;
+    in property <PartAlign> foot-align;
     in property <Part> first-action;
     in property <Part> other-action;
 

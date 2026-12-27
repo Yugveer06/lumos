@@ -932,11 +932,23 @@ impl LauncherCore {
             .map_or_else(Vec::new, |provider| provider.page_filters(&view.command_id))
     }
 
-    /// Settings of a page that opens with the choice made last.
-    fn remembering(&self, view: &ListView) -> Option<PluginSettings> {
+    fn command_manifest(&self, view: &ListView) -> Option<(&PluginManifest, &CommandManifest)> {
         let manifest = self.manifest(&view.plugin_id)?;
         let mut commands = manifest.commands.iter();
         let command = commands.find(|command| command.id == view.command_id)?;
+        Some((manifest, command))
+    }
+
+    /// Whether the plugin lets the details of its items open on a page.
+    #[must_use]
+    pub fn shows_details(&self, view: &ListView) -> bool {
+        self.command_manifest(view)
+            .is_some_and(|(_, command)| command.details)
+    }
+
+    /// Settings of a page that opens with the choice made last.
+    fn remembering(&self, view: &ListView) -> Option<PluginSettings> {
+        let (manifest, command) = self.command_manifest(view)?;
         command.remembers_filter.then(|| self.settings_of(manifest))
     }
 
@@ -1357,6 +1369,27 @@ mod tests {
             provider: Box::new(notes),
         }]);
         core
+    }
+
+    #[test]
+    fn a_plugin_can_leave_out_details() {
+        for (options, expected) in [("", true), ("details = false", false)] {
+            let mut manifest = plugins::plugin_manifest_from_toml(&format!(
+                "[plugin]\nid = \"me.notes\"\nname = \"Notes\"\nauthor = \"me\"\nversion = \"1\"\n\
+                 [[commands]]\nid = \"search\"\ntitle = \"Search\"\nmode = \"ListView\"\n{options}"
+            ))
+            .unwrap();
+            manifest.source = PluginSource::Script {
+                folder: String::new(),
+            };
+            let mut core = core();
+            core.registry.replace_installed(vec![RegisteredPlugin {
+                manifest,
+                provider: Box::new(Notes::default()),
+            }]);
+            let (view, _) = core.page_of_item("me.notes/search/7").unwrap();
+            assert_eq!(core.shows_details(&view), expected, "{options}");
+        }
     }
 
     #[test]

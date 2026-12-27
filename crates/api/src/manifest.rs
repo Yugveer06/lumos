@@ -67,6 +67,10 @@ pub struct PluginManifest {
     pub widget: Option<WidgetManifest>,
 }
 
+const fn shows_details() -> bool {
+    true
+}
+
 /// A single command entry point.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommandManifest {
@@ -88,6 +92,9 @@ pub struct CommandManifest {
     /// The page opens with the choice made last instead of the first one.
     #[serde(default)]
     pub remembers_filter: bool,
+    /// Everything about an item of the page can be read on a page of its own.
+    #[serde(default = "shows_details")]
+    pub details: bool,
     pub settings: Option<SettingsSchema>,
 }
 

@@ -44,6 +44,7 @@ impl Bench {
                 PageFilter::new("old", "clock"),
             ],
             remembers_filter: false,
+            details: true,
             settings: None,
         };
         let manifest = PluginManifest {

@@ -25,7 +25,7 @@ error = "#a00000"
 [skin]
 width = 700
 height = 440
-page = { x = 14, y = 68, width = -14, height = -14 }
+page = { x = 14, y = 68, width = -14, height = -48 }
 parts = [
   { background = "background", edge = "raised" },
   # title bar
@@ -39,7 +39,7 @@ parts = [
   { x = 80, y = 34, width = -152, height = 23, background = "#ffffff", edge = "sunken" },
   { show = "filter", x = -142, y = 34, width = 130, height = 23, padding = 7, background = "#ffffff", edge = "sunken" },
   # list
-  { when = "page", x = 12, y = 67, width = -12, height = -12, background = "#ffffff", edge = "sunken" },
+  { when = "page", x = 12, y = 67, width = -12, height = -46, background = "#ffffff", edge = "sunken" },
   { when = "list", x = 12, y = 67, width = -12, height = -46, background = "#ffffff", edge = "sunken" },
   { show = "text", when = "list", text = "Name", x = 14, y = 69, width = 256, height = 19, padding = 6, background = "background", edge = "raised" },
   { show = "text", when = "list", text = "In Folder", x = 270, y = 69, width = 296, height = 19, padding = 6, background = "background", edge = "raised" },
