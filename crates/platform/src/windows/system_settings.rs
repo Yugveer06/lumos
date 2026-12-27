@@ -6,7 +6,7 @@ use super::icon_extractor::ComGuard;
 use super::wide;
 use crate::PlatformError;
 use api::{SettingTarget, WINDOWS_SETTING_ID, WindowsSetting};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr;
@@ -189,8 +189,9 @@ fn settings_pages(lists: &[String], load: impl Fn(&str) -> Option<String>) -> Ve
         .map(|entry| (entry.file_name.as_str(), entry.name.as_str()))
         .collect();
     let mut areas: HashMap<&str, String> = HashMap::new();
-    let mut seen = HashSet::new();
-    let mut settings = Vec::new();
+    // Where in `settings` each name of a page is.
+    let mut seen: HashMap<(&str, String), usize> = HashMap::new();
+    let mut settings: Vec<WindowsSetting> = Vec::new();
     for entry in &first {
         let Some(place) = &entry.place else {
             continue;
@@ -201,9 +202,17 @@ fn settings_pages(lists: &[String], load: impl Fn(&str) -> Option<String>) -> Ve
         let Some(name) = load(&entry.name) else {
             continue;
         };
-        if !seen.insert((place.page.as_str(), name.to_lowercase())) {
-            continue;
-        }
+        let words = entry.words.as_deref().and_then(&load);
+        let words = words.unwrap_or_default().to_lowercase();
+        match seen.entry((place.page.as_str(), name.to_lowercase())) {
+            hash_map::Entry::Occupied(same) => {
+                let known = &mut settings[*same.get()].words;
+                known.push(';');
+                known.push_str(&words);
+                continue;
+            }
+            hash_map::Entry::Vacant(new) => new.insert(settings.len()),
+        };
         let area = areas.entry(&place.page).or_insert_with(|| {
             let page = &place.page;
             let entry = names.get(format!("AAA_{page}").as_str());
@@ -217,12 +226,11 @@ fn settings_pages(lists: &[String], load: impl Fn(&str) -> Option<String>) -> Ve
             );
             load(&reference).unwrap_or_default()
         });
-        let words = entry.words.as_deref().and_then(&load);
         settings.push(WindowsSetting {
             id: format!("{WINDOWS_SETTING_ID}{}", entry.file_name),
             name,
             area: area.clone(),
-            words: words.unwrap_or_default().to_lowercase(),
+            words,
             target: SettingTarget::Settings(place.arguments()),
         });
     }
@@ -481,12 +489,22 @@ mod tests {
 
     #[test]
     fn shows_a_name_once_on_each_page() {
-        let lists = [list(&[
+        let mut lists = [list(&[
             content("Sound-2", &nodes("SettingsPageA", &[("Setting", "Two")])),
             content("Sound", &nodes("SettingsPageA", &[("Setting", "One")])),
             content("Sound-3", &nodes("SettingsPageB", &[])),
         ])];
-        let found = settings_pages(&lists, |_| Some("Sound".to_string()));
+        for (name, words) in [("Sound-2", "loud"), ("Sound", "quiet")] {
+            let start = format!("<Filename>{name}</Filename>");
+            let words = format!("{start}<HighKeywords>{words}</HighKeywords>");
+            lists[0] = lists[0].replace(&start, &words);
+        }
+        let found = settings_pages(&lists, |text| {
+            let is_word = ["loud", "quiet"].contains(&text);
+            Some(if is_word { text } else { "Sound" }.to_string())
+        });
+        // Windows gives each of them words of its own.
+        assert_eq!(found[0].words, "quiet;loud");
         let found: Vec<&str> = found.iter().map(|setting| setting.id.as_str()).collect();
         assert_eq!(found, ["windows-setting:Sound", "windows-setting:Sound-3"]);
     }

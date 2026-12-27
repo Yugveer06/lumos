@@ -32,7 +32,7 @@ struct Searched {
 struct Text {
     /// Of the setting in the list.
     position: usize,
-    name: String,
+    names: Vec<String>,
     words: Vec<String>,
 }
 
@@ -46,14 +46,14 @@ enum Match {
 
 impl Text {
     fn matches(&self, text: &str) -> Option<Match> {
-        if self.name.starts_with(text) {
+        if self.names.iter().any(|name| name.starts_with(text)) {
             return Some(Match::StartOfName);
         }
         let is_named = |typed: &str| {
-            let mut words = self.name.split(|c: char| !c.is_alphanumeric());
+            let mut words = self.names.iter().flat_map(|name| name.split(' '));
             words.any(|word| word.starts_with(typed))
         };
-        if text.split_whitespace().all(is_named) {
+        if text.split(' ').all(is_named) {
             return Some(Match::WordsOfName);
         }
         let is_found = self.words.iter().any(|word| word.starts_with(text));
@@ -61,9 +61,21 @@ impl Text {
     }
 }
 
-/// In small letters, and so that `wifi` and `Wi-Fi` are the same.
-fn plain(text: &str) -> String {
-    text.trim().to_lowercase().replace('-', "")
+/// Its words in small letters. With a hyphen in it, once with the parts as
+/// words and once as one, so that `Wi-Fi` is both `wi fi` and `wifi`.
+fn spellings(text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let words = |text: &str| {
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+        words.join(" ")
+    };
+    let mut spellings = vec![words(&text)];
+    if text.contains('-') {
+        spellings.push(words(&text.replace('-', "")));
+    }
+    spellings.retain(|spelling| !spelling.is_empty());
+    spellings
 }
 
 impl Searched {
@@ -73,21 +85,27 @@ impl Searched {
             .enumerate()
             .map(|(position, setting)| Text {
                 position,
-                name: plain(&setting.name),
-                words: setting.words.split(';').map(plain).collect(),
+                names: spellings(&setting.name),
+                words: setting.words.split(';').flat_map(spellings).collect(),
             })
             .collect();
-        texts.sort_by(|a, b| a.name.cmp(&b.name));
+        texts.sort_by(|a, b| a.names.cmp(&b.names));
         Self { settings, texts }
     }
 
     /// All of them by name if there is no `text`.
     fn find(&self, text: &str, max_results: usize) -> Vec<&WindowsSetting> {
-        let text = plain(text);
+        let mut typed = spellings(text);
+        if text.trim().is_empty() {
+            typed.push(String::new());
+        }
         let mut found: Vec<(Match, usize)> = self
             .texts
             .iter()
-            .filter_map(|it| Some((it.matches(&text)?, it.position)))
+            .filter_map(|it| {
+                let matches = typed.iter().filter_map(|text| it.matches(text));
+                Some((matches.min()?, it.position))
+            })
             .collect();
         found.sort_by(|(a, _), (b, _)| a.cmp(b));
         found
@@ -292,11 +310,18 @@ mod tests {
             setting("Manage Wi-Fi", ""),
             setting("Wi-Fi settings", ""),
             setting("Mouse pointer speed", ""),
+            setting("Double-click speed", ""),
         ]);
         let found = |text| core.query_in(Scope::Settings, text, 50);
-        for text in ["wifi", "Wi-Fi"] {
-            assert_eq!(titles(&found(text)), ["Wi-Fi settings", "Manage Wi-Fi"]);
+        for text in ["wifi", "Wi-Fi", "wi fi"] {
+            assert_eq!(titles(&found(text))[0], "Wi-Fi settings", "{text}");
+            assert!(titles(&found(text)).contains(&"Manage Wi-Fi"), "{text}");
         }
+        assert_eq!(found("wifi").len(), 2);
+        assert_eq!(titles(&found("click sp")), ["Double-click speed"]);
+        assert_eq!(titles(&found("mouse-pointer")), ["Mouse pointer speed"]);
+        assert!(found("-").is_empty());
+        assert!(found("&").is_empty());
         assert_eq!(titles(&found("mouse sp")), ["Mouse pointer speed"]);
         assert!(found("ointer").is_empty());
     }

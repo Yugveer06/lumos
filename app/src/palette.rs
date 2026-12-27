@@ -440,10 +440,14 @@ pub fn update_in_place(window: &LauncherWindow, core: &Core, is_new: bool) {
         let rows = found.iter().map(|item| item.about.as_str());
         row_of(rows, &about, before)
     });
-    let is_unchosen = is_new && before == 0 && !window.get_details_open();
+    let has_actions_open = window.get_menu() == MenuKind::Actions;
+    let is_unchosen = is_new && before == 0 && !window.get_details_open() && !has_actions_open;
     if same.is_none() {
         // They would be about another item now.
         leave_details(window);
+        if has_actions_open {
+            window.set_menu(MenuKind::Closed);
+        }
     }
     let selected = if is_unchosen {
         0
