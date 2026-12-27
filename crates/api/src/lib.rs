@@ -222,9 +222,9 @@ pub trait CommandProvider {
         Ok(String::new())
     }
 
-    /// What to offer when nothing at all matches `text`.
-    fn fallbacks(&self, _text: &str) -> Vec<Command> {
-        Vec::new()
+    /// The command as it is offered for `words`, if it makes use of them.
+    fn with_words(&self, _command_id: &str, _words: &str) -> Option<Command> {
+        None
     }
 
     /// Label and value pairs shown on the plugin's settings page.

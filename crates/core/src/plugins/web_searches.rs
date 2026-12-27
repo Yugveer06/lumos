@@ -1,4 +1,4 @@
-//! `lumos.web-searches` built-in plugin — fallback web search commands.
+//! `lumos.web-searches` built-in plugin — web search commands.
 
 use crate::placeholder::{PlaceholderContext, PlaceholderResolver};
 use crate::plugins::builtin_manifest;
@@ -22,6 +22,38 @@ struct WebSearchEntry {
     homepage: &'static str,
 }
 
+impl WebSearchEntry {
+    /// Searches for `words`, or opens the homepage without any.
+    fn result(&self, words: &str) -> Command {
+        let (id, action) = if words.is_empty() {
+            (format!("{ID}/{}", self.id), self.homepage.to_string())
+        } else {
+            let url = self.address(words);
+            (format!("{ID}:{url}"), url)
+        };
+        Command {
+            id,
+            title: self.title.into(),
+            kind: "Web".into(),
+            icon: Some("web".into()),
+            action,
+            ..Command::default()
+        }
+    }
+
+    fn address(&self, words: &str) -> String {
+        let ctx = PlaceholderContext {
+            // Percent-encode at the boundary so bare `{Query}` in the URL
+            // templates can't split/invalidate URLs. Templates must keep the
+            // bare form — never `{Query|percent-encode}` here, or the query
+            // would double-encode (`%` → `%25` → `%2525`).
+            query: Some(PlaceholderResolver::percent_encode(words)),
+            ..Default::default()
+        };
+        PlaceholderResolver::resolve(self.template, &ctx)
+    }
+}
+
 const ENTRIES: &[WebSearchEntry] = &[
     WebSearchEntry {
         id: "google",
@@ -43,9 +75,8 @@ const ENTRIES: &[WebSearchEntry] = &[
     },
 ];
 
-/// Finds results by the name of a search engine, and offers all of them when
-/// nothing else matches. The id of a result holds its address, because running
-/// it is only told the id.
+/// Finds results by the name of a search engine. The id of a result holds its
+/// address, because running it is only told the id.
 pub struct WebSearchesPlugin {
     settings: PluginSettings,
     browser: Rc<dyn BrowserApi>,
@@ -61,18 +92,6 @@ impl WebSearchesPlugin {
         ENTRIES
             .iter()
             .filter(|entry| self.settings.is_command_enabled(entry.id))
-    }
-
-    fn resolve(template: &str, query: &str) -> String {
-        let ctx = PlaceholderContext {
-            // Percent-encode at the boundary so bare `{Query}` in the URL
-            // templates can't split/invalidate URLs. Templates must keep the
-            // bare form — never `{Query|percent-encode}` here, or the query
-            // would double-encode (`%` → `%25` → `%2525`).
-            query: Some(PlaceholderResolver::percent_encode(query)),
-            ..Default::default()
-        };
-        PlaceholderResolver::resolve(template, &ctx)
     }
 }
 
@@ -90,47 +109,16 @@ impl api::CommandProvider for WebSearchesPlugin {
             .filter_map(|entry| {
                 let alias = self.settings.alias(entry.id);
                 let terms = search_terms(entry.title, &alias, text)?;
-                let (id, action) = if terms.is_empty() {
-                    (
-                        format!("{}/{}", self.id(), entry.id),
-                        entry.homepage.to_string(),
-                    )
-                } else {
-                    let url = Self::resolve(entry.template, terms);
-                    (format!("{}:{url}", self.id()), url)
-                };
-                Some(Command {
-                    id,
-                    title: entry.title.into(),
-                    kind: "Web".into(),
-                    icon: Some("web".into()),
-                    action,
-                    ..Command::default()
-                })
+                Some(entry.result(terms))
             })
             .take(max_results)
             .collect()
     }
 
-    fn fallbacks(&self, text: &str) -> Vec<Command> {
-        let preferred = self.settings.text("default_fallback");
-        let mut entries: Vec<_> = self.enabled_entries().collect();
-        entries.sort_by_key(|entry| entry.id != preferred);
-        entries
-            .into_iter()
-            .map(|entry| {
-                let url = Self::resolve(entry.template, text.trim());
-                Command {
-                    id: format!("{}:{url}", self.id()),
-                    title: entry.title.into(),
-                    kind: "Web".into(),
-                    icon: Some("web".into()),
-                    section: Some(format!("Use \"{}\" with", text.trim())),
-                    action: url,
-                    ..Command::default()
-                }
-            })
-            .collect()
+    fn with_words(&self, command_id: &str, words: &str) -> Option<Command> {
+        let mut entries = ENTRIES.iter();
+        let entry = entries.find(|entry| entry.id == command_id)?;
+        Some(entry.result(words))
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
@@ -190,15 +178,8 @@ mod tests {
         let titles = |commands: Vec<Command>| -> Vec<String> {
             commands.into_iter().map(|command| command.title).collect()
         };
-        assert_eq!(
-            titles(plugin.fallbacks("rust")),
-            ["Google Search", "Bing", "DuckDuckGo"]
-        );
-        set("default_fallback", json!("duckduckgo"));
+        assert_eq!(titles(plugin.query("bing cats", 10)), ["Bing"]);
         set("disabled_commands", json!(["bing"]));
-        let fallbacks = plugin.fallbacks(" rust ");
-        assert_eq!(fallbacks[0].action, "https://duckduckgo.com/?q=rust");
-        assert_eq!(titles(fallbacks), ["DuckDuckGo", "Google Search"]);
         assert!(plugin.query("bing cats", 10).is_empty());
 
         assert!(plugin.query("g cats", 10).is_empty());

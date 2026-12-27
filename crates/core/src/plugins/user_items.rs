@@ -169,13 +169,24 @@ impl UserItems {
                     })?;
                 let is_addressed =
                     self.takes_words(item) && self.settings.is_command_enabled(&item.key());
-                let id = format!("{}/{}/{words}", self.kind.plugin_id, item.id);
+                let id = self.id_with_words(item, words);
                 is_addressed.then(|| (length, (item.clone(), id, words.to_string())))
             })
             .collect();
         found.sort_by_key(|(length, _)| std::cmp::Reverse(*length));
         found.truncate(max_results);
         found.into_iter().map(|(_, found)| found).collect()
+    }
+
+    /// The item with this key if it takes words, and its command id with them.
+    pub fn with_words(&self, key: &str, words: &str) -> Option<(UserItem, String)> {
+        let item = self.find(key).filter(|item| self.takes_words(item))?;
+        let id = self.id_with_words(&item, words);
+        Some((item, id))
+    }
+
+    fn id_with_words(&self, item: &UserItem, words: &str) -> String {
+        format!("{}/{}/{words}", self.kind.plugin_id, item.id)
     }
 
     /// The item and words that a command id stands for.

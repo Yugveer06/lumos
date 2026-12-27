@@ -21,6 +21,7 @@ use std::time::Instant;
 use usage::Usage;
 
 mod error;
+mod fallbacks;
 mod file_kind;
 mod jobs;
 pub mod placeholder;
@@ -34,6 +35,7 @@ mod usage;
 use jobs::Next;
 
 pub use error::CoreError;
+pub use fallbacks::Fallback;
 pub use jobs::{Chosen, JOB_ID, Job, JobState, Jobs, Message, SIGN_DELAY, Session, about};
 pub use placeholder::{PlaceholderContext, PlaceholderResolver};
 pub use plugin_registry::{PluginRegistry, RegisteredPlugin, RegisteredWidget};
@@ -366,12 +368,13 @@ impl LauncherCore {
             Vec::new()
         };
         if !addressed.is_empty() {
-            // Web searches are for when there is nothing else.
-            found.retain(|command| command.section.is_none());
             found = addressed
                 .into_iter()
                 .chain(in_section("Everything Else", found))
                 .collect();
+        }
+        if scope == Scope::All {
+            found.extend(self.fallbacks_for(text, &found));
         }
         self.shown.replace(found.clone());
         found
@@ -597,10 +600,6 @@ impl LauncherCore {
         };
         let files = files.unwrap_or(commands.len());
         commands.splice(files..files, settings);
-        if commands.is_empty() && !text.trim().is_empty() && scope == Scope::All {
-            let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
-            commands.extend(enabled.flat_map(|plugin| plugin.provider.fallbacks(text)));
-        }
         commands.truncate(max_results);
         commands
     }
@@ -729,51 +728,55 @@ impl LauncherCore {
     /// Commands listed by name: those that open a page, act right away or were
     /// made by the user.
     fn root_commands(&self) -> impl Iterator<Item = RootCommand> {
-        self.registry.plugins().iter().flat_map(|plugin| {
-            let settings = self.settings_of(&plugin.manifest);
-            let is_found_by_its_plugin = plugin.manifest.id == plugins::web_searches::ID;
-            let declared = plugin.manifest.commands.iter().filter_map(|command| {
-                let view = || ListView::of(&plugin.manifest, command);
-                let activation = match command.mode {
-                    CommandMode::ListView | CommandMode::GridView => Activation::Page(view()),
-                    CommandMode::FormView => Activation::Form(view()),
-                    CommandMode::NoView => Activation::Run,
-                    _ => return None,
-                };
-                let result = Command {
-                    id: command.id.clone(),
-                    title: command.title.clone(),
-                    kind: COMMAND.to_string(),
-                    icon: Some(plugin.manifest.icon_name(Some(&command.id)).to_string()),
-                    ..Command::default()
-                };
-                Some((result, activation, Some(command.other_names.clone())))
-            });
-            let made = plugin.provider.user_commands().into_iter().map(|command| {
-                let activation = if plugin.provider.takes_query(&command.id) {
-                    Activation::Complete(format!("{} ", command.title))
-                } else {
-                    Activation::Run
-                };
-                (command, activation, None)
-            });
-            let commands: Vec<RootCommand> = declared
-                .chain(made)
-                .filter(|(command, ..)| settings.is_command_enabled(&command.id))
-                .map(|(command, activation, other_names)| RootCommand {
-                    is_found_by_its_plugin,
-                    alias: settings.alias(&command.id),
-                    activation,
-                    is_made_by_user: other_names.is_none(),
-                    other_names: other_names.unwrap_or_default(),
-                    result: Command {
-                        id: format!("{}/{}", plugin.manifest.id, command.id),
-                        ..command
-                    },
-                })
-                .collect();
-            commands
-        })
+        let plugins = self.registry.plugins().iter();
+        let commands = plugins.flat_map(|plugin| self.commands_in(plugin));
+        commands.filter(|command| command.is_on)
+    }
+
+    /// Those of one plugin, with the ones that are turned off.
+    fn commands_in(&self, plugin: &RegisteredPlugin) -> Vec<RootCommand> {
+        let settings = self.settings_of(&plugin.manifest);
+        let is_found_by_its_plugin = plugin.manifest.id == plugins::web_searches::ID;
+        let declared = plugin.manifest.commands.iter().filter_map(|command| {
+            let view = || ListView::of(&plugin.manifest, command);
+            let activation = match command.mode {
+                CommandMode::ListView | CommandMode::GridView => Activation::Page(view()),
+                CommandMode::FormView => Activation::Form(view()),
+                CommandMode::NoView => Activation::Run,
+                _ => return None,
+            };
+            let result = Command {
+                id: command.id.clone(),
+                title: command.title.clone(),
+                kind: COMMAND.to_string(),
+                icon: Some(plugin.manifest.icon_name(Some(&command.id)).to_string()),
+                ..Command::default()
+            };
+            Some((result, activation, Some(command.other_names.clone())))
+        });
+        let made = plugin.provider.user_commands().into_iter().map(|command| {
+            let activation = if plugin.provider.takes_query(&command.id) {
+                Activation::Complete(format!("{} ", command.title))
+            } else {
+                Activation::Run
+            };
+            (command, activation, None)
+        });
+        declared
+            .chain(made)
+            .map(|(command, activation, other_names)| RootCommand {
+                is_found_by_its_plugin,
+                is_on: settings.is_command_enabled(&command.id),
+                alias: settings.alias(&command.id),
+                activation,
+                is_made_by_user: other_names.is_none(),
+                other_names: other_names.unwrap_or_default(),
+                result: Command {
+                    id: format!("{}/{}", plugin.manifest.id, command.id),
+                    ..command
+                },
+            })
+            .collect()
     }
 
     #[must_use]
@@ -1046,6 +1049,7 @@ impl LauncherCore {
             let id = format!("{}/{key}", view.plugin_id);
             self.usage.forget(&id);
             let _ = self.set_space_key(&id, "");
+            self.remove_fallback(&id);
         }
         Ok(after)
     }
@@ -1140,6 +1144,7 @@ struct RootCommand {
     alias: String,
     other_names: Vec<String>,
     is_made_by_user: bool,
+    is_on: bool,
     is_found_by_its_plugin: bool,
 }
 
@@ -1201,6 +1206,7 @@ fn starts_with(title: &str, query: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod test_support {
+    use crate::{Command, LauncherCore};
     use api::{
         ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingTarget, SettingsApi,
         StorageApi, WindowsSetting, WindowsSettingsApi,
@@ -1208,6 +1214,17 @@ pub(crate) mod test_support {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
+
+    /// What the search finds, without the fallback commands below it.
+    pub fn results(core: &LauncherCore, text: &str, max_results: usize) -> Vec<Command> {
+        let mut found = core.query(text, max_results);
+        let is_fallback = |command: &Command| {
+            let section = command.section.as_deref().unwrap_or_default();
+            section.starts_with("Use \"")
+        };
+        found.retain(|command| !is_fallback(command));
+        found
+    }
 
     #[derive(Default)]
     pub struct MemoryStorage(Mutex<HashMap<String, String>>);
@@ -1287,7 +1304,7 @@ pub(crate) mod test_support {
 pub(crate) mod tests {
     use super::*;
     use crate::test_support::{
-        MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage, MockWindowsSettings,
+        MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage, MockWindowsSettings, results,
     };
     use api::UpdateState;
     use serde_json::json;
@@ -1561,15 +1578,15 @@ pub(crate) mod tests {
     #[test]
     fn list_view_commands_appear_only_when_they_match() {
         let core = core();
-        assert_eq!(titles(&core.query("swi", 10)), ["Switch Windows"]);
-        assert_eq!(titles(&core.query("windows", 10)), ["Switch Windows"]);
+        assert_eq!(titles(&results(&core, "swi", 10)), ["Switch Windows"]);
+        assert_eq!(titles(&results(&core, "windows", 10)), ["Switch Windows"]);
         assert!(!titles(&core.query("indows", 10)).contains(&"Switch Windows"));
         assert!(!titles(&core.query("", 10)).contains(&"Switch Windows"));
     }
 
     #[test]
     fn partial_command_matches_stay_below_the_best_apps() {
-        let results = core().query("win", 10);
+        let results = results(&core(), "win", 10);
         assert_eq!(
             titles(&results)[..5],
             ["App 0", "App 1", "App 2", "Switch Windows", "App 3"]
@@ -1608,7 +1625,7 @@ pub(crate) mod tests {
             browser: browser.clone(),
             ..services()
         });
-        let results = core.query("google rust", 10);
+        let results = results(&core, "google rust", 10);
         assert_eq!(titles(&results), ["Google Search", "google rust.txt"]);
         core.execute_item(&results[0].id).unwrap();
         assert_eq!(
@@ -1629,8 +1646,11 @@ pub(crate) mod tests {
             ..services()
         });
         let found = |scope, text: &str| -> Vec<String> {
-            let results = core.query_in(scope, text, 100);
-            let ids = results.into_iter().map(|command| command.id);
+            let found = match scope {
+                Scope::All => results(&core, text, 100),
+                _ => core.query_in(scope, text, 100),
+            };
+            let ids = found.into_iter().map(|command| command.id);
             ids.filter(|id| id.starts_with("lumos.web-searches"))
                 .collect()
         };
@@ -1644,7 +1664,7 @@ pub(crate) mod tests {
         assert_eq!(found(Scope::Commands, "goo"), [GOOGLE]);
         assert_eq!(found(Scope::All, "google"), [GOOGLE]);
         assert!(found(Scope::All, "search").is_empty());
-        let by_name = core.query("goo", 100);
+        let by_name = results(&core, "goo", 100);
         assert_eq!(titles(&by_name)[9..], ["App 9", "Google Search"]);
 
         let (owner, command) = core.command_behind(GOOGLE).unwrap();
@@ -1740,7 +1760,7 @@ pub(crate) mod tests {
             .into()
     }
 
-    fn add_quicklink(core: &LauncherCore, name: &str, link: &str) {
+    pub fn add_quicklink(core: &LauncherCore, name: &str, link: &str) {
         let view = form(core);
         assert!(core.form(&view, None).is_some());
         core.submit_form(&view, None, &values(name, link)).unwrap();
@@ -1759,7 +1779,7 @@ pub(crate) mod tests {
         add_quicklink(&core, "Windy", "https://d.example");
 
         assert_eq!(titles(&core.query("only", 10))[0], "Only apps");
-        assert_eq!(titles(&core.query("win", 3)), ["Win", "Windy", "App 0"]);
+        assert_eq!(titles(&results(&core, "win", 3)), ["Win", "Windy", "App 0"]);
         let results = core.query("app store", 20);
         assert_eq!(titles(&results)[0], "App store");
         core.submit_form(
@@ -1771,7 +1791,10 @@ pub(crate) mod tests {
         let results = core.query("app 0", 20);
         assert_eq!(titles(&results)[..3], ["App 0", "App 0 notes", "App 1"]);
         settings.set_value("lumos.quicklinks", "disabled_commands", Some(json!(["3"])));
-        assert_eq!(titles(&core.query("win", 2)), ["Windy", "App 0"]);
+        assert_eq!(
+            titles(&crate::test_support::results(&core, "win", 2)),
+            ["Windy", "App 0"]
+        );
     }
 
     #[test]
@@ -2141,9 +2164,9 @@ pub(crate) mod tests {
     #[test]
     fn query_respects_max_results() {
         let core = core();
-        assert!(core.query("only-apps", 0).is_empty());
-        assert_eq!(core.query("only-apps", 1).len(), 1);
-        assert_eq!(core.query("only-apps", 100).len(), 10);
+        assert!(results(&core, "only-apps", 0).is_empty());
+        assert_eq!(results(&core, "only-apps", 1).len(), 1);
+        assert_eq!(results(&core, "only-apps", 100).len(), 10);
     }
 
     #[test]

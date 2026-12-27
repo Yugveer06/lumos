@@ -129,6 +129,14 @@ impl CommandProvider for QuicklinksPlugin {
         self.items.takes_query(command_id)
     }
 
+    fn with_words(&self, command_id: &str, words: &str) -> Option<Command> {
+        let (quicklink, id) = self.items.with_words(command_id, words)?;
+        Some(Command {
+            id,
+            ..self.command(&quicklink)
+        })
+    }
+
     fn view_items(
         &self,
         _command_id: &str,
