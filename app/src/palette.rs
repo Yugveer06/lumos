@@ -868,8 +868,8 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
     } else {
         let mut facts = facts(item);
         facts.extend(usage());
-        // The first one is the type, which stands in the row.
-        let has_more = facts.len() > 1;
+        // The type stands in the row already.
+        let has_more = facts.len() > usize::from(!item.kind.is_empty());
         (icon_detail(item), facts, has_more)
     };
     Detail {
