@@ -171,6 +171,9 @@ export component SearchBar inherits Rectangle {
                     } else if (event.modifiers.control && event.text == "p" && root.has-filters) {
                         root.filters-clicked();
                         return accept;
+                    } else if (event.modifiers.control && !event.modifiers.shift && event.text.to-lowercase() == "x" && self.anchor-position-byte-offset != self.cursor-position-byte-offset) {
+                        // Cuts what is selected instead of deleting a result.
+                        return reject;
                     } else if (event.modifiers.control && root.control-key(event.text, event.modifiers.shift)) {
                         return accept;
                     } else if (event.text == Key.UpArrow) {
