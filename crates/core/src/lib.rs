@@ -85,6 +85,8 @@ impl ListView {
 pub enum Scope {
     All,
     Apps,
+    /// Those of Lumos and of plugins.
+    Commands,
     Files,
     /// Quicklinks and snippets.
     Yours,
@@ -95,8 +97,19 @@ impl Scope {
         match self {
             Self::All => true,
             Self::Apps => plugin_id == "lumos.applications",
+            // Its results, such as the volume that was typed, are commands.
+            Self::Commands => plugin_id == "lumos.computer",
             Self::Files => plugin_id == "lumos.file-search",
             Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
+        }
+    }
+
+    fn includes_command(self, command: &RootCommand) -> bool {
+        match self {
+            Self::All => true,
+            Self::Commands => !command.is_made_by_user,
+            Self::Yours => command.is_made_by_user,
+            Self::Apps | Self::Files => false,
         }
     }
 }
@@ -523,12 +536,12 @@ impl LauncherCore {
         }
         self.sources.replace(sources);
         let query = text.trim().to_lowercase();
-        let lists_all_made = scope == Scope::Yours && text.trim().is_empty();
+        let lists_all = scope != Scope::All && query.is_empty();
         for command in self.root_commands() {
-            if scope != Scope::All && !(scope == Scope::Yours && command.is_made_by_user) {
+            if !scope.includes_command(&command) {
                 continue;
             }
-            if lists_all_made {
+            if lists_all {
                 commands.push(command.result);
                 continue;
             }
@@ -543,6 +556,9 @@ impl LauncherCore {
                 None => continue,
             };
             commands.insert(position, command.result);
+        }
+        if lists_all && scope == Scope::Commands {
+            commands.sort_by_cached_key(|command| command.title.to_lowercase());
         }
         if commands.is_empty() && !text.trim().is_empty() && scope == Scope::All {
             let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
@@ -1747,9 +1763,28 @@ mod tests {
         };
         assert_eq!(found(Scope::Yours, "win"), ["Win"]);
         assert_eq!(found(Scope::Yours, ""), ["Win"]);
+        assert_eq!(found(Scope::Commands, "win"), ["Switch Windows"]);
+        assert_eq!(found(Scope::Commands, "volume 40"), ["Set Volume to 40 %"]);
+        assert!(found(Scope::Commands, "zzz").is_empty());
         assert_eq!(found(Scope::Apps, "win").len(), 10);
         assert_eq!(found(Scope::Files, "google rust"), ["google rust.txt"]);
         assert!(found(Scope::Files, "zzz").is_empty());
+    }
+
+    #[test]
+    fn commands_are_listed_by_name_without_those_turned_off() {
+        let core = core();
+        add_quicklink(&core, "Win", "https://c.example");
+        let listed = || titles(&core.query_in(Scope::Commands, "", 200)).join("|");
+        let before = listed();
+        let mut sorted: Vec<&str> = before.split('|').collect();
+        sorted.sort_by_key(|title| title.to_lowercase());
+        assert_eq!(sorted.join("|"), before);
+        assert!(sorted.contains(&"Toggle Mute") && sorted.contains(&"Switch Windows"));
+        assert!(!sorted.contains(&"Win") && !sorted.contains(&"App 0"));
+        let computer = core.settings_of(core.manifest("lumos.computer").unwrap());
+        computer.set_command_enabled("toggle-mute", false);
+        assert_eq!(listed(), before.replace("Toggle Mute|", ""));
     }
 
     #[test]
