@@ -1604,6 +1604,10 @@ impl Palette {
         if !self.is_visible.load(Ordering::SeqCst) {
             self.show(window);
         }
+        if page::is_form_open() {
+            // The question would take the place of what is not saved yet.
+            return true;
+        }
         close_pages(window);
         search_for(window, &self.core, &command.title);
         let results = window.global::<Results>();

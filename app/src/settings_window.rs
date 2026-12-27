@@ -233,7 +233,7 @@ pub fn show_updates() {
     with_state(|state| state.go_to(LUMOS, Some(Target::CheckForUpdates)));
 }
 
-/// Whether a command of a plugin can be opened from anywhere.
+/// Whether a command of a plugin can be opened or run from anywhere.
 pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
     let mut commands = plugin.commands.iter();
     let declared = commands.find(|declared| declared.id == command);
@@ -243,7 +243,7 @@ pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
 fn has_shortcut(command: &CommandManifest) -> bool {
     matches!(
         command.mode,
-        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
+        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView | CommandMode::NoView
     )
 }
 
@@ -1902,6 +1902,16 @@ mod tests {
         }
         let ranks = ["history", "size", "oldest"].map(|search| rank(&size, search));
         assert_eq!(ranks, [0, 1, 2]);
+    }
+
+    #[test]
+    fn commands_that_are_listed_by_name_can_have_shortcuts() {
+        let computer = launcher::plugins::computer::manifest();
+        assert!(can_have_shortcut(&computer, "toggle-mute"));
+        let windows = launcher::plugins::windows::manifest();
+        assert!(can_have_shortcut(&windows, "switch-windows"));
+        let searches = launcher::plugins::web_searches::manifest();
+        assert!(!can_have_shortcut(&searches, &searches.commands[0].id));
     }
 
     #[test]
