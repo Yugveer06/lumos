@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.7.0 - 2026-12-27
+
+- Added Windows settings and Control Panel tasks to the search, with a filter of their own
+- Added Show Details (`Alt Enter`), which shows all facts, the whole text and the picture of a result in every theme
+- Added Commands to the filter beside the search box, which lists everything Lumos and its plugins can do
+- Added shortcuts for Google Search, Bing and DuckDuckGo, which are in the Commands filter too
+- Added `details = false` for plugins that want to leave out Show Details
+- Improved choices in Settings, which open a list with a search
+- Improved menus in Settings, which follow the theme
+- Improved snippets in the main search, which show their whole text
+- Improved Emoji and forms, which have the bottom bar of the theme in Ink, Terminal, Paper, Block and 2000
+- Improved lists of names in Settings, such as ignored folders: a name is added only with Enter
+- Fixed the Windows alert sound at every key typed into Lumos right after it was started
+- Fixed Escape doing nothing in Settings after scrolling away from what had the focus
+- Fixed Tab skipping text fields in Settings that are out of view
+- Fixed long names running over the text beside them
+- Fixed the last action running out of the window in Ink and Terminal
+
 ## 0.6.0 - 2026-12-27
 
 - Added themes that change everything: Windows, Beam, Islands, Ink, Terminal, Paper, Block and 2000. Windows is the new default
