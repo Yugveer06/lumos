@@ -113,6 +113,18 @@ pub fn look(settings: &dyn SettingsApi, platform: &dyn PlatformServices) -> Look
     }
 }
 
+/// Says so if the chosen theme is not among `themes`.
+pub fn missing(settings: &dyn SettingsApi, themes: &[Theme]) -> Option<String> {
+    let chosen = settings.value(SECTION, THEME)?;
+    missing_among(chosen.as_str()?, themes)
+}
+
+fn missing_among(chosen: &str, themes: &[Theme]) -> Option<String> {
+    let is_there = themes.iter().any(|theme| theme.name == chosen);
+    (!is_there)
+        .then(|| format!("There is no theme {chosen} any more. {DEFAULT_THEME} is used instead"))
+}
+
 pub fn choose_theme(settings: &dyn SettingsApi, name: &str) {
     let value = (name != DEFAULT_THEME).then(|| json!(name));
     settings.set_value(SECTION, THEME, value);
@@ -429,6 +441,14 @@ mod tests {
             blue,
             alpha: 0xFF,
         }
+    }
+
+    #[test]
+    fn a_theme_that_is_gone_is_named() {
+        let (themes, _) = Theme::all(std::path::Path::new("no such folder"));
+        let message = missing_among("Ember", &themes).unwrap();
+        assert!(message.contains("Ember") && message.contains(DEFAULT_THEME));
+        assert_eq!(missing_among("Glass", &themes), None);
     }
 
     #[test]
