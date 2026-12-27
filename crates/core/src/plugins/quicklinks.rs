@@ -151,7 +151,10 @@ impl CommandProvider for QuicklinksPlugin {
             action("edit", "Edit Quicklink", "Ctrl E"),
             action("copy", "Copy Link", "Ctrl Enter"),
             action("create", "Create Quicklink", "Ctrl N"),
-            action("delete", "Delete Quicklink", "Ctrl X"),
+            PageAction {
+                confirm: Some("Delete it for good?".to_string()),
+                ..action("delete", "Delete Quicklink", "Ctrl X")
+            },
         ]
     }
 

@@ -152,7 +152,10 @@ impl CommandProvider for SnippetsPlugin {
             action("copy", "Copy to Clipboard", "Ctrl Enter"),
             action("edit", "Edit Snippet", "Ctrl E"),
             action("create", "Create Snippet", "Ctrl N"),
-            action("delete", "Delete Snippet", "Ctrl X"),
+            PageAction {
+                confirm: Some("Delete it for good?".to_string()),
+                ..action("delete", "Delete Snippet", "Ctrl X")
+            },
         ]
     }
 
@@ -284,6 +287,13 @@ mod tests {
         save(&plugin, "Greeting", "Hi {Argument}", "").unwrap();
         save(&plugin, "Address", "Street 1", "adr").unwrap();
         let run = |id: &str, action: &str| plugin.run_view_action("search", id, action).unwrap();
+        let asks: Vec<String> = plugin
+            .view_actions("search", "1")
+            .into_iter()
+            .filter(|action| action.confirm.is_some())
+            .map(|action| action.id)
+            .collect();
+        assert_eq!(asks, ["delete"]);
         assert_eq!(run("1", "paste"), AfterAction::Search("Greeting ".into()));
         assert_eq!(run("1/Sam", "copy"), AfterAction::Close);
         assert_eq!(

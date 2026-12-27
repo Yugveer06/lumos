@@ -124,17 +124,22 @@ fn with_job(mut actions: Vec<PageAction>, job: &Job) -> Vec<PageAction> {
             _ => return actions,
         },
     };
+    let retried = chosen.filter(|_| id == job.chosen.action_id);
+    let confirm = retried.and_then(|position| actions[position].confirm.clone());
+    let answer = |shortcut: &str| PageAction {
+        confirm: confirm.clone(),
+        ..action(id, title, shortcut)
+    };
     match chosen.unwrap_or(0) {
         position @ (0 | 1) if position < actions.len() => {
-            let shortcut = actions[position].shortcut.clone();
-            actions[position] = action(id, title, &shortcut);
+            actions[position] = answer(&actions[position].shortcut);
         }
-        0 | 1 => actions.push(action(id, title, "Enter")),
+        0 | 1 => actions.push(answer("Enter")),
         // Only the first two can be seen without the menu.
         position => {
             actions.remove(position);
             actions[1].shortcut.clear();
-            actions.insert(1, action(id, title, "Ctrl Enter"));
+            actions.insert(1, answer("Ctrl Enter"));
         }
     }
     actions
@@ -222,6 +227,25 @@ mod tests {
         shown
             .map(|it| format!("{} {} {}", it.id, it.title, it.shortcut))
             .collect()
+    }
+
+    #[test]
+    fn trying_again_asks_again() {
+        let mut jobs = Jobs::default();
+        let chosen = Chosen {
+            about: "a".to_string(),
+            item: Command::default(),
+            plugin_id: "plugin".to_string(),
+            action_id: "2".to_string(),
+            action_title: "Delete".to_string(),
+        };
+        jobs.fail(chosen, "disk full".into(), session(true), Instant::now());
+        let mut actions = usual();
+        actions[2].confirm = Some("Delete it?".to_string());
+        let shown = offered("a", actions, jobs.of("a"));
+        assert_eq!(shown[1].title, "Try Again");
+        assert_eq!(shown[1].confirm.as_deref(), Some("Delete it?"));
+        assert!(shown.iter().filter(|it| it.confirm.is_some()).count() == 1);
     }
 
     #[test]

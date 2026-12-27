@@ -4,7 +4,7 @@
 use crate::home_row::{self, Place as HomeRowPlace};
 use crate::hotkeys::{self, Hotkeys};
 use crate::icons;
-use crate::palette::{action, held_digit, place_rows, shown_action, split_at_match};
+use crate::palette::{self, action, held_digit, place_rows, shown_action, split_at_match};
 use crate::skin;
 use crate::theme;
 use crate::{
@@ -67,6 +67,7 @@ enum Target {
     PaletteHotkey,
     LaunchAtLogin,
     TrayIcon,
+    Screen,
     SuperKey,
     SuperKeyTap,
     Field(SettingsField),
@@ -152,6 +153,8 @@ struct State {
     rows: Rc<VecModel<SettingRow>>,
     /// Row index and message of the last rejected input.
     error: Option<(usize, String)>,
+    /// Without the shortcut that opens it, Lumos seems to be gone.
+    asks_before_reset: bool,
 }
 
 thread_local! {
@@ -194,6 +197,7 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         targets: Vec::new(),
         rows,
         error: None,
+        asks_before_reset: false,
     };
     state.set_filter(None);
     state.window.show()?;
@@ -230,7 +234,7 @@ pub fn show_updates() {
     with_state(|state| state.go_to(LUMOS, Some(Target::CheckForUpdates)));
 }
 
-/// Whether a command of a plugin can be opened from anywhere.
+/// Whether a command of a plugin can be opened or run from anywhere.
 pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
     let mut commands = plugin.commands.iter();
     let declared = commands.find(|declared| declared.id == command);
@@ -240,7 +244,7 @@ pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
 fn has_shortcut(command: &CommandManifest) -> bool {
     matches!(
         command.mode,
-        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView
+        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView | CommandMode::NoView
     )
 }
 
@@ -324,6 +328,9 @@ fn connect_frame(window: &SettingsWindow) {
 fn connect(window: &SettingsWindow) {
     window.on_search_changed(|_| {
         with_state(|state| {
+            if std::mem::take(&mut state.asks_before_reset) {
+                state.refresh();
+            }
             state.show_items();
             state.select_best();
         });
@@ -372,6 +379,9 @@ fn connect(window: &SettingsWindow) {
     });
     window.on_reset(|| {
         with_state(State::reset);
+    });
+    window.on_reset_confirmed(|| {
+        with_state(|state| state.store_hotkey(0, None));
     });
     window.on_filters_clicked(|| {
         with_state(State::open_filters);
@@ -620,6 +630,7 @@ impl State {
         if place != self.place {
             self.place = place;
             self.error = None;
+            self.asks_before_reset = false;
             self.rows.set_vec(Vec::new());
             self.refresh();
         }
@@ -667,6 +678,7 @@ impl State {
             only,
         };
         self.error = None;
+        self.asks_before_reset = false;
         self.rows.set_vec(Vec::new());
         self.listed.clear();
         self.set_filter(Some(page.to_string()));
@@ -712,6 +724,7 @@ impl State {
             return "Show Settings";
         }
         match self.rows.row_data(0) {
+            _ if self.asks_before_reset => "Cancel",
             Some(row) if row.is_fixed => "",
             Some(row) if row.kind == SettingKind::Cards => "Next",
             Some(row) if row.is_alone && row.kind == SettingKind::Choice => "Next",
@@ -723,6 +736,10 @@ impl State {
     }
 
     fn accept(&mut self) {
+        if std::mem::take(&mut self.asks_before_reset) {
+            self.refresh();
+            return;
+        }
         if self.enter_title() == "Show Settings" {
             self.set_filter(Some(self.place.page.clone()));
             return;
@@ -755,6 +772,7 @@ impl State {
         }
         match text {
             "r" => self.reset(),
+            "\n" if self.asks_before_reset => self.store_hotkey(0, None),
             "\n" => self.switch(),
             _ => return self.choose_digit(text),
         }
@@ -779,6 +797,7 @@ impl State {
         match &self.place.only {
             Some(Target::PaletteHotkey) => settings.value(GENERAL, "hotkey").is_some(),
             Some(Target::TrayIcon) => !shows_tray_icon(settings),
+            Some(Target::Screen) => screen(settings) != 0,
             Some(Target::SuperKey) => self.host.hotkeys.super_key_choice() != 0,
             Some(Target::SuperKeyTap) => self.host.hotkeys.super_key_tap() != 0,
             Some(Target::Themes) => self.look().theme.name != DEFAULT_THEME,
@@ -798,9 +817,14 @@ impl State {
         }
         let settings = self.host.settings.clone();
         match self.place.only.clone() {
-            Some(Target::PaletteHotkey) => return self.store_hotkey(0, None),
+            Some(Target::PaletteHotkey) => {
+                self.asks_before_reset = true;
+                return self.refresh();
+            }
             Some(Target::TrayIcon) => return self.toggle(0),
-            Some(Target::SuperKey | Target::SuperKeyTap) => return self.choose(0, 0),
+            Some(Target::Screen | Target::SuperKey | Target::SuperKeyTap) => {
+                return self.choose(0, 0);
+            }
             Some(Target::Field(field)) => {
                 if let Some((_, settings)) = self.plugin() {
                     settings.set(&field.key, field.default);
@@ -969,8 +993,12 @@ impl State {
         let mut items = self.items.iter();
         if let Some(item) = items.find(|item| item.place == self.place) {
             self.window.set_pane_title(item.title.as_str().into());
-            self.window
-                .set_pane_description(item.description.as_str().into());
+            let description = if self.asks_before_reset {
+                "Reset it? Alt Space or Ctrl Space opens Lumos then"
+            } else {
+                &item.description
+            };
+            self.window.set_pane_description(description.into());
             self.window.set_pane_icon(item.icon.as_str().into());
         }
         if let Some(row) = rows.iter_mut().find(|row| row.view.is_alone) {
@@ -993,7 +1021,9 @@ impl State {
 
     fn show_hints(&self) {
         self.window.set_enter_title(self.enter_title().into());
-        self.window.set_can_reset(self.can_reset());
+        self.window
+            .set_can_reset(self.can_reset() && !self.asks_before_reset);
+        self.window.set_asks_before_reset(self.asks_before_reset);
     }
 
     fn general_rows(&self) -> Vec<Row> {
@@ -1005,6 +1035,13 @@ impl State {
                 "Works from anywhere. Click it, then press the new keys",
             )
             .value(shown_hotkey(&self.host.hotkeys.palette_hotkey())),
+            choice_row(
+                Target::Screen,
+                "Open Lumos On",
+                "Which screen, if you have more than one",
+                &palette::SCREENS,
+                screen(self.host.settings.as_ref()),
+            ),
             choice_row(
                 Target::SuperKey,
                 "Super Key",
@@ -1102,11 +1139,14 @@ impl State {
         )
         .value("Open Folder");
         own.view.error = problems.join("\n").into();
+        let missing = theme::missing(settings, &themes);
         vec![
             cards(
                 Target::Themes,
                 "Theme",
-                "How Lumos looks, and how it is arranged",
+                missing
+                    .as_deref()
+                    .unwrap_or("How Lumos looks, and how it is arranged"),
                 theme_cards.collect(),
             ),
             mode_row(&look.theme, settings),
@@ -1397,6 +1437,11 @@ impl State {
             return;
         }
         match target {
+            Target::Screen => {
+                let (section, key) = palette::SCREEN;
+                theme::choose(settings, section, key, &palette::SCREENS, option);
+                return self.refresh();
+            }
             Target::SuperKey => {
                 self.host.hotkeys.choose_super_key(option);
                 return self.refresh();
@@ -1558,6 +1603,7 @@ impl State {
             _ => return,
         }
         self.error = None;
+        self.asks_before_reset = false;
         self.host.hotkeys.stop_recording();
         self.host.hotkeys.reload();
         self.refresh();
@@ -1709,6 +1755,11 @@ fn choice_row(
     row.value(choices[chosen].1)
 }
 
+fn screen(settings: &dyn SettingsApi) -> usize {
+    let (section, key) = palette::SCREEN;
+    theme::choice(settings, section, key, &palette::SCREENS)
+}
+
 fn mode_row(theme: &Theme, settings: &dyn SettingsApi) -> Row {
     const TITLE: &str = "Light or Dark";
     let Some(only) = theme.only else {
@@ -1754,7 +1805,7 @@ fn own_icon(target: &Target) -> &'static str {
     match target {
         Target::PaletteHotkey | Target::SuperKey | Target::SuperKeyTap => "keyboard",
         Target::LaunchAtLogin => "play",
-        Target::TrayIcon => "monitor",
+        Target::TrayIcon | Target::Screen => "monitor",
         Target::Themes => "color",
         Target::Mode => "eye",
         Target::Motion => "video",
@@ -1872,6 +1923,16 @@ mod tests {
         }
         let ranks = ["history", "size", "oldest"].map(|search| rank(&size, search));
         assert_eq!(ranks, [0, 1, 2]);
+    }
+
+    #[test]
+    fn commands_that_are_listed_by_name_can_have_shortcuts() {
+        let computer = launcher::plugins::computer::manifest();
+        assert!(can_have_shortcut(&computer, "toggle-mute"));
+        let windows = launcher::plugins::windows::manifest();
+        assert!(can_have_shortcut(&windows, "switch-windows"));
+        let searches = launcher::plugins::web_searches::manifest();
+        assert!(!can_have_shortcut(&searches, &searches.commands[0].id));
     }
 
     #[test]

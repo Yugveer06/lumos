@@ -224,6 +224,16 @@ impl LumosRuntime {
         &self.platform
     }
 
+    fn open(&self, path: &Path) -> Result<(), ApiError> {
+        self.platform.launch_path(path).map_err(|e| {
+            if is_deleted(path) {
+                ApiError::ItemNotFound(path.to_string_lossy().into_owned())
+            } else {
+                ApiError::Platform(e.to_string())
+            }
+        })
+    }
+
     /// Translates a platform DTO into the wasm-safe API DTO.
     /// Subtitle convention: `sys:`-prefixed ids are "System Action".
     fn to_app_info(app: &DiscoveredApp) -> AppInfo {
@@ -276,15 +286,20 @@ impl ApplicationsApi for LumosRuntime {
             .apps
             .find(app_id)
             .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
+        self.open(launch_target(app_id, &app.exec_path))?;
         self.apps.search.borrow_mut().record_item_usage(app_id);
-        self.platform
-            .launch_path(launch_target(app_id, &app.exec_path))
-            .map_err(|e| ApiError::Platform(e.to_string()))
+        Ok(())
     }
 
     fn forget_app_usage(&self, app_id: &str) {
         self.apps.search.borrow_mut().forget_item_usage(app_id);
     }
+}
+
+/// A file on a drive that is not connected may come back.
+fn is_deleted(path: &Path) -> bool {
+    let is_gone = |path: &Path| matches!(path.try_exists(), Ok(false));
+    is_gone(path) && path.ancestors().last().is_some_and(Path::exists)
 }
 
 impl FileSearchApi for LumosRuntime {
@@ -306,9 +321,7 @@ impl FileSearchApi for LumosRuntime {
     }
 
     fn open_file(&self, path: &str) -> Result<(), ApiError> {
-        self.platform
-            .launch_path(&PathBuf::from(path))
-            .map_err(|e| ApiError::Platform(e.to_string()))?;
+        self.open(Path::new(path))?;
         if let Some(indexer) = &self.files.index {
             indexer.record_file_usage_in_background(path.to_string());
             self.files.search.borrow_mut().record_item_usage(path);
@@ -439,5 +452,25 @@ impl LauncherSystemApi for LumosRuntime {
 impl Default for LumosRuntime {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_deleted_only_if_its_drive_is_there() {
+        let folder = std::env::temp_dir();
+        assert!(!is_deleted(&folder));
+        assert!(is_deleted(&folder.join("lumos-no-such-file")));
+        assert!(!is_deleted(Path::new("shell:AppsFolder\\App!Id")));
+        #[cfg(windows)]
+        {
+            let mut letters = ('D'..='Z').map(|letter| PathBuf::from(format!("{letter}:\\")));
+            if let Some(drive) = letters.find(|drive| !drive.exists()) {
+                assert!(!is_deleted(&drive.join("report.pdf")));
+            }
+        }
     }
 }
