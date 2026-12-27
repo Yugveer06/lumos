@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.8.0 - 2026-12-27
+
+- Fixed lists of choices in Settings being far too wide in Ink ([#38](https://github.com/Yugveer06/lumos/pull/38))
+- Fixed the hint in Settings running out of its field in Terminal and Paper ([#38](https://github.com/Yugveer06/lumos/pull/38))
+- Fixed switches in Ink, whose knob could not be seen ([#38](https://github.com/Yugveer06/lumos/pull/38))
+- Fixed the window no longer reacting after pressing Ctrl K or Ctrl P quickly several times ([#41](https://github.com/Yugveer06/lumos/pull/41))
+- Fixed rows being cut off just before the line they scroll under, in the results, menus and Settings ([#42](https://github.com/Yugveer06/lumos/pull/42))
+- Removed the gap around the rows of menus in Settings in Ink and other themes with square corners ([#42](https://github.com/Yugveer06/lumos/pull/42))
+- Added fallback commands: below all results, use what you typed with a web search, a page, a quicklink or any other command. Choose and sort them in Settings ([#40](https://github.com/Yugveer06/lumos/pull/40))
+- Improved what you see when nothing is found: it says why, and Enter does what helps, such as searching everything or trying again ([#43](https://github.com/Yugveer06/lumos/pull/43))
+- Added `[skin.empty]` and `when = "results"` for themes ([#43](https://github.com/Yugveer06/lumos/pull/43))
+
 ## 0.7.0 - 2026-12-27
 
 - Added Windows settings and Control Panel tasks to the search, with a filter of their own ([#35](https://github.com/Yugveer06/lumos/pull/35))
