@@ -8,8 +8,8 @@ use crate::palette::{self, action, held_digit, place_rows, shown_action, split_a
 use crate::skin;
 use crate::theme;
 use crate::{
-    Action, ChoiceCard, Controls, LumosTheme, Recording, ResultItem, Results, SettingKind,
-    SettingRow, SettingsWindow,
+    Action, ChoiceCard, Choosing, Controls, ListPlace, LumosTheme, Place as Area, Recording,
+    ResultItem, Results, SettingKind, SettingRow, SettingsWindow,
 };
 use api::{
     CommandManifest, CommandMode, PluginManifest, PluginSource, SettingsApi, SettingsField,
@@ -42,6 +42,13 @@ const MAX_VALUE_CHARS: usize = 22;
 /// Its commands would only hide the way back into this window.
 const SYSTEM: &str = "lumos.system";
 const PLUGINS: &str = "lumos.plugins";
+/// Between a combobox and its list, and between the list and the window.
+const LIST_GAP: f32 = 4.0;
+const LIST_MARGIN: f32 = 8.0;
+const NARROWEST_LIST: f32 = 180.0;
+const WIDEST_LIST: f32 = 340.0;
+/// What a line of the list takes besides the name: padding, tick and scrollbar.
+const BESIDE_NAME: f32 = 64.0;
 
 /// What the window needs, and how the host applies changes.
 pub struct Host {
@@ -147,7 +154,10 @@ struct State {
     listed: Vec<Place>,
     /// The page whose settings are listed, if not all.
     filter: Option<String>,
-    filters: Vec<Action>,
+    /// All that the open menu offers.
+    menu: Vec<Action>,
+    /// The setting that the menu offers choices for, if not filters.
+    choosing: Option<Target>,
     place: Place,
     targets: Vec<Target>,
     rows: Rc<VecModel<SettingRow>>,
@@ -189,7 +199,8 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         items: Vec::new(),
         listed: Vec::new(),
         filter: None,
-        filters: Vec::new(),
+        menu: Vec::new(),
+        choosing: None,
         place: Place {
             page: String::new(),
             only: None,
@@ -363,7 +374,7 @@ fn connect(window: &SettingsWindow) {
     let weak = window.as_weak();
     window.on_home_row_pressed(move |text| {
         weak.upgrade().is_some_and(|window| {
-            let is_menu_open = window.get_are_filters_open();
+            let is_menu_open = window.get_is_menu_open();
             let place = if is_menu_open || window.get_is_in_list() {
                 HomeRowPlace::List {
                     can_leave: is_menu_open || !window.get_filter_name().is_empty(),
@@ -386,15 +397,21 @@ fn connect(window: &SettingsWindow) {
     window.on_filters_clicked(|| {
         with_state(State::open_filters);
     });
-    window.on_filter_search_changed(|text| {
-        with_state(|state| state.show_filters(&text));
+    window.on_choices_clicked(|row| {
+        with_state(|state| state.open_choices(index(row)));
     });
-    window.on_filter_chosen(|id| {
-        with_state(|state| {
-            state.window.set_are_filters_open(false);
-            state.set_filter((!id.is_empty()).then(|| id.to_string()));
-        });
+    window.on_menu_search_changed(|text| {
+        with_state(|state| state.search_menu(&text));
     });
+    window.on_menu_chosen(|id| {
+        with_state(|state| state.choose_from_menu(&id));
+    });
+    window.global::<Choosing>().on_place(
+        |button, window_width, window_height, longest, full_height, theme_width| {
+            let window = (window_width, window_height);
+            list_place(&button, window, longest, full_height, theme_width)
+        },
+    );
     window.on_filter_left(|| {
         with_state(State::leave_filter);
     });
@@ -628,6 +645,10 @@ impl State {
             return;
         };
         if place != self.place {
+            // Its combobox goes away.
+            if self.window.get_is_choosing() {
+                self.window.invoke_close_menu();
+            }
             self.place = place;
             self.error = None;
             self.asks_before_reset = false;
@@ -672,6 +693,7 @@ impl State {
     }
 
     fn go_to(&mut self, page: &str, only: Option<Target>) {
+        self.window.invoke_close_menu();
         self.items.clear();
         self.place = Place {
             page: page.to_string(),
@@ -700,21 +722,51 @@ impl State {
     }
 
     fn open_filters(&mut self) {
-        self.filters = self.page_filters();
-        let chosen = self.filters.iter().position(|filter| filter.is_chosen);
-        self.window.set_filter_search(SharedString::default());
-        self.show_filters("");
-        self.window.set_filter_selected(chosen.unwrap_or(0) as i32);
-        self.window.set_are_filters_open(true);
+        let filters = self.page_filters();
+        self.open_menu(filters, None);
     }
 
-    fn show_filters(&self, search: &str) {
-        let search = search.trim().to_lowercase();
-        let found = self.filters.iter();
-        let found = found.filter(|filter| filter.title.to_lowercase().contains(&search));
-        let found: Vec<Action> = found.cloned().collect();
-        self.window.set_filters(ModelRc::new(VecModel::from(found)));
-        self.window.set_filter_selected(0);
+    fn open_choices(&mut self, row: usize) {
+        if let Some(shown) = self.rows.row_data(row) {
+            let choices = choices(shown.options.iter(), index(shown.option));
+            self.open_menu(choices, Some(self.target(row)));
+        }
+    }
+
+    fn open_menu(&mut self, entries: Vec<Action>, choosing: Option<Target>) {
+        let chosen = entries.iter().position(|entry| entry.is_chosen);
+        self.window.set_is_choosing(choosing.is_some());
+        self.choosing = choosing;
+        self.menu = entries;
+        let all = VecModel::from(self.menu.clone());
+        self.window.set_menu_all(ModelRc::new(all));
+        self.window.set_menu_search(SharedString::default());
+        self.search_menu("");
+        self.window.set_menu_selected(chosen.unwrap_or(0) as i32);
+        self.window.set_is_menu_open(true);
+    }
+
+    fn search_menu(&self, search: &str) {
+        let found = VecModel::from(narrowed(&self.menu, search));
+        self.window.set_menu_actions(ModelRc::new(found));
+        self.window.set_menu_selected(0);
+    }
+
+    fn choose_from_menu(&mut self, id: &str) {
+        // A menu that is on its way out can still be clicked.
+        if !self.window.get_is_menu_open() {
+            return;
+        }
+        self.window.invoke_close_menu();
+        let Some(target) = self.choosing.take() else {
+            self.set_filter((!id.is_empty()).then(|| id.to_string()));
+            return;
+        };
+        // The rows can have changed while the list was open.
+        let row = self.targets.iter().position(|shown| *shown == target);
+        if let (Some(row), Ok(option)) = (row, id.parse()) {
+            self.choose(row, option);
+        }
     }
 
     /// What Enter does with the chosen setting.
@@ -1813,6 +1865,56 @@ fn own_icon(target: &Target) -> &'static str {
     }
 }
 
+/// The choices of a combobox as entries of a menu.
+fn choices(options: impl Iterator<Item = SharedString>, chosen: usize) -> Vec<Action> {
+    let entries = options.enumerate().map(|(position, title)| Action {
+        is_chosen: position == chosen,
+        ..shown_action(&action(&position.to_string(), &title, ""))
+    });
+    entries.collect()
+}
+
+/// The entries of a menu that have the typed text in their name.
+fn narrowed(entries: &[Action], search: &str) -> Vec<Action> {
+    let search = search.trim().to_lowercase();
+    let found = entries.iter();
+    let found = found.filter(|entry| entry.title.to_lowercase().contains(&search));
+    found.cloned().collect()
+}
+
+/// Below the button, or above it if the list does not fit below and there is
+/// more room above. It ends where the button does, as far as the window allows.
+fn list_place(
+    button: &Area,
+    (window_width, window_height): (f32, f32),
+    longest: f32,
+    full_height: f32,
+    theme_width: f32,
+) -> ListPlace {
+    let below = window_height - button.y - button.height - LIST_GAP - LIST_MARGIN;
+    let above = button.y - LIST_GAP - LIST_MARGIN;
+    let opens_upward = full_height > below && above > below;
+    let width = if theme_width > 0.0 {
+        theme_width
+    } else {
+        (longest + BESIDE_NAME).clamp(NARROWEST_LIST, WIDEST_LIST)
+    };
+    let end = button.x + button.width;
+    ListPlace {
+        x: (end - width)
+            .min(window_width - width - LIST_MARGIN)
+            .max(LIST_MARGIN),
+        width,
+        edge: if opens_upward {
+            button.y - LIST_GAP
+        } else {
+            button.y + button.height + LIST_GAP
+        },
+        room: if opens_upward { above } else { below },
+        opens_upward,
+    }
+}
+
 fn belongs_to(item: &Item, page: &str) -> bool {
     item.place.page == page || (page == LUMOS && item.place.page == SPACE_KEYS)
 }
@@ -1929,6 +2031,67 @@ mod tests {
         assert!(can_have_shortcut(&windows, "switch-windows"));
         let searches = launcher::plugins::web_searches::manifest();
         assert!(can_have_shortcut(&searches, &searches.commands[0].id));
+    }
+
+    #[test]
+    fn choices_are_found_by_any_part_of_their_name() {
+        let names = ["Match Windows", "Dark", "The One It Was Last Opened In"];
+        let entries = choices(names.iter().map(|&name| name.into()), 1);
+        let ticked: Vec<bool> = entries.iter().map(|entry| entry.is_chosen).collect();
+        assert_eq!(ticked, [false, true, false]);
+        let found = |search| {
+            let found = narrowed(&entries, search).into_iter();
+            found.map(|entry| entry.id.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(found(""), ["0", "1", "2"]);
+        assert_eq!(found(" LAST open "), ["2"]);
+        assert_eq!(found("w"), ["0", "2"]);
+        assert!(found("light").is_empty());
+    }
+
+    fn button(x: f32, y: f32) -> Area {
+        Area {
+            x,
+            y,
+            width: 100.0,
+            height: 26.0,
+        }
+    }
+
+    #[test]
+    fn a_list_opens_upward_only_if_that_is_where_it_fits_better() {
+        let place = |y, height| list_place(&button(600.0, y), (840.0, 560.0), 100.0, height, 0.0);
+        let below = place(100.0, 200.0);
+        assert!(!below.opens_upward);
+        assert_eq!((below.edge, below.room), (130.0, 422.0));
+        let above = place(400.0, 200.0);
+        assert!(above.opens_upward);
+        assert_eq!((above.edge, above.room), (396.0, 388.0));
+        // Low in the window, but short enough to fit below.
+        assert!(!place(400.0, 80.0).opens_upward);
+        // Fits on neither side, and there is more room below.
+        assert!(!place(100.0, 500.0).opens_upward);
+    }
+
+    #[test]
+    fn a_list_is_as_wide_as_its_longest_name_within_limits() {
+        let place = |x, longest, theme_width| {
+            let place = list_place(
+                &button(x, 100.0),
+                (840.0, 560.0),
+                longest,
+                200.0,
+                theme_width,
+            );
+            (place.x, place.width)
+        };
+        assert_eq!(place(600.0, 200.0, 0.0), (436.0, 264.0));
+        assert_eq!(place(600.0, 40.0, 0.0), (520.0, NARROWEST_LIST));
+        assert_eq!(place(600.0, 900.0, 0.0), (360.0, WIDEST_LIST));
+        assert_eq!(place(600.0, 200.0, 300.0), (400.0, 300.0));
+        // Neither side of the window cuts it off.
+        assert_eq!(place(20.0, 200.0, 0.0), (LIST_MARGIN, 264.0));
+        assert_eq!(place(760.0, 200.0, 0.0), (568.0, 264.0));
     }
 
     #[test]

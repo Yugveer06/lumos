@@ -589,6 +589,19 @@ pub fn apply_to_menu(target: &Skin<'_>, look: &Look, folder: &Path) {
     }
 }
 
+/// The window of the settings takes only the menu, which hangs below a button
+/// there and has no glass behind it.
+pub fn apply_to_settings_menu(target: &Skin<'_>, look: &Look, folder: &Path) {
+    let none = skin::Skin::default();
+    let skin = look.skin().unwrap_or(&none);
+    let window = Room {
+        width: skin.width,
+        height: skin.height,
+    };
+    apply_menu(target, &Source { look, folder }, skin, window, false);
+    target.set_menu_least_height(0.0);
+}
+
 fn apply_motion(target: &Skin<'_>, skin: &skin::Skin, has_motion: bool) {
     let none = skin::Motion::default();
     let motion = if has_motion { &skin.motion } else { &none };
@@ -646,6 +659,16 @@ fn apply_controls(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, win
     } else {
         &skin.tile
     }));
+    apply_menu(target, source, skin, window, source.look.has_transparency);
+}
+
+fn apply_menu(
+    target: &Skin<'_>,
+    source: &Source<'_>,
+    skin: &skin::Skin,
+    window: Room,
+    has_glass: bool,
+) {
     let Some(menu) = &skin.menu else {
         target.set_menu_row_height(0.0);
         target.set_menu_least_height(0.0);
@@ -676,10 +699,7 @@ fn apply_controls(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, win
     );
     target.set_menu_head(menu.head);
     target.set_menu_padding(menu.padding);
-    let frame = source.readable(
-        std::slice::from_ref(&menu.frame),
-        source.look.has_transparency,
-    );
+    let frame = source.readable(std::slice::from_ref(&menu.frame), has_glass);
     target.set_menu_frame(source.part(&frame[0], window));
     target.set_menu_search(source.part(&menu.search, head));
     target.set_menu_parts(source.parts(&menu.parts, |_| row));
