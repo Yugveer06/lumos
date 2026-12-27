@@ -514,6 +514,7 @@ const CREATE_QUICKLINK: &str = "lumos.quicklinks/create";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EmptyAction {
     AddFallback,
+    TurnOnFallback,
     SearchEverything,
     CreateQuicklink,
     ClearSearch,
@@ -524,6 +525,7 @@ impl EmptyAction {
     fn title(self) -> &'static str {
         match self {
             Self::AddFallback => "Add a Fallback Command",
+            Self::TurnOnFallback => "Turn On a Fallback Command",
             Self::SearchEverything => "Search Everything",
             Self::CreateQuicklink => "Create Quicklink",
             Self::ClearSearch => "Clear the Search",
@@ -546,6 +548,7 @@ fn empty(
     (name, scope): (&str, Scope),
     query: &str,
     can_create: bool,
+    has_fallbacks: bool,
 ) -> Empty {
     let words = shortened(query.trim());
     let say = |title: String, action| Empty {
@@ -566,7 +569,12 @@ fn empty(
         }
         (None, false) if scope == Scope::All => {
             let title = format!("Nothing matches “{words}”");
-            say(title, Some(EmptyAction::AddFallback))
+            let action = if has_fallbacks {
+                EmptyAction::TurnOnFallback
+            } else {
+                EmptyAction::AddFallback
+            };
+            say(title, Some(action))
         }
         (None, false) => {
             let title = format!("No {} match “{words}”", name.to_lowercase());
@@ -593,7 +601,13 @@ fn empty_now(core: &LauncherCore, query: &str) -> Empty {
     let (name, _, scope) = SCOPES[SCOPE.get()];
     let status = current_page().map(|view| core.page_status(&view));
     let can_create = core.root_command(CREATE_QUICKLINK).is_some();
-    empty(status, (name, scope), query, can_create)
+    empty(
+        status,
+        (name, scope),
+        query,
+        can_create,
+        !core.fallbacks().is_empty(),
+    )
 }
 
 fn show_empty(window: &LauncherWindow, core: &LauncherCore, query: &str) {
@@ -1187,16 +1201,12 @@ fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
             .collect();
     }
     let title = match item.kind.as_str() {
-        "Web" => "Search",
         "System" => "Run",
         "Command" if core.activation(&item.id) == Activation::Run => "Run",
         "Update" => "Restart to Update",
         _ => "Open",
     };
     let mut actions = vec![action("open", title, "Enter")];
-    if item.kind == "Web" {
-        actions.push(action("copy-path", "Copy Link", "Ctrl Enter"));
-    }
     actions.extend(path_actions(item));
     actions
 }
@@ -1301,7 +1311,7 @@ impl Palette {
         }
         let empty = empty_now(&self.core.borrow(), &window.get_search_text());
         match empty.action {
-            Some(EmptyAction::AddFallback) => {
+            Some(EmptyAction::AddFallback | EmptyAction::TurnOnFallback) => {
                 self.hide(window);
                 open_settings(window);
                 settings_window::show_fallbacks();
@@ -2056,7 +2066,7 @@ mod tests {
     const ALL: (&str, Scope) = ("Everything", Scope::All);
 
     fn said(status: Option<PageStatus>, place: (&str, Scope), query: &str) -> String {
-        let empty = empty(status, place, query, true);
+        let empty = empty(status, place, query, true, false);
         let action = empty.action.map(EmptyAction::title).unwrap_or_default();
         format!("{} {} > {action}", empty.title, empty.hint)
     }
@@ -2099,12 +2109,16 @@ mod tests {
         ] {
             assert_eq!(said(status, place, query), expected);
         }
-        assert_eq!(empty(None, links, "", false).action, None);
+        assert_eq!(empty(None, links, "", false, false).action, None);
+        assert_eq!(
+            empty(None, ALL, "abc", true, true).action,
+            Some(EmptyAction::TurnOnFallback)
+        );
     }
 
     #[test]
     fn long_words_are_shortened_in_an_empty_view() {
-        let title = empty(None, APPS, &"word ".repeat(30), true).title;
+        let title = empty(None, APPS, &"word ".repeat(30), true, false).title;
         assert!(
             title.ends_with("word…”") && title.chars().count() < 50,
             "{title}"

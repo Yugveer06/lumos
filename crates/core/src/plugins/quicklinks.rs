@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-const ID: &str = "lumos.quicklinks";
+pub const ID: &str = "lumos.quicklinks";
+pub const STORAGE_KEY: &str = "quicklinks";
 const MAX_COPIED_LINK_LENGTH: usize = 2000;
 
 #[must_use]
@@ -40,7 +41,7 @@ impl QuicklinksPlugin {
     ) -> Self {
         let kind = ItemKind {
             plugin_id: ID,
-            storage_key: "quicklinks",
+            storage_key: STORAGE_KEY,
             title: "Quicklink",
             icon: "link",
             words_token: "query",

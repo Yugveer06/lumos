@@ -4,10 +4,10 @@ use crate::LauncherCore;
 use api::Command;
 use serde_json::{Map, Value, json};
 
-const SECTION: &str = "space_keys";
+pub const SECTION: &str = "space_keys";
 const ENABLED: &str = "enabled";
 /// Letter by command id. An empty one takes a default away.
-const LETTERS: &str = "letters";
+pub const LETTERS: &str = "letters";
 const DEFAULTS: [(&str, &str); 4] = [
     ("lumos.clipboard/history", "c"),
     ("lumos.emoji/search", "e"),
