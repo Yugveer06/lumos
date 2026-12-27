@@ -12,3 +12,4 @@ pub mod http;
 
 pub use channel::Channel;
 pub use checker::{UpdateChecker, newer_stage};
+pub use error::UpdaterError;
