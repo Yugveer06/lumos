@@ -1,18 +1,14 @@
 //! Commands offered below all results, for the words typed so far.
 
 use crate::plugin_registry::RegisteredPlugin;
-use crate::plugins::web_searches;
 use crate::{Activation, LauncherCore, RootCommand, WORDS, in_section};
 use api::Command;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const SECTION: &str = "fallbacks";
+pub const SECTION: &str = "fallbacks";
 /// Ids in the order of the user.
-const COMMANDS: &str = "commands";
-/// Of the time when there were only web searches. It named the first one.
-const FIRST_SEARCH: &str = "default_fallback";
-const SEARCHES: [&str; 3] = ["google", "bing", "duckduckgo"];
+pub const COMMANDS: &str = "commands";
 const MAX_WORDS_IN_HEADING: usize = 40;
 
 #[derive(Debug, Clone)]
@@ -159,15 +155,11 @@ impl LauncherCore {
     }
 
     fn fallback_ids(&self) -> Vec<String> {
-        if let Some(Value::Array(ids)) = self.settings.value(SECTION, COMMANDS) {
-            let ids = ids.iter().filter_map(Value::as_str);
-            return ids.map(String::from).collect();
-        }
-        let first = self.settings.value(web_searches::ID, FIRST_SEARCH);
-        let mut searches = SEARCHES;
-        searches.sort_by_key(|search| first.as_ref().and_then(Value::as_str) != Some(search));
-        let id = |search| format!("{}/{search}", web_searches::ID);
-        searches.map(id).to_vec()
+        let Some(Value::Array(ids)) = self.settings.value(SECTION, COMMANDS) else {
+            return Vec::new();
+        };
+        let ids = ids.iter().filter_map(Value::as_str);
+        ids.map(String::from).collect()
     }
 
     fn change_fallbacks(&self, change: impl FnOnce(&mut Vec<String>)) {
@@ -193,7 +185,7 @@ impl From<RootCommand> for Fallback {
 /// Whether a result is what this command does with, or finds for, some words.
 fn is_answer_of(command_id: &str, result_id: &str) -> bool {
     let rest = result_id.strip_prefix(command_id);
-    rest.is_some_and(|rest| rest.starts_with(['/', ':']))
+    rest.is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn heading(words: &str) -> String {
@@ -210,7 +202,6 @@ mod tests {
     use crate::test_support::{MemoryBrowser, MemorySettings};
     use crate::tests::{add_quicklink, services};
     use crate::{HostServices, Scope};
-    use api::SettingsApi as _;
     use std::rc::Rc;
     use std::sync::Arc;
 
@@ -248,7 +239,7 @@ mod tests {
     #[test]
     fn stand_below_all_results_and_take_no_place_of_one() {
         let (core, _) = core_with(&Arc::default());
-        let searches = ["Google Search", "Bing", "DuckDuckGo"];
+        let searches = ["DuckDuckGo", "Google", "Bing"];
         assert_eq!(titles(&offered(&core, "zzz", 10)), searches);
         assert_eq!(titles(&offered(&core, " only-apps ", 4)), searches);
         assert_eq!(core.query("only-apps", 4).len(), 4 + searches.len());
@@ -278,13 +269,16 @@ mod tests {
             titles(&found)[3..],
             ["Switch Windows", "Docs", "Mail", "Lock Screen"]
         );
-        assert_eq!(found[0].action, "https://www.google.com/search?q=a%20b");
-        for command in [&found[4], &found[5]] {
+        for command in [&found[1], &found[4], &found[5]] {
             core.run_item(&command.id).unwrap();
         }
         assert_eq!(
             *browser.0.borrow(),
-            ["https://docs.example/a%20b", "https://mail.example"]
+            [
+                "https://www.google.com/search?q=a%20b",
+                "https://docs.example/a%20b",
+                "https://mail.example"
+            ]
         );
         let Activation::PageWith(view, words) = core.activation(&found[3].id) else {
             panic!("it opens no page");
@@ -316,10 +310,10 @@ mod tests {
         let mut possible = core.possible_fallbacks().into_iter();
         let docs = possible.find(|command| command.title == "Docs").unwrap();
         core.add_fallback(&docs.id);
-        let all = ["Google Search", "Bing", "DuckDuckGo", "Docs"];
+        let all = ["DuckDuckGo", "Google", "Bing", "Docs"];
         assert_eq!(titles(&offered(&core, "zzz rust", 10)), all);
         assert_eq!(titles(&offered(&core, "google", 10)), all);
-        assert_eq!(titles(&offered(&core, "google rust", 10)), all[1..]);
+        assert_eq!(titles(&offered(&core, "duckduckgo rust", 10)), all[1..]);
         assert_eq!(titles(&offered(&core, "docs rust", 10)), all[..3]);
         assert_eq!(titles(&offered(&core, "docs", 10)), all);
     }
@@ -353,9 +347,9 @@ mod tests {
             core.query(text, 10);
             settings.reads() - before
         };
-        core.remove_fallback("lumos.web-searches/bing");
+        core.remove_fallback("lumos.quicklinks/2");
         let with_two = reads("zzz");
-        core.remove_fallback("lumos.web-searches/duckduckgo");
+        core.remove_fallback("lumos.quicklinks/3");
         assert_eq!(reads("zzz"), with_two);
     }
 
@@ -368,27 +362,26 @@ mod tests {
         core.add_fallback(LOCK);
         assert_eq!(
             listed(&core),
-            ["Google Search", "Bing", "DuckDuckGo", "Lock Screen"]
+            ["DuckDuckGo", "Google", "Bing", "Lock Screen"]
         );
         core.move_fallback(LOCK, true);
-        core.move_fallback("lumos.web-searches/google", false);
-        core.move_fallback("lumos.web-searches/bing", true);
+        core.move_fallback("lumos.quicklinks/1", false);
+        core.move_fallback("lumos.quicklinks/2", true);
         assert_eq!(
             listed(&core),
-            ["Bing", "Google Search", "Lock Screen", "DuckDuckGo"]
+            ["Google", "DuckDuckGo", "Lock Screen", "Bing"]
         );
 
-        let (core, _) = core_with(&settings);
         let system = core.settings_of(core.manifest("lumos.computer").unwrap());
         system.set_command_enabled("lock-screen", false);
         assert!(!core.fallbacks()[2].is_on);
-        let without_lock = ["Bing", "Google Search", "DuckDuckGo"];
+        let without_lock = ["Google", "DuckDuckGo", "Bing"];
         assert_eq!(titles(&offered(&core, "zzz", 10)), without_lock);
         system.set_command_enabled("lock-screen", true);
         assert_eq!(titles(&offered(&core, "zzz", 10))[2], "Lock Screen");
 
-        for id in ["bing", "google", "duckduckgo"] {
-            core.remove_fallback(&format!("lumos.web-searches/{id}"));
+        for id in 1..=3 {
+            core.remove_fallback(&format!("lumos.quicklinks/{id}"));
         }
         core.remove_fallback(LOCK);
         assert!(core.query("zzz unmatched", 10).is_empty());
@@ -401,15 +394,6 @@ mod tests {
         let place = |title| titles(&possible).iter().position(|other| *other == title);
         assert!(place("Switch Windows").unwrap() < place("Lock Screen").unwrap());
         assert_eq!(place("Bing"), None);
-    }
-
-    #[test]
-    fn search_engine_chosen_before_stays_the_first() {
-        let settings = Arc::new(MemorySettings::default());
-        let engine = Some(json!("duckduckgo"));
-        settings.set_value(web_searches::ID, FIRST_SEARCH, engine);
-        let (core, _) = core_with(&settings);
-        assert_eq!(listed(&core), ["DuckDuckGo", "Google Search", "Bing"]);
     }
 
     #[test]

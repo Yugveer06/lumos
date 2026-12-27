@@ -1194,17 +1194,18 @@ impl State {
             let command = fallback.command;
             let owner = core.owner_of(&command.id);
             let owner = owner.map_or("", |plugin| &plugin.name);
-            let description = if fallback.is_on {
-                owner.to_string()
+            let (description, button) = if fallback.is_on {
+                (owner.to_string(), "")
             } else {
-                format!("{owner}, turned off")
+                (format!("{owner}, turned off"), "Turn On")
             };
             let mut row = Row::new(
                 Target::Fallback(command.id),
                 SettingKind::Movable,
                 &command.title,
                 &description,
-            );
+            )
+            .value(button);
             row.view.icon_name = command.icon.unwrap_or_default().into();
             row
         }));
@@ -1768,8 +1769,35 @@ impl State {
                     self.fail(row, e.to_string());
                 }
             }
+            Target::Fallback(id) => self.turn_on(&id),
             _ => {}
         }
+    }
+
+    /// Turns on a command and, if need be, its plugin. One that asks for
+    /// permissions is shown instead, as they are listed there.
+    fn turn_on(&mut self, item_id: &str) {
+        let core = self.host.core.borrow();
+        let Some(plugin) = core.owner_of(item_id) else {
+            return;
+        };
+        let page = plugin.id.clone();
+        let settings = core.settings_of(plugin);
+        let is_allowed = settings.is_enabled() || plugin.source == PluginSource::Builtin;
+        drop(core);
+        if !is_allowed {
+            return self.show_place(&page, own_page(&page));
+        }
+        let command = item_id.strip_prefix(&page);
+        let command = command.and_then(|rest| rest.strip_prefix('/'));
+        settings.set_command_enabled(command.unwrap_or(item_id), true);
+        if !settings.is_enabled() {
+            settings.set_enabled(true);
+        }
+        if page == FILE_SEARCH {
+            (self.host.refresh_files)();
+        }
+        self.plugin_changed();
     }
 }
 
@@ -2133,8 +2161,6 @@ mod tests {
         assert!(can_have_shortcut(&computer, "toggle-mute"));
         let windows = launcher::plugins::windows::manifest();
         assert!(can_have_shortcut(&windows, "switch-windows"));
-        let searches = launcher::plugins::web_searches::manifest();
-        assert!(can_have_shortcut(&searches, &searches.commands[0].id));
     }
 
     #[test]

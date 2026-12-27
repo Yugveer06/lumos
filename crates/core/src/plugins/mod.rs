@@ -14,7 +14,6 @@ pub mod installed;
 pub mod quicklinks;
 pub mod snippets;
 pub mod system;
-mod user_items;
-pub mod web_searches;
+pub(crate) mod user_items;
 pub mod windows;
 pub mod windows_settings;

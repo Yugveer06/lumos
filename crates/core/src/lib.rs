@@ -27,6 +27,7 @@ mod jobs;
 pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
+mod ready_made;
 mod settings;
 mod space_keys;
 mod stored;
@@ -105,7 +106,7 @@ impl Scope {
             Self::All => true,
             Self::Apps => plugin_id == "lumos.applications",
             // Its results, such as the volume that was typed, are commands.
-            Self::Commands => ["lumos.computer", plugins::web_searches::ID].contains(&plugin_id),
+            Self::Commands => plugin_id == "lumos.computer",
             Self::Files => plugin_id == "lumos.file-search",
             Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
             Self::Settings => plugin_id == plugins::windows_settings::ID,
@@ -114,8 +115,7 @@ impl Scope {
 
     fn includes_command(self, command: &RootCommand) -> bool {
         match self {
-            // Listed here too, they would rank above applications and match more.
-            Self::All => !command.is_found_by_its_plugin,
+            Self::All => true,
             Self::Commands => !command.is_made_by_user,
             Self::Yours => command.is_made_by_user,
             Self::Apps | Self::Files | Self::Settings => false,
@@ -190,6 +190,7 @@ impl LauncherCore {
             plugins_folder,
             check_permissions,
         } = services;
+        ready_made::add(storage.as_ref(), &settings);
         let mut registry = PluginRegistry::default();
 
         // First, because only the name or alias of these finds them here.
@@ -232,13 +233,6 @@ impl LauncherCore {
                 browser.clone(),
             )),
         );
-
-        let web_manifest = plugins::web_searches::manifest();
-        let web_plugin = plugins::web_searches::WebSearchesPlugin::new(
-            PluginSettings::new(settings.clone(), &web_manifest),
-            browser.clone(),
-        );
-        registry.register(web_manifest, Box::new(web_plugin));
 
         register_windows_settings(&mut registry, windows_settings);
 
@@ -570,10 +564,6 @@ impl LauncherCore {
             if !scope.includes_command(&command) {
                 continue;
             }
-            let is_same = |other: &Command| other.title == command.result.title;
-            if command.is_found_by_its_plugin && commands.iter().any(is_same) {
-                continue;
-            }
             if lists_all {
                 commands.push(command.result);
                 continue;
@@ -739,7 +729,6 @@ impl LauncherCore {
     /// Those of one plugin, with the ones that are turned off.
     fn commands_in(&self, plugin: &RegisteredPlugin) -> Vec<RootCommand> {
         let settings = self.settings_of(&plugin.manifest);
-        let is_found_by_its_plugin = plugin.manifest.id == plugins::web_searches::ID;
         let declared = plugin.manifest.commands.iter().filter_map(|command| {
             let view = || ListView::of(&plugin.manifest, command);
             let activation = match command.mode {
@@ -768,7 +757,6 @@ impl LauncherCore {
         declared
             .chain(made)
             .map(|(command, activation, other_names)| RootCommand {
-                is_found_by_its_plugin,
                 is_on: settings.is_command_enabled(&command.id),
                 alias: settings.alias(&command.id),
                 activation,
@@ -1149,7 +1137,6 @@ struct RootCommand {
     other_names: Vec<String>,
     is_made_by_user: bool,
     is_on: bool,
-    is_found_by_its_plugin: bool,
 }
 
 enum CommandMatch {
@@ -1639,77 +1626,12 @@ pub(crate) mod tests {
             ..services()
         });
         let results = results(&core, "google rust", 10);
-        assert_eq!(titles(&results), ["Google Search", "google rust.txt"]);
+        assert_eq!(titles(&results), ["Google", "google rust.txt"]);
         core.execute_item(&results[0].id).unwrap();
         assert_eq!(
             *browser.0.borrow(),
             ["https://www.google.com/search?q=rust"]
         );
-    }
-
-    #[test]
-    fn web_searches_are_commands_like_all_others() {
-        const PLUGIN: &str = plugins::web_searches::ID;
-        const GOOGLE: &str = "lumos.web-searches/google";
-        let browser = Rc::new(MemoryBrowser::default());
-        let settings = Arc::new(MemorySettings::default());
-        let core = LauncherCore::new(HostServices {
-            browser: browser.clone(),
-            settings: settings.clone(),
-            ..services()
-        });
-        let found = |scope, text: &str| -> Vec<String> {
-            let found = match scope {
-                Scope::All => results(&core, text, 100),
-                _ => core.query_in(scope, text, 100),
-            };
-            let ids = found.into_iter().map(|command| command.id);
-            ids.filter(|id| id.starts_with("lumos.web-searches"))
-                .collect()
-        };
-        let engines = [
-            "lumos.web-searches/bing",
-            "lumos.web-searches/duckduckgo",
-            GOOGLE,
-        ];
-
-        assert_eq!(found(Scope::Commands, ""), engines);
-        assert_eq!(found(Scope::Commands, "goo"), [GOOGLE]);
-        assert_eq!(found(Scope::All, "google"), [GOOGLE]);
-        assert!(found(Scope::All, "search").is_empty());
-        let by_name = results(&core, "goo", 100);
-        assert_eq!(titles(&by_name)[9..], ["App 9", "Google Search"]);
-
-        let (owner, command) = core.command_behind(GOOGLE).unwrap();
-        assert_eq!((owner.id.as_str(), command.as_str()), (PLUGIN, "google"));
-        core.run_item(GOOGLE).unwrap();
-        assert_eq!(*browser.0.borrow(), ["https://www.google.com"]);
-        assert_eq!(core.query("", 10)[0].id, GOOGLE);
-
-        for text in ["google rust", "google sea"] {
-            let searched = found(Scope::Commands, text);
-            assert_eq!(searched, found(Scope::All, text));
-            assert!(searched.len() == 1 && searched[0].contains("?q="), "{text}");
-        }
-
-        settings.set_value(PLUGIN, "aliases", Some(json!({"google": "gg"})));
-        assert_eq!(found(Scope::Commands, "gg"), [GOOGLE]);
-        assert_eq!(found(Scope::All, "gg"), [GOOGLE]);
-        assert_eq!(
-            core.query("gg rust", 10)[0].id,
-            "lumos.web-searches/google:https://www.google.com/search?q=rust"
-        );
-
-        let off = Some(json!(["google"]));
-        settings.set_value(PLUGIN, "disabled_commands", off);
-        for text in ["", "google", "gg", "google rust"] {
-            for scope in [Scope::All, Scope::Commands] {
-                let found = found(scope, text);
-                let is_google = |id: &String| id == GOOGLE || id.contains("google.com");
-                assert!(!found.iter().any(is_google), "{text}");
-            }
-        }
-        assert!(core.root_command(GOOGLE).is_none());
     }
 
     struct EmptyApps;
@@ -1797,13 +1719,13 @@ pub(crate) mod tests {
         assert_eq!(titles(&results)[0], "App store");
         core.submit_form(
             &form(&core),
-            Some("2"),
+            Some("5"),
             &values("App 0 notes", "https://b.example"),
         )
         .unwrap();
         let results = core.query("app 0", 20);
         assert_eq!(titles(&results)[..3], ["App 0", "App 0 notes", "App 1"]);
-        settings.set_value("lumos.quicklinks", "disabled_commands", Some(json!(["3"])));
+        settings.set_value("lumos.quicklinks", "disabled_commands", Some(json!(["6"])));
         assert_eq!(
             titles(&crate::test_support::results(&core, "win", 2)),
             ["Windy", "App 0"]
@@ -1823,9 +1745,9 @@ pub(crate) mod tests {
         add_quicklink(&core, "Wiki", "https://wiki.example/{Query}");
         for (text, id) in [
             ("app 0", "app-3"),
-            ("docs", "lumos.quicklinks/1"),
+            ("docs", "lumos.quicklinks/4"),
             ("switch", "lumos.windows/switch-windows"),
-            ("wiki rust", "lumos.quicklinks/2/rust"),
+            ("wiki rust", "lumos.quicklinks/5/rust"),
             ("docs", "not shown"),
         ] {
             core.query(text, 20);
@@ -1838,12 +1760,12 @@ pub(crate) mod tests {
         assert_eq!(home[0].section.as_deref(), Some("Recent"));
         assert!(core.query("docs", 10)[0].section.is_none());
 
-        let (page, item) = core.page_of_user_command("lumos.quicklinks/1").unwrap();
+        let (page, item) = core.page_of_user_command("lumos.quicklinks/4").unwrap();
         core.run_view_action(&page, &item, "delete").unwrap();
         core.forget_use("app-3");
         assert_eq!(
             titles(&core.query("", 10))[..2],
-            ["Switch Windows", "Google Search"]
+            ["Switch Windows", "App 0"]
         );
     }
 
@@ -1851,7 +1773,7 @@ pub(crate) mod tests {
     fn a_new_quicklink_inherits_nothing_from_a_deleted_one() {
         let core = core();
         add_quicklink(&core, "Work", "https://work.example");
-        let id = "lumos.quicklinks/1";
+        let id = "lumos.quicklinks/4";
         core.query("work", 10);
         core.record_use(id);
         core.set_space_key(id, "q").unwrap();
@@ -1859,7 +1781,7 @@ pub(crate) mod tests {
         core.run_view_action(&page, &item, "delete").unwrap();
 
         add_quicklink(&core, "Bank", "https://bank.example");
-        assert_ne!(titles(&core.query("", 10))[0], "Bank");
+        assert!(!titles(&core.query("", 10)).contains(&"Bank"));
         assert!(core.usage_facts(id).is_empty());
         let keys = core.space_keys();
         let bank = keys.iter().find(|key| key.command.id == id).unwrap();
@@ -1958,7 +1880,10 @@ pub(crate) mod tests {
             found.map(|command| command.title).collect()
         };
         assert_eq!(found(Scope::Yours, "win"), ["Win"]);
-        assert_eq!(found(Scope::Yours, ""), ["Win"]);
+        assert_eq!(
+            found(Scope::Yours, ""),
+            ["DuckDuckGo", "Google", "Bing", "Win"]
+        );
         assert_eq!(found(Scope::Commands, "win"), ["Switch Windows"]);
         assert_eq!(found(Scope::Commands, "volume 40"), ["Set Volume to 40 %"]);
         assert!(found(Scope::Commands, "zzz").is_empty());
@@ -1993,9 +1918,9 @@ pub(crate) mod tests {
         add_quicklink(&core, "Docs", "https://docs.rs");
         add_quicklink(&core, "Wiki", "https://wiki.example/{Query}");
 
-        assert_eq!(core.activation("lumos.quicklinks/1"), Activation::Run);
-        core.execute_item("lumos.quicklinks/1").unwrap();
-        let wiki = core.activation("lumos.quicklinks/2");
+        assert_eq!(core.activation("lumos.quicklinks/4"), Activation::Run);
+        core.execute_item("lumos.quicklinks/4").unwrap();
+        let wiki = core.activation("lumos.quicklinks/5");
         assert_eq!(wiki, Activation::Complete("Wiki ".into()));
         let found = core.query("wiki rust", 10);
         assert_eq!(core.activation(&found[0].id), Activation::Run);
@@ -2009,7 +1934,7 @@ pub(crate) mod tests {
     #[test]
     fn offers_web_searches_when_nothing_matches() {
         let results = core().query("zzz unmatched", 10);
-        assert_eq!(titles(&results), ["Google Search", "Bing", "DuckDuckGo"]);
+        assert_eq!(titles(&results), ["DuckDuckGo", "Google", "Bing"]);
         assert_eq!(
             results[0].section.as_deref(),
             Some("Use \"zzz unmatched\" with")
@@ -2085,7 +2010,7 @@ pub(crate) mod tests {
             query: &str,
             max_results: usize,
         ) -> Result<Vec<api::AppInfo>, ApiError> {
-            if ["only-apps", "win", "app 0", "goo"].contains(&query) {
+            if ["", "only-apps", "win", "app 0"].contains(&query) {
                 let apps = (0..max_results.min(10))
                     .map(|i| api::AppInfo {
                         id: format!("app-{i}"),

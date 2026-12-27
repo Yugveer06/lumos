@@ -739,6 +739,15 @@ component RowView inherits VerticalLayout {
                             }
                         }
 
+                        if root.data.kind == SettingKind.movable && root.data.value != "": Push {
+                            text: root.data.value;
+                            clicked => {
+                                // It goes away, and takes the focus along.
+                                root.finished();
+                                root.button-clicked();
+                            }
+                        }
+
                         if root.data.kind == SettingKind.movable: VerticalLayout {
                             alignment: center;
                             PlaceButtons {

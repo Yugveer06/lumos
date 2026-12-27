@@ -18,7 +18,7 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 - **Apps, files and open windows** in one search
 - **Calculator** with units, currencies, dates and time zones: `2,5 eur to usd`, `time in tokyo`
 - **Clipboard history** for text, links, images, files and colors
-- **Snippets and quicklinks**, and web searches
+- **Snippets and quicklinks**, with web searches to start with
 - **Emoji and symbols**
 - **System commands** such as `lock screen`, `volume 40` and `empty recycle bin`, which asks first
 - **Plugins** written in Luau, which can only do what you allow
