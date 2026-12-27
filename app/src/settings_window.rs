@@ -407,9 +407,9 @@ fn connect(window: &SettingsWindow) {
         with_state(|state| state.choose_from_menu(&id));
     });
     window.global::<Choosing>().on_place(
-        |button, window_width, window_height, longest, full_height, theme_width| {
+        |button, window_width, window_height, longest, full_height| {
             let window = (window_width, window_height);
-            list_place(&button, window, longest, full_height, theme_width)
+            list_place(&button, window, longest, full_height)
         },
     );
     window.on_filter_left(|| {
@@ -1889,16 +1889,11 @@ fn list_place(
     (window_width, window_height): (f32, f32),
     longest: f32,
     full_height: f32,
-    theme_width: f32,
 ) -> ListPlace {
     let below = window_height - button.y - button.height - LIST_GAP - LIST_MARGIN;
     let above = button.y - LIST_GAP - LIST_MARGIN;
     let opens_upward = full_height > below && above > below;
-    let width = if theme_width > 0.0 {
-        theme_width
-    } else {
-        (longest + BESIDE_NAME).clamp(NARROWEST_LIST, WIDEST_LIST)
-    };
+    let width = (longest + BESIDE_NAME).clamp(NARROWEST_LIST, WIDEST_LIST);
     let end = button.x + button.width;
     ListPlace {
         x: (end - width)
@@ -2060,7 +2055,7 @@ mod tests {
 
     #[test]
     fn a_list_opens_upward_only_if_that_is_where_it_fits_better() {
-        let place = |y, height| list_place(&button(600.0, y), (840.0, 560.0), 100.0, height, 0.0);
+        let place = |y, height| list_place(&button(600.0, y), (840.0, 560.0), 100.0, height);
         let below = place(100.0, 200.0);
         assert!(!below.opens_upward);
         assert_eq!((below.edge, below.room), (130.0, 422.0));
@@ -2075,23 +2070,16 @@ mod tests {
 
     #[test]
     fn a_list_is_as_wide_as_its_longest_name_within_limits() {
-        let place = |x, longest, theme_width| {
-            let place = list_place(
-                &button(x, 100.0),
-                (840.0, 560.0),
-                longest,
-                200.0,
-                theme_width,
-            );
+        let place = |x, longest| {
+            let place = list_place(&button(x, 100.0), (840.0, 560.0), longest, 200.0);
             (place.x, place.width)
         };
-        assert_eq!(place(600.0, 200.0, 0.0), (436.0, 264.0));
-        assert_eq!(place(600.0, 40.0, 0.0), (520.0, NARROWEST_LIST));
-        assert_eq!(place(600.0, 900.0, 0.0), (360.0, WIDEST_LIST));
-        assert_eq!(place(600.0, 200.0, 300.0), (400.0, 300.0));
+        assert_eq!(place(600.0, 200.0), (436.0, 264.0));
+        assert_eq!(place(600.0, 40.0), (520.0, NARROWEST_LIST));
+        assert_eq!(place(600.0, 900.0), (360.0, WIDEST_LIST));
         // Neither side of the window cuts it off.
-        assert_eq!(place(20.0, 200.0, 0.0), (LIST_MARGIN, 264.0));
-        assert_eq!(place(760.0, 200.0, 0.0), (568.0, 264.0));
+        assert_eq!(place(20.0, 200.0), (LIST_MARGIN, 264.0));
+        assert_eq!(place(760.0, 200.0), (568.0, 264.0));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Settings window: a list of every setting, and the chosen one to change.
-import { Touched, Lingering, Skin, Place } from "components/Paint.slint";
+import { Touched, Lingering, Place } from "components/Paint.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
 import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
@@ -84,9 +84,9 @@ export global Choosing {
     in-out property <Place> button;
     // Changes whenever a menu was closed.
     in-out property <int> closed;
-    // From the button, the size of the window, the longest name, the height of
-    // the whole list and the width that a theme wants for it.
-    pure callback place(Place, length, length, length, length, length) -> ListPlace;
+    // From the button, the size of the window, the longest name and the height
+    // of the whole list.
+    pure callback place(Place, length, length, length, length) -> ListPlace;
 }
 
 // Up and Down go from control to control. Text fields and recorders would keep
@@ -121,6 +121,8 @@ component Toggle inherits Rectangle {
     animate background { duration: LumosTheme.calm; }
     border-width: focus.has-focus ? 1.5px : 0px;
     border-color: LumosTheme.text;
+    // A white knob cannot be seen on it.
+    property <bool> is-near-white: LumosTheme.accent-fill.to-hsv().saturation < 0.2 && LumosTheme.accent-fill.to-hsv().value > 0.8;
 
     Rectangle {
         x: root.checked ? parent.width - self.width - 3px : 3px;
@@ -131,7 +133,7 @@ component Toggle inherits Rectangle {
         width: 12px;
         height: 12px;
         border-radius: 6px;
-        background: white;
+        background: root.checked && root.is-near-white ? LumosTheme.on-accent : white;
         drop-shadow-blur: 3px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #00000050;
@@ -194,6 +196,8 @@ component Field inherits Rectangle {
 
     if input.text == "": Text {
         x: 10px;
+        width: parent.width - 20px;
+        overflow: elide;
         text: root.placeholder;
         font-size: LumosTheme.small;
         color: LumosTheme.text-muted;
@@ -694,7 +698,7 @@ component RowView inherits VerticalLayout {
 
                         if root.data.kind == SettingKind.list && !root.data.picks-folders: Field {
                             width: 190px;
-                            placeholder: "Type a name and press Enter";
+                            placeholder: "Type and press Enter";
                             commits-when-left: false;
                             clears-on-commit: true;
                             committed(text) => { root.entry-added(text); }
@@ -1177,7 +1181,7 @@ export component SettingsWindow inherits Window {
 
         menu-stays := Lingering { is-wanted: root.is-menu-open; time: LumosTheme.calm * 0.6; }
         if menu-stays.is-there: Popover {
-            property <ListPlace> place: Choosing.place(Choosing.button, root.width, root.height, names.preferred-width, self.full-height, Skin.menu-row-height > 0px ? Skin.menu-width : 0px);
+            property <ListPlace> place: Choosing.place(Choosing.button, root.width, root.height, names.preferred-width, self.full-height);
             is-leaving: menu-stays.is-leaving;
             is-open: root.is-menu-open;
             is-at-bottom: root.is-choosing && self.place.opens-upward;
@@ -1186,7 +1190,7 @@ export component SettingsWindow inherits Window {
             y: !root.is-choosing ? (root.has-title-bar ? root.title-height : 0px) + 44px - self.lift
                 : self.is-at-bottom ? self.place.edge - self.height + self.lift
                 : self.place.edge - self.lift;
-            width: root.is-choosing ? self.place.width : Skin.menu-row-height > 0px ? Skin.menu-width : 240px;
+            width: root.is-choosing ? self.place.width : 240px;
             room: root.is-choosing ? self.place.room : 1000px;
             count: root.menu-all.length;
             placeholder: "Search...";
