@@ -299,7 +299,8 @@ pub fn glass(look: &Look) -> (Vec<GlassPane>, GlassMotion) {
             },
             delay: part.delay,
             time: match part.when {
-                When::List | When::Results => PaneTime::Results,
+                When::List => PaneTime::List,
+                When::Results => PaneTime::Results,
                 When::Page => PaneTime::Page,
                 _ => PaneTime::Always,
             },

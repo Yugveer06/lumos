@@ -2,9 +2,9 @@
 //! a whole window, so the panes are in one of their own, right below the launcher.
 
 use super::window::hwnd_from;
-use crate::{GlassMotion, GlassPane, PaneEntrance, PaneTime, PlatformError};
+use crate::{Content, GlassMotion, GlassPane, PaneEntrance, PaneTime, PlatformError};
 use raw_window_handle::RawWindowHandle;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use windows::Foundation::TimeSpan;
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -34,6 +34,7 @@ const SUBCLASS: usize = 204;
 const USUAL_DPI: u16 = 96;
 
 thread_local! {
+    static CONTENT: Cell<Content> = const { Cell::new(Content::Nothing) };
     static GLASS: RefCell<Option<Glass>> = const { RefCell::new(None) };
     /// Windows wants one for each thread, for as long as it lives.
     static QUEUE: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
@@ -68,13 +69,13 @@ pub fn set(
     motion: GlassMotion,
 ) -> std::result::Result<(), PlatformError> {
     let launcher = HWND(hwnd_from(handle)?);
-    let is_page = GLASS.take().is_some_and(|glass| glass.is_page());
+    GLASS.take();
     if panes.is_empty() {
         return Ok(());
     }
     let glass = Glass::new(launcher, panes, motion);
     let glass = glass.map_err(|e| PlatformError::Win32Failed(e.message()))?;
-    glass.show_page(is_page);
+    glass.show(CONTENT.get());
     GLASS.set(Some(glass));
     // SAFETY: A live window of this thread; doing it again changes nothing.
     let _ = unsafe { SetWindowSubclass(launcher, Some(follow_launcher), SUBCLASS, 0) };
@@ -83,10 +84,11 @@ pub fn set(
 }
 
 /// Some panes are only there for results, others only for a grid or a form.
-pub fn show_page(is_page: bool) {
+pub fn show(content: Content) {
+    CONTENT.set(content);
     GLASS.with_borrow(|glass| {
         if let Some(glass) = glass {
-            glass.show_page(is_page);
+            glass.show(content);
         }
     });
 }
@@ -229,20 +231,13 @@ impl Glass {
         })
     }
 
-    fn is_page(&self) -> bool {
-        let mut panes = self.panes.iter();
-        panes.any(|(pane, visual)| {
-            let is_visible = visual.IsVisible().unwrap_or(true);
-            pane.time != PaneTime::Always && is_visible == (pane.time == PaneTime::Page)
-        })
-    }
-
-    fn show_page(&self, is_page: bool) {
+    fn show(&self, content: Content) {
         for (pane, visual) in &self.panes {
             let is_visible = match pane.time {
                 PaneTime::Always => true,
-                PaneTime::Results => !is_page,
-                PaneTime::Page => is_page,
+                PaneTime::List => content != Content::Page,
+                PaneTime::Results => content == Content::Results,
+                PaneTime::Page => content == Content::Page,
             };
             let _ = visual.SetIsVisible(is_visible);
         }

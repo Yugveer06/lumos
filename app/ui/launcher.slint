@@ -110,7 +110,7 @@ export component LauncherWindow inherits Window {
     callback drag-window();
     callback form-submitted();
     callback open-settings();
-    callback page-changed(bool);
+    callback content-changed(bool, bool);
     callback open-lumos-menu();
     callback menu-search-changed(string);
     callback menu-chosen(string);
@@ -156,7 +156,9 @@ export component LauncherWindow inherits Window {
     property <string> shown-filter: root.has-filters && !root.form-open ? root.filter.title : "";
     changed shown-filter => { root.tell-skin(); }
     property <bool> has-page: root.form-open || Results.is-grid || root.details-open;
-    changed has-page => { root.page-changed(root.has-page); }
+    changed has-page => { root.content-changed(root.has-page, root.has-results); }
+    property <bool> has-results: Results.items.length > 0;
+    changed has-results => { root.content-changed(root.has-page, root.has-results); }
     property <bool> has-back: root.page-title != "" || root.details-open;
     changed has-back => { root.tell-skin(); }
     function tell-skin() {

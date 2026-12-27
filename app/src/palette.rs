@@ -21,8 +21,8 @@ use api::{
     WidgetDescriptor, WidgetLayout,
 };
 use launcher::{Activation, Chosen, CoreError, LauncherCore, ListView, SIGN_DELAY, Scope, about};
-use platform::PlatformServices;
 use platform::image::RgbaImage;
+use platform::{Content, PlatformServices};
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasWindowHandle;
 use slint::{
@@ -147,7 +147,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     window
         .global::<Skin>()
         .on_mixed(|from, to, amount| skin::mixed(&from, &to, amount));
-    window.on_page_changed(move |is_page| platform.show_glass_of_page(is_page));
+    window.on_content_changed(move |page, found| platform.show_glass_of(content(page, found)));
     place::connect(window, palette);
     window.on_open_lumos_menu(on(|_, window| place::open_lumos_menu(window)));
     window.on_selection_changed(on(Palette::follow_selection));
@@ -496,9 +496,19 @@ fn patch_results(window: &LauncherWindow, found: &[ResultItem]) -> bool {
     true
 }
 
+fn content(is_page: bool, has_results: bool) -> Content {
+    match (is_page, has_results) {
+        (true, _) => Content::Page,
+        (false, true) => Content::Results,
+        (false, false) => Content::Nothing,
+    }
+}
+
 fn is_grid_open() -> bool {
     current_page().is_some_and(|view| view.is_grid)
 }
+
+const CREATE_QUICKLINK: &str = "lumos.quicklinks/create";
 
 /// What Enter does when there are no results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -531,7 +541,12 @@ struct Empty {
 
 /// What to say when a page has nothing to show, or without one, the search in
 /// the part of Lumos with this name.
-fn empty(status: Option<PageStatus>, (name, scope): (&str, Scope), query: &str) -> Empty {
+fn empty(
+    status: Option<PageStatus>,
+    (name, scope): (&str, Scope),
+    query: &str,
+    can_create: bool,
+) -> Empty {
     let words = shortened(query.trim());
     let say = |title: String, action| Empty {
         title,
@@ -559,7 +574,7 @@ fn empty(status: Option<PageStatus>, (name, scope): (&str, Scope), query: &str) 
         }
         (status, true) => {
             let is_yours = status.is_none() && scope == Scope::Yours;
-            let action = is_yours.then_some(EmptyAction::CreateQuicklink);
+            let action = (is_yours && can_create).then_some(EmptyAction::CreateQuicklink);
             say("Nothing here yet".to_string(), action)
         }
     }
@@ -577,7 +592,8 @@ fn shortened(words: &str) -> String {
 fn empty_now(core: &LauncherCore, query: &str) -> Empty {
     let (name, _, scope) = SCOPES[SCOPE.get()];
     let status = current_page().map(|view| core.page_status(&view));
-    empty(status, (name, scope), query)
+    let can_create = core.root_command(CREATE_QUICKLINK).is_some();
+    empty(status, (name, scope), query, can_create)
 }
 
 fn show_empty(window: &LauncherWindow, core: &LauncherCore, query: &str) {
@@ -1292,7 +1308,7 @@ impl Palette {
             }
             Some(EmptyAction::SearchEverything) => choose_filter(window, &self.core, 0),
             Some(EmptyAction::CreateQuicklink) => {
-                self.activate(window, "lumos.quicklinks/create", "");
+                self.activate(window, CREATE_QUICKLINK, "");
             }
             Some(EmptyAction::ClearSearch) => search_for(window, &self.core, ""),
             Some(EmptyAction::TryAgain) => {
@@ -2040,7 +2056,7 @@ mod tests {
     const ALL: (&str, Scope) = ("Everything", Scope::All);
 
     fn said(status: Option<PageStatus>, place: (&str, Scope), query: &str) -> String {
-        let empty = empty(status, place, query);
+        let empty = empty(status, place, query, true);
         let action = empty.action.map(EmptyAction::title).unwrap_or_default();
         format!("{} {} > {action}", empty.title, empty.hint)
     }
@@ -2083,11 +2099,12 @@ mod tests {
         ] {
             assert_eq!(said(status, place, query), expected);
         }
+        assert_eq!(empty(None, links, "", false).action, None);
     }
 
     #[test]
     fn long_words_are_shortened_in_an_empty_view() {
-        let title = empty(None, APPS, &"word ".repeat(30)).title;
+        let title = empty(None, APPS, &"word ".repeat(30), true).title;
         assert!(
             title.ends_with("word…”") && title.chars().count() < 50,
             "{title}"
