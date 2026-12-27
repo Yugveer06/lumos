@@ -5,7 +5,7 @@ export { SettingsWindow, Controls, Recording, CardShape, Miniature } from "setti
 import { SearchBar } from "components/Input.slint";
 export { MessageWindow } from "message.slint";
 export { TrayMenu } from "tray-menu.slint";
-import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid } from "components/Results.slint";
+import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid, DetailsPage } from "components/Results.slint";
 export { Results, Location, JobSign }
 import { Drawing } from "components/Progress.slint";
 export { Drawing }
@@ -21,6 +21,32 @@ import { Button, Line, Entrance, TipView } from "components/Controls.slint";
 import { Action } from "components/Results.slint";
 
 export enum MenuKind { closed, actions, place, lumos, filters }
+
+component FormButtons inherits HorizontalLayout {
+    in property <string> submit-title;
+    in property <bool> has-text;
+    callback canceled();
+    callback submitted();
+    spacing: 6px;
+
+    VerticalLayout {
+        alignment: center;
+        Button {
+            text: "Cancel";
+            keys: ["Esc"];
+            clicked => { root.canceled(); }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        Button {
+            text: root.submit-title;
+            keys: root.has-text ? ["Ctrl", "Enter"] : ["Enter"];
+            primary: true;
+            clicked => { root.submitted(); }
+        }
+    }
+}
 
 export component LauncherWindow inherits Window {
     title: "Lumos";
@@ -49,6 +75,9 @@ export component LauncherWindow inherits Window {
     // Enter starts a new line in one of the inputs.
     in property <bool> form-has-text: false;
 
+    // Everything about the selected item, over the page or the results.
+    in property <bool> details-open: false;
+
     in-out property <MenuKind> menu;
     in property <[Action]> menu-actions;
     in-out property <int> menu-selected;
@@ -71,6 +100,7 @@ export component LauncherWindow inherits Window {
     callback escape-pressed();
     callback leave-page();
     callback open-filters();
+    callback details-pressed();
     callback space-pressed() -> bool;
     callback letter-pressed(string) -> bool;
     callback space-key-chosen(string);
@@ -106,6 +136,7 @@ export component LauncherWindow inherits Window {
     }
 
     changed page-title => { root.turn-page(); }
+    changed details-open => { entrance.play(); }
 
     public function move-cursor-to-end() { search.move-cursor-to-end(); }
 
@@ -124,9 +155,9 @@ export component LauncherWindow inherits Window {
     changed is-dark => { root.match-widgets(); }
     property <string> shown-filter: root.has-filters && !root.form-open ? root.filter.title : "";
     changed shown-filter => { root.tell-skin(); }
-    property <bool> has-page: root.form-open || Results.is-grid;
+    property <bool> has-page: root.form-open || Results.is-grid || root.details-open;
     changed has-page => { root.page-changed(root.has-page); }
-    property <bool> has-back: root.page-title != "";
+    property <bool> has-back: root.page-title != "" || root.details-open;
     changed has-back => { root.tell-skin(); }
     function tell-skin() {
         Skin.filter-title = root.shown-filter;
@@ -147,6 +178,12 @@ export component LauncherWindow inherits Window {
 
     FocusScope {
         capture-key-pressed(event) => {
+            if (event.text == Key.Return && event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift && !root.form-open && !root.has-menu) {
+                if (!event.repeat) {
+                    root.details-pressed();
+                }
+                return accept;
+            }
             if (event.modifiers.alt && !event.modifiers.control && !event.modifiers.shift && root.home-row-pressed(event.text)) {
                 return accept;
             }
@@ -180,10 +217,12 @@ export component LauncherWindow inherits Window {
 
         if Skin.is-custom: SkinView {
             has-page: root.has-page;
+            has-results: !root.form-open && !Results.is-grid;
+            has-form: root.form-open;
             opened: opened.now;
             turned: turned.now;
             menu-clicked => {
-                if (root.page-title != "") { root.leave-page(); } else { root.open-lumos-menu(); }
+                if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
             }
             filter-clicked => { root.open-filters(); }
             closed => { root.escape-pressed(); }
@@ -207,7 +246,7 @@ export component LauncherWindow inherits Window {
                 placeholder: root.page-title == "" ? "Search apps, files and commands"
                     : root.form-open ? root.page-title : root.page-title + "...";
                 enabled: !root.has-menu && !root.form-open;
-                has-back: root.page-title != "";
+                has-back: root.has-back;
                 has-filters: root.has-filters && !root.form-open;
                 filter: root.filter;
                 are-filters-open: root.menu == MenuKind.filters;
@@ -219,13 +258,19 @@ export component LauncherWindow inherits Window {
                 }
                 accepted => { Results.activate(Results.selected); }
                 moved(delta, wraps) => {
-                    if (Results.is-grid && abs(delta) <= 8) {
+                    if (root.details-open) {
+                        if (abs(delta) == 1) {
+                            Results.move(delta, wraps);
+                        } else {
+                            Results.turned += delta / 8;
+                        }
+                    } else if (Results.is-grid && abs(delta) <= 8) {
                         Results.select(Results.neighbor(Results.selected, 0, wraps ? delta : Results.page(delta / 8)));
                     } else {
                         Results.move(delta * (Skin.is-custom && abs(delta) == 1 ? Skin.columns : 1), wraps);
                     }
                 }
-                has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open;
+                has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open && !root.details-open;
                 moved-across(delta) => {
                     if (Results.is-grid) {
                         Results.select(Results.neighbor(Results.selected, delta, 0));
@@ -236,7 +281,7 @@ export component LauncherWindow inherits Window {
                 escaped => { root.escape-pressed(); }
                 backspace-on-empty => { root.leave-page(); }
                 mark-clicked => {
-                    if (root.page-title != "") { root.leave-page(); } else { root.open-lumos-menu(); }
+                    if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
                 }
                 filters-clicked => { root.open-filters(); }
                 space-pressed => { root.space-pressed() }
@@ -257,6 +302,7 @@ export component LauncherWindow inherits Window {
                     y: (1 - entrance.progress) * 7px;
                     height: 100%;
                     opacity: 0.3 + 0.7 * entrance.progress;
+                    visible: !root.details-open;
 
                     if root.form-open: FormPage {
                         vertical-stretch: 1;
@@ -265,7 +311,7 @@ export component LauncherWindow inherits Window {
                         submitted => { root.form-submitted(); }
                     }
 
-                    if root.form-open: Rectangle {
+                    if root.form-open && !Skin.has-foot: Rectangle {
                         height: 40px;
                         background: Skin.actions-frame.is-set ? transparent : LumosTheme.layer;
                         if !Skin.actions-frame.is-set: Line { y: 0px; }
@@ -275,22 +321,11 @@ export component LauncherWindow inherits Window {
                             spacing: 6px;
                             if !Skin.actions-frame.is-set: LocationButton { }
                             Rectangle { horizontal-stretch: 1; }
-                            VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: "Cancel";
-                                    keys: ["Esc"];
-                                    clicked => { root.leave-page(); }
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Button {
-                                    text: root.form-submit-title;
-                                    keys: root.form-has-text ? ["Ctrl", "Enter"] : ["Enter"];
-                                    primary: true;
-                                    clicked => { root.form-submitted(); }
-                                }
+                            FormButtons {
+                                submit-title: root.form-submit-title;
+                                has-text: root.form-has-text;
+                                canceled => { root.leave-page(); }
+                                submitted => { root.form-submitted(); }
                             }
                         }
                     }
@@ -300,6 +335,26 @@ export component LauncherWindow inherits Window {
                     if !Skin.is-custom && !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.best-match: BestMatch { }
                     if !Skin.is-custom && !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.columns: Columns { }
                 }
+
+                if root.details-open: DetailsPage {
+                    y: (1 - entrance.progress) * 7px;
+                    height: 100%;
+                    opacity: 0.3 + 0.7 * entrance.progress;
+                }
+            }
+        }
+
+        if root.form-open && Skin.has-foot: HorizontalLayout {
+            x: Skin.foot.x;
+            y: Skin.foot.y;
+            width: Skin.foot.width;
+            height: Skin.foot.height;
+            alignment: end;
+            FormButtons {
+                submit-title: root.form-submit-title;
+                has-text: root.form-has-text;
+                canceled => { root.leave-page(); }
+                submitted => { root.form-submitted(); }
             }
         }
 

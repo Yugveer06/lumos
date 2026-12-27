@@ -44,6 +44,9 @@ const MAX_PAGE_ITEMS: usize = 200;
 const CLICK_TIME: Duration = Duration::from_millis(500);
 /// Id of the row that shows what a widget such as the calculator answers.
 pub const ANSWER: &str = "answer";
+/// Id of the action that shows everything about an item, and its key.
+pub const DETAILS: &str = "item:details";
+const DETAILS_KEY: &str = "Alt Enter";
 /// Prefix of actions carried out by the page an item comes from.
 const ON_PAGE: &str = "page:";
 const SCOPES: [(&str, &str, Scope); 5] = [
@@ -149,7 +152,9 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     window.on_selection_changed(on(Palette::follow_selection));
     window.on_escape_pressed(on(Palette::escape));
     window.on_leave_page(on(|palette, window| {
-        leave_page(window, &palette.core);
+        if !leave_details(window) {
+            leave_page(window, &palette.core);
+        }
     }));
     window.on_open_settings(on(|palette, window| {
         palette.hide(window);
@@ -166,6 +171,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
         #[cfg(not(target_os = "windows"))]
         let _ = window;
     }));
+    window.on_details_pressed(on(Palette::toggle_details));
     window.on_open_filters(on(|palette, window| open_filters(window, &palette.core)));
     let on_space = palette.clone();
     window.on_space_pressed(move || {
@@ -213,6 +219,8 @@ fn moved_place(window: &LauncherWindow) -> home_row::Place {
         home_row::Place::List { can_leave: true }
     } else if page::is_form_open() {
         home_row::Place::Form
+    } else if window.get_details_open() {
+        home_row::Place::List { can_leave: true }
     } else if window.global::<Results>().get_is_grid() {
         home_row::Place::Tiles
     } else {
@@ -220,6 +228,13 @@ fn moved_place(window: &LauncherWindow) -> home_row::Place {
             can_leave: current_page().is_some(),
         }
     }
+}
+
+/// Returns from the details of an item to its row. `false` if they are closed.
+fn leave_details(window: &LauncherWindow) -> bool {
+    let was_open = window.get_details_open();
+    window.set_details_open(false);
+    was_open
 }
 
 pub fn current_page() -> Option<ListView> {
@@ -327,6 +342,7 @@ pub fn search_for(window: &LauncherWindow, core: &Core, text: &str) {
 
 pub fn update_results(window: &LauncherWindow, core: &Core, query: &str) {
     progress::take_question();
+    leave_details(window);
     if page::is_form_open() {
         place::refresh(window, &core.borrow());
         let results = window.global::<Results>();
@@ -418,13 +434,17 @@ pub fn update_in_place(window: &LauncherWindow, core: &Core, is_new: bool) {
         refresh_selected(window, core);
         return;
     }
+    let same = found.iter().position(|item| Some(&item.id) == id.as_ref());
     show_results(window, core, found);
-    if is_new && selected == 0 {
+    let shows_details = window.get_details_open();
+    if same.is_none() {
+        // They would be about another item now.
+        leave_details(window);
+    }
+    if is_new && selected == 0 && !shows_details {
         return;
     }
-    let items = results.get_items();
-    let last = items.row_count() as i32 - 1;
-    let same = items.iter().position(|item| Some(&item.id) == id.as_ref());
+    let last = results.get_items().row_count() as i32 - 1;
     results.set_selected(same.map_or(selected.min(last).max(0), |row| row as i32));
     // Slint reports no change if it is the same row number as before.
     refresh_selected(window, core);
@@ -732,8 +752,9 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
 
     let mut actions = actions(&core, &item);
     let is_asked = progress::is_asked(&item.about);
-    let has_more =
-        !is_asked && current_page().is_none() && !place::command_groups(&core, &item.id).is_empty();
+    let has_more = !is_asked
+        && (current_page().is_none() && !place::command_groups(&core, &item.id).is_empty()
+            || has_details(&core, &item));
     // Both answers to a question can be seen, whatever the theme leaves out.
     let most = if is_asked {
         2
@@ -780,17 +801,56 @@ pub fn shown_action(action: &PageAction) -> Action {
     }
 }
 
+/// The page an item is on or was taken from, and its id there.
+fn page_of(core: &LauncherCore, item: &ResultItem) -> Option<(ListView, String)> {
+    current_page()
+        .map(|view| (view, item.id.to_string()))
+        .or_else(|| core.page_of_item(&item.id))
+}
+
+/// Whether more is known about an item than any row says.
+fn has_details(core: &LauncherCore, item: &ResultItem) -> bool {
+    let page = page_of(core, item);
+    if page
+        .as_ref()
+        .is_some_and(|(view, _)| !core.shows_details(view))
+    {
+        return false;
+    }
+    let known = page.and_then(|(view, id)| core.view_detail(&view, &id));
+    match known {
+        Some(known) => known.preview != Preview::Icon || !known.metadata.is_empty(),
+        // The first one is the type, which stands in the row.
+        None if item.id == ANSWER => answer_facts().len() > 1,
+        None => facts(core, item).len() > 1,
+    }
+}
+
 fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
     if item.id == ANSWER {
         return answer_detail(item);
     }
-    let place = current_page()
-        .map(|view| (view, item.id.to_string()))
-        .or_else(|| core.page_of_item(&item.id));
-    let from_page = place.and_then(|(view, id)| core.view_detail(&view, &id));
+    let from_page = page_of(core, item).and_then(|(view, id)| core.view_detail(&view, &id));
     if let Some(detail) = from_page {
         return page_detail(detail, item);
     }
+    let large = item
+        .has_icon
+        .then(|| icon(&item.icon_key, LARGE_ICON_SIZE))
+        .flatten();
+    Detail {
+        hero: HeroKind::Icon,
+        title: item.title.clone(),
+        has_image: item.has_icon,
+        image: large.unwrap_or_else(|| item.icon.clone()),
+        icon_name: item.icon_name.clone(),
+        facts: ModelRc::new(VecModel::from(facts(core, item))),
+        ..Detail::default()
+    }
+}
+
+/// What is known about a result without a page.
+fn facts(core: &LauncherCore, item: &ResultItem) -> Vec<Fact> {
     let mut facts: Vec<Fact> = Vec::new();
     if !item.kind.is_empty() {
         facts.push(fact("Type", item.kind.clone()));
@@ -815,19 +875,7 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
         let usage = core.usage_facts(&item.id).into_iter();
         facts.extend(usage.map(|used| fact(&used.label, used.value)));
     }
-    let large = item
-        .has_icon
-        .then(|| icon(&item.icon_key, LARGE_ICON_SIZE))
-        .flatten();
-    Detail {
-        hero: HeroKind::Icon,
-        title: item.title.clone(),
-        has_image: item.has_icon,
-        image: large.unwrap_or_else(|| item.icon.clone()),
-        icon_name: item.icon_name.clone(),
-        facts: ModelRc::new(VecModel::from(facts)),
-        ..Detail::default()
-    }
+    facts
 }
 
 fn fact(label: &str, value: impl Into<SharedString>) -> Fact {
@@ -837,7 +885,7 @@ fn fact(label: &str, value: impl Into<SharedString>) -> Fact {
     }
 }
 
-fn answer_detail(item: &ResultItem) -> Detail {
+fn answer_facts() -> Vec<Fact> {
     let label = WIDGET.with_borrow(|widget| match widget.as_ref().map(|w| &w.layout) {
         Some(WidgetLayout::SplitPanel { right_label, .. }) => right_label.clone(),
         _ => String::new(),
@@ -846,12 +894,16 @@ fn answer_detail(item: &ResultItem) -> Detail {
     if !["", "Result"].contains(&label.as_str()) {
         facts.push(fact("Details", label));
     }
+    facts
+}
+
+fn answer_detail(item: &ResultItem) -> Detail {
     Detail {
         hero: HeroKind::Answer,
         title: item.title.clone(),
         text: slint::format!("{} =", item.subtitle),
         icon_name: item.icon_name.clone(),
-        facts: ModelRc::new(VecModel::from(facts)),
+        facts: ModelRc::new(VecModel::from(answer_facts())),
         ..Detail::default()
     }
 }
@@ -859,8 +911,14 @@ fn answer_detail(item: &ResultItem) -> Detail {
 fn page_detail(detail: ItemDetail, item: &ResultItem) -> Detail {
     let facts = detail.metadata.into_iter();
     let facts: Vec<Fact> = facts.map(|row| fact(&row.label, row.value)).collect();
+    let is_a_fact = facts.iter().any(|fact| fact.value == item.subtitle);
     let mut shown = Detail {
         title: item.title.clone(),
+        subtitle: if is_a_fact {
+            SharedString::default()
+        } else {
+            item.subtitle.clone()
+        },
         icon_name: item.icon_name.clone(),
         facts: ModelRc::new(VecModel::from(facts)),
         ..Detail::default()
@@ -937,8 +995,17 @@ fn actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
 }
 
 /// Everything that can be done with an item, as its menu shows it.
-fn action_groups(core: &LauncherCore, item: &ResultItem) -> Vec<Group> {
-    let mut groups = vec![Group::new(&item.title, actions(core, item))];
+fn action_groups(window: &LauncherWindow, core: &LauncherCore, item: &ResultItem) -> Vec<Group> {
+    let mut of_item = actions(core, item);
+    if !progress::is_asked(&item.about) && has_details(core, item) {
+        let title = if window.get_details_open() {
+            "Hide Details"
+        } else {
+            "Show Details"
+        };
+        of_item.push(action(DETAILS, title, DETAILS_KEY));
+    }
+    let mut groups = vec![Group::new(&item.title, of_item)];
     if current_page().is_none() && !is_of_job(item) && !progress::is_asked(&item.about) {
         groups.extend(place::command_groups(core, &item.id));
     }
@@ -1074,9 +1141,22 @@ impl Palette {
     fn escape(&self, window: &LauncherWindow) {
         if progress::take_question().is_some() {
             refresh_selected(window, &self.core);
-        } else if !leave_page(window, &self.core) {
+        } else if !leave_details(window) && !leave_page(window, &self.core) {
             self.hide(window);
         }
+    }
+
+    /// Opens or closes the page with everything about the selected item.
+    fn toggle_details(&self, window: &LauncherWindow) {
+        if leave_details(window) {
+            return;
+        }
+        let Some(item) = selected_item(window) else {
+            return;
+        };
+        let is_offered =
+            !progress::is_asked(&item.about) && has_details(&self.core.borrow(), &item);
+        window.set_details_open(is_offered);
     }
 
     fn run_nth_action(&self, window: &LauncherWindow, index: usize) {
@@ -1097,10 +1177,14 @@ impl Palette {
             self.open_actions_menu(window);
             return;
         }
+        if id == DETAILS {
+            self.toggle_details(window);
+            return;
+        }
         if self.answer_job(window, &item, id) || self.is_busy_with(&item.about, id) {
             return;
         }
-        let offered = action_groups(&self.core.borrow(), &item).into_iter();
+        let offered = action_groups(window, &self.core.borrow(), &item).into_iter();
         let mut offered = offered.flat_map(|group| group.actions);
         let Some(mut action) = offered.find(|action| action.id == id) else {
             return;
@@ -1502,7 +1586,8 @@ impl Palette {
         let results = window.global::<Results>();
         let digit = if shift { None } else { held_digit(text) };
         if let Some(number @ 1..=9) = digit {
-            if number as usize <= results.get_items().row_count() {
+            // The rows with these numbers cannot be seen behind the details.
+            if !window.get_details_open() && number as usize <= results.get_items().row_count() {
                 results.invoke_activate(number - 1);
             }
             return true;
@@ -1515,7 +1600,7 @@ impl Palette {
             _ => text.to_uppercase(),
         };
         let shortcut = format!("Ctrl {}{key}", if shift { "Shift " } else { "" });
-        let groups = action_groups(&self.core.borrow(), &item).into_iter();
+        let groups = action_groups(window, &self.core.borrow(), &item).into_iter();
         let mut actions = groups.flat_map(|group| group.actions);
         let Some(action) = actions.find(|action| action.shortcut == shortcut) else {
             return false;
@@ -1526,7 +1611,7 @@ impl Palette {
 
     fn open_actions_menu(&self, window: &LauncherWindow) {
         if let Some(item) = selected_item(window) {
-            let groups = action_groups(&self.core.borrow(), &item);
+            let groups = action_groups(window, &self.core.borrow(), &item);
             open_menu(window, MenuKind::Actions, place::shown_groups(groups));
         }
     }

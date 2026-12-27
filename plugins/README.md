@@ -101,6 +101,9 @@ forecast = function(query: string, filter: string)
 
 ### Items
 
+Every item with facts, text or a long subtitle has **Show Details** (`Alt Enter`), which shows all of it in every
+theme. Put `details = false` into `[[commands]]` if a page has no use for that.
+
 | Field | Meaning |
 |---|---|
 | `title` | Required |

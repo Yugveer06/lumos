@@ -73,6 +73,8 @@ export enum HeroKind { icon, text, image, color, answer }
 export struct Detail {
     hero: HeroKind,
     title: string,
+    // Only if none of the facts says the same.
+    subtitle: string,
     // The calculation of an answer, or the text of a preview.
     text: string,
     image: image,
@@ -130,6 +132,8 @@ export global Results {
     in property <string> empty-title;
     in property <string> empty-hint;
     in-out property <bool> interactive: true;
+    // Pages turned in the details, all told. They scroll by what is added.
+    in-out property <float> turned;
 
     callback activate(int);
     callback run-action(string);
@@ -788,7 +792,7 @@ export component Grid inherits Rectangle {
         x: 12px;
         y: 0px;
         width: parent.width - 24px;
-        height: parent.height - (Skin.actions-frame.is-set ? 0px : 34px);
+        height: parent.height - (Skin.actions-frame.is-set || Skin.has-foot ? 0px : 34px);
         enabled: Results.interactive;
         viewport-width: self.width;
         viewport-height: max(self.visible-height, Results.height + root.end);
@@ -903,7 +907,7 @@ export component Grid inherits Rectangle {
         }
     }
 
-    if !Skin.actions-frame.is-set: ActionBar {
+    if !Skin.actions-frame.is-set && !Skin.has-foot: ActionBar {
         y: parent.height - self.height;
     }
 }
@@ -1081,4 +1085,142 @@ export component Columns inherits Rectangle {
             }
         }
     }
+}
+
+// Text as high as all of its lines. Layouts inside each other measure it for
+// another width than it gets, so whoever uses it sets the width.
+component Whole inherits Text {
+    x: 0px;
+    height: self.text == "" ? 0px : self.preferred-height;
+    font-size: LumosTheme.small;
+    color: LumosTheme.text-secondary;
+    wrap: word-wrap;
+}
+
+// Everything about the selected item. Nothing is cut off, however long it is.
+export component DetailsPage inherits Rectangle {
+    property <Detail> detail: Results.detail;
+    property <bool> has-own-bar: !Skin.actions-frame.is-set && !Skin.has-foot;
+    property <length> end: root.has-own-bar ? 0px : Skin.results-end;
+    property <length> room: list.visible-width - 2 * content.padding;
+    property <int> selected: Results.selected;
+    changed selected => { list.viewport-y = 0px; }
+
+    property <float> seen;
+    property <float> turned: Results.turned;
+    init => { root.seen = Results.turned; }
+    changed turned => {
+        let by = (root.turned - root.seen) * (list.visible-height - 40px);
+        root.seen = root.turned;
+        list.viewport-y = clamp(list.viewport-y - by, list.visible-height - list.viewport-height, 0px);
+    }
+
+    // What is below must not react.
+    TouchArea { }
+
+    list := ScrollView {
+        y: 0px;
+        width: 100%;
+        height: parent.height - (root.has-own-bar ? 34px : 0px);
+        enabled: Results.interactive;
+        viewport-width: self.visible-width;
+        viewport-height: max(self.visible-height, content.preferred-height + root.end);
+
+        content := VerticalLayout {
+            y: 0px;
+            width: list.visible-width;
+            height: self.preferred-height;
+            padding: 20px;
+            spacing: 16px;
+
+            Rectangle {
+                height: max(38px, words.y + words.height);
+
+                if root.detail.hero != HeroKind.color: ItemIcon {
+                    x: 0px;
+                    y: 0px;
+                    has-image: root.detail.has-image && root.detail.hero != HeroKind.image;
+                    image: root.detail.image;
+                    name: root.detail.icon-name;
+                    size: 38px;
+                }
+                if root.detail.hero == HeroKind.color: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: LumosTheme.radius;
+                    border-width: 1px;
+                    border-color: LumosTheme.line;
+                    background: root.detail.color;
+                }
+                words := Rectangle {
+                    x: 51px;
+                    y: max(0px, (38px - self.height) / 2);
+                    width: root.room - self.x;
+                    height: above.height + title.preferred-height + below.height;
+
+                    above := Whole {
+                        y: 0px;
+                        width: parent.width;
+                        text: root.detail.hero == HeroKind.answer ? root.detail.text : "";
+                    }
+                    title := Heading {
+                        x: 0px;
+                        y: above.height;
+                        width: parent.width;
+                        height: self.preferred-height;
+                        text: root.detail.title;
+                        wrap: word-wrap;
+                        overflow: clip;
+                    }
+                    below := Whole {
+                        y: title.y + title.height;
+                        width: parent.width;
+                        text: root.detail.subtitle;
+                    }
+                }
+            }
+
+            if root.detail.hero == HeroKind.image: Image {
+                height: min(260px, self.source.height * 1px);
+                source: root.detail.image;
+                image-fit: contain;
+                horizontal-alignment: left;
+            }
+
+            // Before the text, which can be so long that nobody would find them.
+            if root.detail.facts.length > 0: VerticalLayout {
+                spacing: 7px;
+                for fact in root.detail.facts: Rectangle {
+                    height: max(label.height, value.height);
+                    label := Whole {
+                        y: 0px;
+                        width: 120px;
+                        text: fact.label;
+                        font-size: LumosTheme.body;
+                        color: LumosTheme.text-muted;
+                    }
+                    value := Whole {
+                        x: 134px;
+                        y: 0px;
+                        width: root.room - self.x;
+                        text: fact.value;
+                        font-size: LumosTheme.body;
+                        color: LumosTheme.text;
+                    }
+                }
+            }
+
+            if root.detail.hero == HeroKind.text: Line { }
+            if root.detail.hero == HeroKind.text: Whole {
+                width: root.room;
+                text: root.detail.text;
+                font-family: LumosTheme.code-font;
+                color: LumosTheme.text;
+            }
+        }
+    }
+
+    if root.has-own-bar: ActionBar { y: parent.height - self.height; }
 }

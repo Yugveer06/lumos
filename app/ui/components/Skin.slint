@@ -5,7 +5,7 @@ import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, Loc
 import { Icons, CheckIcon } from "Icons.slint";
 import { Progress, Drawing } from "Progress.slint";
 import { Keys } from "Controls.slint";
-import { Skin, Part, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Spring, Scroller, Touched, Frost, Tip, Painted, Words } from "Paint.slint";
+import { Skin, Part, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Place, Spring, Scroller, Touched, Frost, Tip, Painted, Words } from "Paint.slint";
 
 // One part, for one result.
 export component PartView inherits Rectangle {
@@ -248,8 +248,15 @@ component ActionButton inherits Rectangle {
 }
 
 component Buttons inherits HorizontalLayout {
+    in property <PartAlign> align: Skin.actions-align;
+    in property <Place> room;
+    // With more of them than fit, those at the right end stay in sight.
+    x: root.room.x + (root.align == PartAlign.right ? min(0px, root.room.width - root.preferred-width) : 0px);
+    y: root.room.y;
+    width: root.room.width;
+    height: root.room.height;
     spacing: Skin.actions-gap;
-    alignment: Skin.actions-align == PartAlign.left ? start : Skin.actions-align == PartAlign.right ? end : center;
+    alignment: root.align == PartAlign.left ? start : root.align == PartAlign.right ? end : center;
     for action[index] in Results.actions: VerticalLayout {
         alignment: center;
         ActionButton {
@@ -443,10 +450,7 @@ component SkinResults inherits Rectangle {
                         }
                     }
                     if is-selected && Skin.actions-in-result: Buttons {
-                        x: Skin.actions.x;
-                        y: Skin.actions.y;
-                        width: Skin.actions.width;
-                        height: Skin.actions.height;
+                        room: Skin.actions;
                         opacity: max(0, 2 * amount - 1);
                     }
                 }
@@ -477,7 +481,8 @@ component Drawn inherits Rectangle {
         if part.show == PartKind.location && (Location.icon-name != "" || Location.message != "") && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list)): Rectangle {
             x: part.align == PartAlign.right ? part.x + part.width - self.width : part.x;
             y: part.y;
-            width: min(part.width, place.preferred-width);
+            // On a grid, it also names the selected tile.
+            width: min(root.has-page && Results.is-grid ? max(part.width, Skin.width / 2 - part.x) : part.width, place.preferred-width);
             height: part.height;
             animate width { duration: Skin.glide * 1ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
             if part.blurs && part.is-above: Frost { width: 100%; height: 100%; part: part; }
@@ -570,8 +575,11 @@ export component SkinAbove inherits Rectangle {
 }
 
 export component SkinView inherits Rectangle {
-    // A grid or a form is there instead of results.
+    // A grid, a form or details are there instead of results.
     in property <bool> has-page;
+    // The results are there, perhaps behind the details of one.
+    in property <bool> has-results;
+    in property <bool> has-form;
     // Since the window opened, and since this page did.
     in property <float> opened;
     in property <float> turned;
@@ -608,18 +616,21 @@ export component SkinView inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    if !root.has-page: SkinResults {
+    if root.has-results: SkinResults {
+        // It keeps its place while the details are open.
+        visible: !root.has-page;
         clock: root.turned;
         x: Skin.results.x;
         y: Skin.results.y;
         width: Skin.results.width;
         height: Skin.results.height;
     }
+    if root.has-page && !root.has-form && Skin.has-foot && Results.items.length > 0: Buttons {
+        room: Skin.foot;
+        align: Skin.foot-align;
+    }
     if root.has-current && !Skin.actions-frame.is-set && !Skin.actions-in-result && !Skin.actions-are-column: Buttons {
-        x: Skin.actions.x;
-        y: Skin.actions.y;
-        width: Skin.actions.width;
-        height: Skin.actions.height;
+        room: Skin.actions;
     }
     if root.has-current && !Skin.actions-frame.is-set && !Skin.actions-in-result && Skin.actions-are-column: VerticalLayout {
         x: Skin.actions.x;
