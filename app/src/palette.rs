@@ -131,13 +131,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     let on_activate = palette.clone();
     results.on_activate(move |index| {
         if let Some(window) = on_activate.window.upgrade() {
-            let results = window.global::<Results>();
-            if results.get_items().row_count() == 0 {
-                on_activate.run_empty_action(&window);
-                return;
-            }
-            results.invoke_select(index);
-            on_activate.run_nth_action(&window, 0);
+            on_activate.activate_row(&window, index);
         }
     });
     let on_action = palette.clone();
@@ -1273,6 +1267,16 @@ impl Palette {
 
     fn offers_details(&self, item: &ResultItem) -> bool {
         !progress::is_asked(&item.about) && detail(&self.core.borrow(), item).has_more
+    }
+
+    fn activate_row(&self, window: &LauncherWindow, row: i32) {
+        let results = window.global::<Results>();
+        if results.get_items().row_count() == 0 {
+            self.run_empty_action(window);
+        } else {
+            results.invoke_select(row);
+            self.run_nth_action(window, 0);
+        }
     }
 
     fn run_empty_action(&self, window: &LauncherWindow) {
