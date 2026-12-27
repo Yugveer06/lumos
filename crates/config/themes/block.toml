@@ -34,12 +34,12 @@ parts = [
   { y = 62, width = 700, height = 3, background = "text" },
   { show = "handle", width = 700, height = 12 },
   { show = "filter", x = 540, y = 16, width = 142, height = 32, align = "center", letters = "large", size = 12, weight = 800, background = "background", border = "text", thickness = 3 },
-  { when = "list", x = 3, y = 427, width = 694, height = 40, background = "selection" },
+  { when = "results", x = 3, y = 427, width = 694, height = 40, background = "selection" },
   { show = "location", when = "list", x = 10, y = 432, width = 330, height = 30, padding = 9, is_symbol = true, letters = "large", size = 13, weight = 800 },
   # the poster of the selected result
-  { when = "list", x = 3, y = 65, width = 146, height = 146, background = "accent" },
-  { when = "list", x = 149, y = 65, width = 3, height = 146, background = "text" },
-  { when = "list", y = 211, width = 700, height = 3, background = "text" },
+  { when = "results", x = 3, y = 65, width = 146, height = 146, background = "accent" },
+  { when = "results", x = 149, y = 65, width = 3, height = 146, background = "text" },
+  { when = "results", y = 211, width = 700, height = 3, background = "text" },
   { show = "icon", when = "not-selected", is_symbol = true, x = 31, y = 93, width = 90, height = 90 },
   { show = "preview", when = "selected", x = 3, y = 65, width = 146, height = 146, padding = 10, size = 11, font = "Geist Mono" },
   { show = "title", x = 170, y = 78, width = 510, height = 40, size = 32, weight = 900, spacing = -1.4, enter = "left" },
@@ -54,6 +54,16 @@ height = 40
 size = 25
 weight = 800
 spacing = -0.8
+
+[skin.empty]
+x = 3
+y = 65
+width = 694
+height = 402
+align = "center"
+size = 30
+weight = 900
+spacing = -1.2
 
 [skin.results]
 x = 3

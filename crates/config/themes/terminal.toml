@@ -32,7 +32,7 @@ parts = [
   { show = "text", text = ">", x = 16, y = 11, width = 16, height = 24, weight = 700, color = "#d6ffd6" },
   { show = "filter", hugs = true, padding = 9, before = "[", after = "]", x = -207, y = 11, width = 200, height = 24, align = "right", letters = "small", color = "text-muted" },
   { y = 45, height = 1, background = "line" },
-  { when = "list", y = -38, height = 1, background = "line" },
+  { when = "results", y = -38, height = 1, background = "line" },
   { show = "location", when = "list", x = 9, y = -32, width = 230, height = 26, padding = 7, is_symbol = true, letters = "small", size = 14, weight = 700, color = "#d6ffd6" },
 ]
 
@@ -45,6 +45,14 @@ size = 14
 weight = 700
 color = "#d6ffd6"
 caret = 9
+
+[skin.empty]
+x = 16
+y = 46
+width = -16
+padding = 17
+letters = "small"
+weight = 700
 
 [skin.results]
 y = 52

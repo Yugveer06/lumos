@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 
 const MOST_IN_MINIATURE: u8 = 16;
+const EMPTY_TITLE_SIZE: f32 = 17.0;
 
 thread_local! {
     /// How the theme writes an action.
@@ -98,6 +99,8 @@ fn when(when: When) -> PartWhen {
         When::NotSelected => PartWhen::NotSelected,
         When::Hovered => PartWhen::Hovered,
         When::List => PartWhen::List,
+        When::Results => PartWhen::Results,
+        When::Foot => PartWhen::Foot,
         When::Page => PartWhen::Page,
     }
 }
@@ -296,7 +299,7 @@ pub fn glass(look: &Look) -> (Vec<GlassPane>, GlassMotion) {
             },
             delay: part.delay,
             time: match part.when {
-                When::List => PaneTime::Results,
+                When::List | When::Results => PaneTime::Results,
                 When::Page => PaneTime::Page,
                 _ => PaneTime::Always,
             },
@@ -410,7 +413,8 @@ fn foot_of(skin: &skin::Skin, window: Room) -> Option<f32> {
     {
         return None;
     }
-    let tops = skin.parts.iter().filter(|part| part.when == When::List);
+    let tops = skin.parts.iter();
+    let tops = tops.filter(|part| matches!(part.when, When::List | When::Results));
     let tops = tops
         .map(top)
         .filter(|top| (name - EDGE..=name).contains(top));
@@ -472,9 +476,11 @@ fn apply_parts(
     if let Some(foot) = foot_of(skin, window) {
         for part in &mut own {
             let place = window.place(part.x, part.y, part.width, part.height);
-            if part.when == When::List && place.y >= foot {
-                part.when = When::Always;
-            }
+            part.when = match part.when {
+                When::List if place.y >= foot => When::Always,
+                When::Results if place.y >= foot => When::Foot,
+                other => other,
+            };
         }
     }
     let (above, own): (Vec<_>, Vec<_>) =
@@ -539,6 +545,17 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     let page = skin.page.as_ref();
     let page = page.map(|page| window.place(page.x, page.y, page.width, page.height));
     target.set_page(page.unwrap_or_else(|| place.clone()));
+    let empty = skin.empty.clone().unwrap_or_else(|| skin::Part {
+        x: results.x,
+        y: results.y,
+        width: results.width,
+        align: Align::Center,
+        font: source.look.theme.heading_font.clone(),
+        size: EMPTY_TITLE_SIZE,
+        weight: 600,
+        ..skin::Part::default()
+    });
+    target.set_empty(source.part(&empty, window));
     target.set_results(place);
     target.set_row_height(results.row_height);
     target.set_columns(i32::from(results.columns.max(1)));
@@ -817,7 +834,7 @@ pub fn miniature(look: &Look) -> Miniature {
                 When::Always => true,
                 When::Selected => is_selected,
                 When::NotSelected => !is_selected,
-                When::Hovered | When::List | When::Page => false,
+                When::Hovered | When::List | When::Results | When::Foot | When::Page => false,
             };
             if is_shown {
                 draw(
@@ -916,6 +933,9 @@ mod tests {
         let name = part(Content::Location, -32.0, 26.0);
         let below_line = skin(vec![frame.clone(), line, name.clone()]);
         assert_eq!(foot_of(&below_line, window), Some(402.0));
+        let mut of_results = below_line.clone();
+        of_results.parts[1].when = When::Results;
+        assert_eq!(foot_of(&of_results, window), Some(402.0));
         let alone = skin(vec![frame.clone(), name]);
         assert_eq!(foot_of(&alone, window), Some(408.0));
         assert_eq!(foot_of(&skin(vec![frame]), window), Some(406.0));

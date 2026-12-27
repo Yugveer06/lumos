@@ -30,7 +30,7 @@ parts = [
   { show = "handle", height = 24 },
   { show = "filter", hugs = true, padding = 9, x = -225, y = 40, width = 200, height = 24, align = "right", slant = "italic", color = "text-muted" },
   { x = 34, y = 78, width = -34, height = 2, background = "text", enter = "wipe" },
-  { when = "list", x = 34, y = -42, width = -34, height = 1, background = "text" },
+  { when = "results", x = 34, y = -42, width = -34, height = 1, background = "text" },
   { show = "location", when = "list", x = 26, y = -36, width = 300, height = 28, padding = 8, is_symbol = true, size = 14, color = "text-secondary" },
 ]
 
@@ -42,6 +42,15 @@ height = 46
 size = 33
 spacing = -0.6
 font = "Sitka Display"
+
+[skin.empty]
+x = 34
+y = 80
+width = -34
+align = "center"
+font = "Sitka Display"
+size = 27
+spacing = -0.4
 
 [skin.results]
 y = 80

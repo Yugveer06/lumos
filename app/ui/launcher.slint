@@ -5,7 +5,7 @@ export { SettingsWindow, Controls, Recording, Choosing, ListPlace, CardShape, Mi
 import { SearchBar } from "components/Input.slint";
 export { MessageWindow } from "message.slint";
 export { TrayMenu } from "tray-menu.slint";
-import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid, DetailsPage } from "components/Results.slint";
+import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid, DetailsPage, EmptyView } from "components/Results.slint";
 export { Results, Location, JobSign }
 import { Drawing } from "components/Progress.slint";
 export { Drawing }
@@ -291,6 +291,13 @@ export component LauncherWindow inherits Window {
             }
 
             if !Skin.is-custom: Line { y: 46px; }
+
+            if Results.items.length == 0 && !root.form-open: EmptyView {
+                x: Skin.is-custom ? Skin.empty.x : 0px;
+                y: Skin.is-custom ? Skin.empty.y : 47px;
+                width: Skin.is-custom ? Skin.empty.width : parent.width;
+                height: Skin.is-custom ? Skin.empty.height : parent.height - 47px;
+            }
 
             Rectangle {
                 x: Skin.is-custom ? Skin.page.x : 0px;

@@ -20,6 +20,9 @@ pub struct Skin {
     pub results: Results,
     /// Where grids and forms go; the place of the results if left out.
     pub page: Option<Part>,
+    /// What is there instead of results when there are none. How it is written
+    /// is for its title. If left out, it begins where the results do.
+    pub empty: Option<Part>,
     pub actions: Actions,
     /// The menu of actions, filters and Lumos itself, the letters after Space,
     /// and the menu of the tray icon.
@@ -214,8 +217,14 @@ pub enum When {
     Selected,
     NotSelected,
     Hovered,
-    /// While there are results, and while a grid or a form is there instead.
+    /// While no grid or form is open, also without results.
     List,
+    /// The same, but only with results.
+    Results,
+    /// Lumos gives this to what stands below pages as well.
+    #[serde(skip)]
+    Foot,
+    /// While a grid or a form is open.
     Page,
 }
 
