@@ -46,9 +46,10 @@ const CLICK_TIME: Duration = Duration::from_millis(500);
 pub const ANSWER: &str = "answer";
 /// Prefix of actions carried out by the page an item comes from.
 const ON_PAGE: &str = "page:";
-const SCOPES: [(&str, &str, Scope); 4] = [
+const SCOPES: [(&str, &str, Scope); 5] = [
     ("Everything", "search", Scope::All),
     ("Apps", "app", Scope::Apps),
+    ("Commands", "command", Scope::Commands),
     ("Files", "file", Scope::Files),
     ("Links & Snippets", "link", Scope::Yours),
 ];
@@ -355,7 +356,11 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
             let widget = (scope == Scope::All)
                 .then(|| core.widget_sync(query))
                 .flatten();
-            let mut commands = core.query_in(scope, query, MAX_RESULTS);
+            let max_results = match scope {
+                Scope::Commands => MAX_PAGE_ITEMS,
+                _ => MAX_RESULTS,
+            };
+            let mut commands = core.query_in(scope, query, max_results);
             if let Some(answer) = widget.as_ref().and_then(answer) {
                 commands.insert(0, answer);
                 WIDGET.set(widget);
