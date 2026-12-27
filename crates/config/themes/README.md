@@ -146,7 +146,8 @@ Everything is made of parts: a box, with something in it.
 | `selected` | It is selected | The selected result has a preview |
 | `not-selected` | It is not | It has none |
 | `hovered` | The pointer is on it | |
-| `list`, `page` | | Results are shown, or a grid or form |
+| `list`, `results` | | No grid or form is open; for `results`, something was found as well |
+| `page` | | A grid or form is open |
 
 ### Search, results and actions
 
@@ -168,6 +169,10 @@ With `places = [{ x = 10, y = 20 }, …]`, further results are on more pages. Ar
 through them in the order you list them. A part of `[skin]` with `place = 2` is about the result
 in the second one: it is gone when there is none, and `selected` means that one. Lines from the
 middle of a circle are thin parts with `place` and `turn`.
+
+`[skin.empty]` is one part, for when nothing was found: where to say so, and with `align`, `font`,
+`size` and the like, how. Without it, that is where the results begin, in the middle. Give lines and
+boxes that belong to results `when = "results"`, so that they are gone then.
 
 `[skin.actions]` has a place, `align`, `gap`, `most` (so many before the menu), `frame` (one part
 behind all of them, which then float above everything), `has_keys` (caps behind the text), `text` with

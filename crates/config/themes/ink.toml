@@ -43,6 +43,15 @@ size = 16
 weight = 500
 color = "text-secondary"
 
+[skin.empty]
+x = 30
+y = 58
+width = -30
+height = 336
+size = 39
+weight = 600
+spacing = -1.9
+
 [skin.results]
 y = 58
 height = 336

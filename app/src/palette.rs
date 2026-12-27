@@ -13,15 +13,16 @@ use crate::skin;
 use crate::{
     Action, CORE_STATE, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest,
     LARGE_ICON_SIZE, LauncherWindow, Location, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem,
-    Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications, theme,
+    Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications,
+    settings_window, theme,
 };
 use api::{
     ActionTarget, AfterAction, Command, PageAction, PageFilter, PageStatus, Preview, WidgetAction,
     WidgetDescriptor, WidgetLayout,
 };
 use launcher::{Activation, Chosen, CoreError, LauncherCore, ListView, SIGN_DELAY, Scope, about};
-use platform::PlatformServices;
 use platform::image::RgbaImage;
+use platform::{Content, PlatformServices};
 #[cfg(target_os = "windows")]
 use raw_window_handle::HasWindowHandle;
 use slint::{
@@ -130,8 +131,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     let on_activate = palette.clone();
     results.on_activate(move |index| {
         if let Some(window) = on_activate.window.upgrade() {
-            window.global::<Results>().invoke_select(index);
-            on_activate.run_nth_action(&window, 0);
+            on_activate.activate_row(&window, index);
         }
     });
     let on_action = palette.clone();
@@ -147,7 +147,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     window
         .global::<Skin>()
         .on_mixed(|from, to, amount| skin::mixed(&from, &to, amount));
-    window.on_page_changed(move |is_page| platform.show_glass_of_page(is_page));
+    window.on_content_changed(move |page, found| platform.show_glass_of(content(page, found)));
     place::connect(window, palette);
     window.on_open_lumos_menu(on(|_, window| place::open_lumos_menu(window)));
     window.on_selection_changed(on(Palette::follow_selection));
@@ -391,7 +391,10 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
     if let Some(chosen) = filters.get(filter) {
         window.set_filter(shown_filter((filter, chosen)));
     }
-    show_empty_hint(window, core, query);
+
+    if commands.is_empty() {
+        show_empty(window, &core.borrow(), query);
+    }
 
     let query = query.trim().to_lowercase();
     let page = current_page();
@@ -493,29 +496,119 @@ fn patch_results(window: &LauncherWindow, found: &[ResultItem]) -> bool {
     true
 }
 
+fn content(is_page: bool, has_results: bool) -> Content {
+    match (is_page, has_results) {
+        (true, _) => Content::Page,
+        (false, true) => Content::Results,
+        (false, false) => Content::Nothing,
+    }
+}
+
 fn is_grid_open() -> bool {
     current_page().is_some_and(|view| view.is_grid)
 }
 
-fn show_empty_hint(window: &LauncherWindow, core: &Core, query: &str) {
-    let results = window.global::<Results>();
-    let query = query.trim();
-    let status = current_page().map(|view| core.borrow().page_status(&view));
-    let (title, hint) = if let Some(PageStatus::Failed(e)) = &status {
-        ("This plugin has a problem".to_string(), e.as_str())
-    } else if status == Some(PageStatus::Loading) {
-        ("Searching…".to_string(), "")
-    } else if query.is_empty() {
-        ("Nothing here yet".to_string(), "")
-    } else if current_page().is_some() {
-        let hint = "Clear the search to see everything";
-        (format!("Nothing matches “{query}”"), hint)
-    } else {
-        let hint = "Press Ctrl P to look somewhere else";
-        (format!("Nothing here matches “{query}”"), hint)
+const CREATE_QUICKLINK: &str = "lumos.quicklinks/create";
+
+/// What Enter does when there are no results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyAction {
+    AddFallback,
+    SearchEverything,
+    CreateQuicklink,
+    ClearSearch,
+    TryAgain,
+}
+
+impl EmptyAction {
+    fn title(self) -> &'static str {
+        match self {
+            Self::AddFallback => "Add a Fallback Command",
+            Self::SearchEverything => "Search Everything",
+            Self::CreateQuicklink => "Create Quicklink",
+            Self::ClearSearch => "Clear the Search",
+            Self::TryAgain => "Try Again",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Empty {
+    title: String,
+    hint: String,
+    action: Option<EmptyAction>,
+}
+
+/// What to say when a page has nothing to show, or without one, the search in
+/// the part of Lumos with this name.
+fn empty(
+    status: Option<PageStatus>,
+    (name, scope): (&str, Scope),
+    query: &str,
+    can_create: bool,
+) -> Empty {
+    let words = shortened(query.trim());
+    let say = |title: String, action| Empty {
+        title,
+        action,
+        ..Empty::default()
     };
-    results.set_empty_title(title.into());
-    results.set_empty_hint(hint.into());
+    match (status, words.is_empty()) {
+        (Some(PageStatus::Failed(reason)), _) => Empty {
+            title: "This plugin has a problem".to_string(),
+            hint: reason,
+            action: Some(EmptyAction::TryAgain),
+        },
+        (Some(PageStatus::Loading), _) => say("Searching…".to_string(), None),
+        (Some(PageStatus::Ready), false) => {
+            let title = format!("Nothing matches “{words}”");
+            say(title, Some(EmptyAction::ClearSearch))
+        }
+        (None, false) if scope == Scope::All => {
+            let title = format!("Nothing matches “{words}”");
+            say(title, Some(EmptyAction::AddFallback))
+        }
+        (None, false) => {
+            let title = format!("No {} match “{words}”", name.to_lowercase());
+            say(title, Some(EmptyAction::SearchEverything))
+        }
+        (status, true) => {
+            let is_yours = status.is_none() && scope == Scope::Yours;
+            let action = (is_yours && can_create).then_some(EmptyAction::CreateQuicklink);
+            say("Nothing here yet".to_string(), action)
+        }
+    }
+}
+
+fn shortened(words: &str) -> String {
+    const MAX_CHARS: usize = 30;
+    if words.chars().count() <= MAX_CHARS {
+        return words.to_string();
+    }
+    let start: String = words.chars().take(MAX_CHARS - 1).collect();
+    format!("{}…", start.trim_end())
+}
+
+fn empty_now(core: &LauncherCore, query: &str) -> Empty {
+    let (name, _, scope) = SCOPES[SCOPE.get()];
+    let status = current_page().map(|view| core.page_status(&view));
+    let can_create = core.root_command(CREATE_QUICKLINK).is_some();
+    empty(status, (name, scope), query, can_create)
+}
+
+fn show_empty(window: &LauncherWindow, core: &LauncherCore, query: &str) {
+    let results = window.global::<Results>();
+    let empty = empty_now(core, query);
+    let page = current_page();
+    let icon = page.as_ref().and_then(|view| {
+        let plugin = core.manifest(view.plugin_id())?;
+        Some(plugin.icon_name(Some(view.command_id())))
+    });
+    results.set_empty_title(empty.title.into());
+    results.set_empty_hint(empty.hint.into());
+    results.set_empty_icon(icon.unwrap_or(SCOPES[SCOPE.get()].1).into());
+    let action = empty.action.map(EmptyAction::title).unwrap_or_default();
+    results.set_empty_action(action.into());
 }
 
 fn result_item(
@@ -748,9 +841,9 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
     let Some(item) = selected_item(window) else {
         results.set_actions(ModelRc::default());
         results.set_message(SharedString::default());
-        window
-            .global::<Location>()
-            .set_message(SharedString::default());
+        let location = window.global::<Location>();
+        location.set_message(SharedString::default());
+        location.set_detail(SharedString::default());
         return;
     };
     let core = core.borrow();
@@ -1190,6 +1283,42 @@ impl Palette {
 
     fn offers_details(&self, item: &ResultItem) -> bool {
         !progress::is_asked(&item.about) && detail(&self.core.borrow(), item).has_more
+    }
+
+    fn activate_row(&self, window: &LauncherWindow, row: i32) {
+        let results = window.global::<Results>();
+        if results.get_items().row_count() == 0 {
+            self.run_empty_action(window);
+        } else {
+            results.invoke_select(row);
+            self.run_nth_action(window, 0);
+        }
+    }
+
+    fn run_empty_action(&self, window: &LauncherWindow) {
+        if page::is_form_open() {
+            return;
+        }
+        let empty = empty_now(&self.core.borrow(), &window.get_search_text());
+        match empty.action {
+            Some(EmptyAction::AddFallback) => {
+                self.hide(window);
+                open_settings(window);
+                settings_window::show_fallbacks();
+            }
+            Some(EmptyAction::SearchEverything) => choose_filter(window, &self.core, 0),
+            Some(EmptyAction::CreateQuicklink) => {
+                self.activate(window, CREATE_QUICKLINK, "");
+            }
+            Some(EmptyAction::ClearSearch) => search_for(window, &self.core, ""),
+            Some(EmptyAction::TryAgain) => {
+                if let Some(view) = current_page() {
+                    self.core.borrow().page_opened(&view);
+                }
+                update_results(window, &self.core, &window.get_search_text());
+            }
+            None => {}
+        }
     }
 
     fn run_nth_action(&self, window: &LauncherWindow, index: usize) {
@@ -1921,5 +2050,64 @@ mod tests {
         ] {
             assert_eq!(split_at_match(title, query), parts, "{title} {query}");
         }
+    }
+
+    const APPS: (&str, Scope) = ("Apps", Scope::Apps);
+    const ALL: (&str, Scope) = ("Everything", Scope::All);
+
+    fn said(status: Option<PageStatus>, place: (&str, Scope), query: &str) -> String {
+        let empty = empty(status, place, query, true);
+        let action = empty.action.map(EmptyAction::title).unwrap_or_default();
+        format!("{} {} > {action}", empty.title, empty.hint)
+    }
+
+    #[test]
+    fn an_empty_view_offers_what_helps_there() {
+        let ready = Some(PageStatus::Ready);
+        let loading = Some(PageStatus::Loading);
+        let failed = Some(PageStatus::Failed("no luck".to_string()));
+        let links = ("Links & Snippets", Scope::Yours);
+        for (status, place, query, expected) in [
+            (
+                None,
+                ALL,
+                " abc ",
+                "Nothing matches “abc”  > Add a Fallback Command",
+            ),
+            (
+                None,
+                APPS,
+                "abc",
+                "No apps match “abc”  > Search Everything",
+            ),
+            (None, links, "", "Nothing here yet  > Create Quicklink"),
+            (ready.clone(), links, "", "Nothing here yet  > "),
+            (
+                ready,
+                APPS,
+                "abc",
+                "Nothing matches “abc”  > Clear the Search",
+            ),
+            (loading.clone(), ALL, "abc", "Searching…  > "),
+            (loading, ALL, "", "Searching…  > "),
+            (
+                failed,
+                ALL,
+                "abc",
+                "This plugin has a problem no luck > Try Again",
+            ),
+        ] {
+            assert_eq!(said(status, place, query), expected);
+        }
+        assert_eq!(empty(None, links, "", false).action, None);
+    }
+
+    #[test]
+    fn long_words_are_shortened_in_an_empty_view() {
+        let title = empty(None, APPS, &"word ".repeat(30), true).title;
+        assert!(
+            title.ends_with("word…”") && title.chars().count() < 50,
+            "{title}"
+        );
     }
 }

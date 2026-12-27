@@ -164,7 +164,18 @@ pub struct GlassPane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneTime {
     Always,
+    /// Also without a single result.
+    List,
     Results,
+    Page,
+}
+
+/// What the launcher shows below its search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    Nothing,
+    Results,
+    /// A grid, a form or details.
     Page,
 }
 
@@ -290,8 +301,8 @@ pub trait PlatformServices: Send + Sync {
             Err(PlatformError::Unsupported)
         }
     }
-    /// A grid or a form is open now, or results are shown again.
-    fn show_glass_of_page(&self, _is_page: bool) {}
+    /// Shows only the glass that is there with this.
+    fn show_glass_of(&self, _content: Content) {}
 
     /// Apply native OS window vibrancy/backdrop effects.
     fn apply_window_vibrancy(

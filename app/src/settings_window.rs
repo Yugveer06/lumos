@@ -249,6 +249,10 @@ pub fn show_updates() {
     with_state(|state| state.go_to(LUMOS, Some(Target::CheckForUpdates)));
 }
 
+pub fn show_fallbacks() {
+    with_state(|state| state.show_place(LUMOS, own_page(FALLBACKS)));
+}
+
 /// Whether a command of a plugin can be opened or run from anywhere.
 pub fn can_have_shortcut(plugin: &PluginManifest, command: &str) -> bool {
     let mut commands = plugin.commands.iter();
@@ -701,17 +705,22 @@ impl State {
     }
 
     fn go_to(&mut self, page: &str, only: Option<Target>) {
-        self.window.invoke_close_menu();
-        self.items.clear();
-        self.place = Place {
+        let place = Place {
             page: page.to_string(),
             only,
         };
+        self.show_place(page, place);
+    }
+
+    fn show_place(&mut self, filter: &str, place: Place) {
+        self.window.invoke_close_menu();
+        self.items.clear();
+        self.place = place;
         self.error = None;
         self.asks_before_reset = false;
         self.rows.set_vec(Vec::new());
         self.listed.clear();
-        self.set_filter(Some(page.to_string()));
+        self.set_filter(Some(filter.to_string()));
         self.refresh();
     }
 

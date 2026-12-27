@@ -21,9 +21,9 @@ pub mod vibrancy;
 pub mod window;
 
 use crate::{
-    ClipboardCapture, ClipboardData, Corners, DiscoveredApp, Foreground, GlassMotion, GlassPane,
-    HotkeyHandle, KnownFolder, OnRecorded, OpenWindowInfo, PlatformError, PlatformServices,
-    SuperKey, SystemAppearance, WindowBackdrop,
+    ClipboardCapture, ClipboardData, Content, Corners, DiscoveredApp, Foreground, GlassMotion,
+    GlassPane, HotkeyHandle, KnownFolder, OnRecorded, OpenWindowInfo, PlatformError,
+    PlatformServices, SuperKey, SystemAppearance, WindowBackdrop,
 };
 use api::{SettingTarget, SystemAction, WindowsSetting};
 use raw_window_handle::RawWindowHandle;
@@ -220,8 +220,8 @@ impl PlatformServices for WindowsPlatformServices {
         glass::set(handle, panes, motion)
     }
 
-    fn show_glass_of_page(&self, is_page: bool) {
-        glass::show_page(is_page);
+    fn show_glass_of(&self, content: Content) {
+        glass::show(content);
     }
 
     fn apply_window_vibrancy(

@@ -5,7 +5,7 @@ export { SettingsWindow, Controls, Recording, Choosing, ListPlace, CardShape, Mi
 import { SearchBar } from "components/Input.slint";
 export { MessageWindow } from "message.slint";
 export { TrayMenu } from "tray-menu.slint";
-import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid, DetailsPage } from "components/Results.slint";
+import { Results, Location, LocationButton, JobSign, SideView, BestMatch, Columns, Grid, DetailsPage, EmptyView } from "components/Results.slint";
 export { Results, Location, JobSign }
 import { Drawing } from "components/Progress.slint";
 export { Drawing }
@@ -110,7 +110,7 @@ export component LauncherWindow inherits Window {
     callback drag-window();
     callback form-submitted();
     callback open-settings();
-    callback page-changed(bool);
+    callback content-changed(bool, bool);
     callback open-lumos-menu();
     callback menu-search-changed(string);
     callback menu-chosen(string);
@@ -156,7 +156,9 @@ export component LauncherWindow inherits Window {
     property <string> shown-filter: root.has-filters && !root.form-open ? root.filter.title : "";
     changed shown-filter => { root.tell-skin(); }
     property <bool> has-page: root.form-open || Results.is-grid || root.details-open;
-    changed has-page => { root.page-changed(root.has-page); }
+    changed has-page => { root.content-changed(root.has-page, root.has-results); }
+    property <bool> has-results: Results.items.length > 0;
+    changed has-results => { root.content-changed(root.has-page, root.has-results); }
     property <bool> has-back: root.page-title != "" || root.details-open;
     changed has-back => { root.tell-skin(); }
     function tell-skin() {
@@ -291,6 +293,13 @@ export component LauncherWindow inherits Window {
             }
 
             if !Skin.is-custom: Line { y: 46px; }
+
+            if Results.items.length == 0 && !root.form-open: EmptyView {
+                x: Skin.is-custom ? Skin.empty.x : 0px;
+                y: Skin.is-custom ? Skin.empty.y : 47px;
+                width: Skin.is-custom ? Skin.empty.width : parent.width;
+                height: Skin.is-custom ? Skin.empty.height : parent.height - 47px;
+            }
 
             Rectangle {
                 x: Skin.is-custom ? Skin.page.x : 0px;
