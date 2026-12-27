@@ -31,7 +31,7 @@ use hotkeys::Hotkeys;
 use launcher::plugins::calculator::ExchangeRates;
 use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
 use launcher::{HostServices, LauncherCore, PluginSettings};
-use palette::{Palette, update_results};
+use palette::{Palette, update_in_place, update_results};
 use raw_window_handle::HasWindowHandle;
 use runtime::{CrawlScope, FileStorage, LumosRuntime, SettingsFile, data_folder};
 use slint::ComponentHandle;
@@ -313,7 +313,7 @@ fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInf
     if let Some(w) = window.upgrade() {
         CORE_STATE.with(|core_cell| {
             if let Some(core) = core_cell.borrow().as_ref() {
-                update_results(&w, core, w.get_search_text().as_str());
+                update_in_place(&w, core, true);
             }
         });
     }
