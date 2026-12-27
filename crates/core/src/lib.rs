@@ -1240,10 +1240,15 @@ pub(crate) mod test_support {
     pub struct MemorySecretFiles {
         files: Mutex<BTreeMap<String, Vec<u8>>>,
         fails: AtomicBool,
+        is_hidden: AtomicBool,
     }
     impl MemorySecretFiles {
         pub fn fail(&self, fails: bool) {
             self.fails.store(fails, Ordering::Relaxed);
+        }
+        /// Nothing can be read, as when Windows does not decrypt it.
+        pub fn hide(&self, is_hidden: bool) {
+            self.is_hidden.store(is_hidden, Ordering::Relaxed);
         }
     }
     impl SecretFilesApi for MemorySecretFiles {
@@ -1251,7 +1256,9 @@ pub(crate) mod test_support {
             self.files.lock().unwrap().keys().cloned().collect()
         }
         fn load(&self, name: &str) -> Option<Vec<u8>> {
-            self.files.lock().unwrap().get(name).cloned()
+            let is_hidden = self.is_hidden.load(Ordering::Relaxed);
+            let file = self.files.lock().unwrap().get(name).cloned();
+            file.filter(|_| !is_hidden)
         }
         fn save(&self, name: &str, bytes: &[u8]) -> Result<(), ApiError> {
             if self.fails.load(Ordering::Relaxed) {
@@ -1412,9 +1419,13 @@ pub(crate) mod tests {
             clipboard: Rc::new(MemoryClipboard::default()),
             storage: Arc::new(MemoryStorage::default()),
             exchange_rates: Arc::default(),
-            clipboard_history: Arc::new(ClipboardHistory::new(Arc::new(
-                MemorySecretFiles::default(),
-            ))),
+            clipboard_history: Arc::new(ClipboardHistory::new(
+                Arc::new(MemorySecretFiles::default()),
+                plugins::clipboard::Limits {
+                    days: None,
+                    entries: 200,
+                },
+            )),
             settings: Arc::new(MemorySettings::default()),
             updates: Rc::new(FakeUpdates::default()),
             computer: Arc::new(NoComputer),

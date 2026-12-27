@@ -66,9 +66,7 @@ impl ClipboardRecorder {
         if !self.is_recording() || self.is_ignored(source.as_deref()) {
             return;
         }
-        let limits = Limits::of(&self.settings);
-        self.history
-            .record(content, source, ZonedDateTime::now(), limits);
+        self.history.record(content, source, ZonedDateTime::now());
     }
 
     fn is_ignored(&self, source: Option<&str>) -> bool {
@@ -142,7 +140,7 @@ impl CommandProvider for ClipboardPlugin {
     }
 
     fn page_opened(&self, _command_id: &str) {
-        self.history.follow(Limits::of(&self.settings));
+        self.history.tidy();
     }
 
     fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
@@ -249,9 +247,7 @@ impl CommandProvider for ClipboardPlugin {
                 Ok(AfterAction::Close)
             }
             "pin" | "unpin" => {
-                let limits = Limits::of(&self.settings);
-                self.history
-                    .set_pinned(entry.id, action_id == "pin", limits)?;
+                self.history.set_pinned(entry.id, action_id == "pin")?;
                 Ok(AfterAction::Reload)
             }
             "delete" => {
@@ -383,15 +379,14 @@ mod tests {
     }
 
     fn page(contents: &[ClipboardContent]) -> Page {
-        let history = Arc::new(ClipboardHistory::new(
-            Arc::new(MemorySecretFiles::default()),
-        ));
         let settings = PluginSettings::new(Arc::new(MemorySettings::default()), &manifest());
         let limits = Limits::of(&settings);
+        let files = Arc::new(MemorySecretFiles::default());
+        let history = Arc::new(ClipboardHistory::new(files, limits));
         assert_eq!((limits.days, limits.entries), (Some(7), 200));
         for content in contents {
             let source = Some("Editor".to_string());
-            history.record(content.clone(), source, ZonedDateTime::now(), limits);
+            history.record(content.clone(), source, ZonedDateTime::now());
         }
         let clipboard = Rc::new(MemoryClipboard::default());
         let browser = Rc::new(MemoryBrowser::default());
@@ -546,9 +541,15 @@ mod tests {
         use serde_json::json;
 
         let store = Arc::new(MemorySettings::default());
-        let history = Arc::new(ClipboardHistory::new(
-            Arc::new(MemorySecretFiles::default()),
-        ));
+        let settings = PluginSettings::new(store.clone(), &manifest());
+        let files = Arc::new(MemorySecretFiles::default());
+        let history = Arc::new(ClipboardHistory::new(files, Limits::of(&settings)));
+        let plugin = ClipboardPlugin::new(
+            history.clone(),
+            settings,
+            Rc::new(MemoryClipboard::default()),
+            Rc::new(MemoryBrowser::default()),
+        );
         let recorder = ClipboardRecorder::new(history.clone(), store.clone());
         let copy = |text: &str, app: &str| {
             recorder.copied(ClipboardContent::Text(text.into()), Some(app.into()));
@@ -568,6 +569,9 @@ mod tests {
         for number in 0..60 {
             copy(&number.to_string(), "Editor");
         }
+        // It could still be one that is only passed on the way to another.
+        assert_eq!(count(), 61);
+        plugin.settings_closed();
         assert_eq!(count(), 50);
 
         set("enabled", json!(false));

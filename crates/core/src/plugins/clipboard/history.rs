@@ -5,7 +5,6 @@ use super::{pinned, saved};
 use crate::settings::PluginSettings;
 use api::{ApiError, ClipboardContent, ClipboardImage, SecretFilesApi, StorageApi};
 use jiff::ZonedDateTime;
-use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -107,10 +106,10 @@ impl Limits {
     }
 }
 
-#[derive(Default)]
 struct Entries {
     newest_first: Vec<Entry>,
     last_id: u64,
+    limits: Limits,
 }
 
 pub struct ClipboardHistory {
@@ -120,32 +119,42 @@ pub struct ClipboardHistory {
 
 impl ClipboardHistory {
     #[must_use]
-    pub fn new(files: Arc<dyn SecretFilesApi>) -> Self {
+    pub fn new(files: Arc<dyn SecretFilesApi>, limits: Limits) -> Self {
         Self {
-            entries: Mutex::default(),
+            entries: Mutex::new(Entries {
+                newest_first: Vec::new(),
+                last_id: 0,
+                limits,
+            }),
             files,
         }
     }
 
     /// Reads what was kept. Until that is done, all else waits.
-    pub fn load(&self, storage: &dyn StorageApi, limits: Limits, started: impl FnOnce()) {
+    pub fn load(&self, storage: &dyn StorageApi, started: impl FnOnce()) {
         let mut entries = self.lock();
         started();
         entries.last_id = saved::last_id(self.files.as_ref());
         entries.newest_first = saved::load(self.files.as_ref());
-        if limits.days.is_none() {
+        if entries.limits.days.is_none() {
             report(self.drop_unpinned(&mut entries));
         }
-        self.take_over_pinned(&mut entries, storage);
-        self.apply(&mut entries, limits, &ZonedDateTime::now());
+        report(self.take_over_pinned(&mut entries, storage));
+        self.apply(&mut entries, &ZonedDateTime::now());
     }
 
-    fn take_over_pinned(&self, entries: &mut Entries, storage: &dyn StorageApi) {
+    /// All of them or none: one that is deleted here would come back as long as
+    /// the former document has it.
+    fn take_over_pinned(
+        &self,
+        entries: &mut Entries,
+        storage: &dyn StorageApi,
+    ) -> Result<(), ApiError> {
         let former = pinned::load(storage);
         if former.is_empty() {
-            return;
+            return Ok(());
         }
-        let mut are_saved = true;
+        let mut added = Vec::new();
         for pinned in former.into_iter().rev() {
             let content = Content::from(pinned.content);
             let list = &entries.newest_first;
@@ -156,7 +165,7 @@ impl ClipboardHistory {
                 continue;
             }
             entries.last_id += 1;
-            let mut entry = Entry {
+            added.push(Entry {
                 id: entries.last_id,
                 kind: kind_of(&content),
                 content,
@@ -164,13 +173,19 @@ impl ClipboardHistory {
                 copied_at: pinned.copied_at,
                 is_pinned: true,
                 is_saved: false,
-            };
-            are_saved &= self.save(&mut entry).is_ok();
-            entries.newest_first.insert(0, entry);
+            });
         }
-        if are_saved {
-            let _ = pinned::forget(storage);
+        let saved = added.iter_mut().try_for_each(|entry| self.save(entry));
+        if let Err(e) = saved.and_then(|()| pinned::forget(storage)) {
+            for entry in added {
+                report(saved::remove(self.files.as_ref(), entry.id));
+            }
+            return Err(e);
         }
+        added.reverse();
+        added.append(&mut entries.newest_first);
+        entries.newest_first = added;
+        Ok(())
     }
 
     fn lock(&self) -> MutexGuard<'_, Entries> {
@@ -183,7 +198,6 @@ impl ClipboardHistory {
         content: ClipboardContent,
         source: Option<String>,
         copied_at: ZonedDateTime,
-        limits: Limits,
     ) {
         let content = Content::from(content);
         if is_blank(&content) || size(&content) > MAX_BYTES_IN_MEMORY {
@@ -213,15 +227,21 @@ impl ClipboardHistory {
             is_saved: false,
         };
         entries.newest_first.insert(0, entry);
-        self.apply(&mut entries, limits, &copied_at);
+        self.apply(&mut entries, &copied_at);
     }
 
-    /// Takes out what is too old, and moves the rest into files or out of them.
     pub fn follow(&self, limits: Limits) {
-        self.apply(&mut self.lock(), limits, &ZonedDateTime::now());
+        self.lock().limits = limits;
+        self.tidy();
     }
 
-    fn apply(&self, entries: &mut Entries, limits: Limits, now: &ZonedDateTime) {
+    /// Takes out what has become too old.
+    pub fn tidy(&self) {
+        self.apply(&mut self.lock(), &ZonedDateTime::now());
+    }
+
+    fn apply(&self, entries: &mut Entries, now: &ZonedDateTime) {
+        let limits = entries.limits;
         let list = &mut entries.newest_first;
         if limits.days.is_some() {
             let mut unsaved = list.iter_mut().filter(|entry| !entry.is_saved);
@@ -261,8 +281,8 @@ impl ClipboardHistory {
 
         if limits.days.is_none() {
             let saved = list.iter_mut().filter(|entry| entry.is_saved);
-            let mut saved = saved.filter(|entry| !entry.is_pinned);
-            report(saved.try_for_each(|entry| self.unsave(entry)));
+            let saved = saved.filter(|entry| !entry.is_pinned);
+            report(saved::first_error(saved.map(|entry| self.unsave(entry))));
         }
     }
 
@@ -277,7 +297,8 @@ impl ClipboardHistory {
 
     fn unsave(&self, entry: &mut Entry) -> Result<(), ApiError> {
         if let Content::Image(picture) = &mut entry.content {
-            picture.data = saved::picture(self.files.as_ref(), entry.id);
+            let data = saved::picture(self.files.as_ref(), entry.id);
+            picture.data = Some(data.ok_or_else(unreadable)?);
         }
         saved::remove(self.files.as_ref(), entry.id)?;
         entry.is_saved = false;
@@ -311,9 +332,7 @@ impl ClipboardHistory {
             Content::Image(picture) => {
                 let data = picture.data.clone();
                 let data = data.or_else(|| saved::picture(self.files.as_ref(), entry.id));
-                let data = data.ok_or_else(|| {
-                    ApiError::Platform("The picture cannot be read any more".to_string())
-                })?;
+                let data = data.ok_or_else(unreadable)?;
                 ClipboardContent::Image(ClipboardImage {
                     png: data.png,
                     thumbnail: data.thumbnail,
@@ -335,7 +354,7 @@ impl ClipboardHistory {
     }
 
     /// Changes nothing if that cannot be saved.
-    pub fn set_pinned(&self, id: u64, is_pinned: bool, limits: Limits) -> Result<(), ApiError> {
+    pub fn set_pinned(&self, id: u64, is_pinned: bool) -> Result<(), ApiError> {
         let mut entries = self.lock();
         let mut list = entries.newest_first.iter_mut();
         if let Some(entry) = list.find(|entry| entry.id == id) {
@@ -346,7 +365,7 @@ impl ClipboardHistory {
             self.save(&mut changed)?;
             *entry = changed;
         }
-        self.apply(&mut entries, limits, &ZonedDateTime::now());
+        self.apply(&mut entries, &ZonedDateTime::now());
         Ok(())
     }
 
@@ -367,9 +386,12 @@ impl ClipboardHistory {
 
     fn drop_unpinned(&self, entries: &mut Entries) -> Result<(), ApiError> {
         entries.newest_first.retain(|entry| entry.is_pinned);
-        let pinned: HashSet<u64> = entries.newest_first.iter().map(|entry| entry.id).collect();
-        saved::remove_others(self.files.as_ref(), &pinned)
+        saved::remove_unpinned(self.files.as_ref())
     }
+}
+
+fn unreadable() -> ApiError {
+    ApiError::Platform("The picture cannot be read".to_string())
 }
 
 fn report(outcome: Result<(), ApiError>) {
@@ -468,12 +490,12 @@ mod tests {
     };
 
     fn history() -> ClipboardHistory {
-        ClipboardHistory::new(Arc::new(MemorySecretFiles::default()))
+        ClipboardHistory::new(Arc::new(MemorySecretFiles::default()), LIMITS)
     }
 
     fn reopened(files: &Arc<MemorySecretFiles>, limits: Limits) -> ClipboardHistory {
-        let history = ClipboardHistory::new(files.clone());
-        history.load(&MemoryStorage::default(), limits, || {});
+        let history = ClipboardHistory::new(files.clone(), limits);
+        history.load(&MemoryStorage::default(), || {});
         history
     }
     use api::ClipboardImage;
@@ -492,7 +514,7 @@ mod tests {
     }
 
     fn record(history: &ClipboardHistory, content: ClipboardContent) {
-        history.record(content, Some("Notes".into()), ZonedDateTime::now(), LIMITS);
+        history.record(content, Some("Notes".into()), ZonedDateTime::now());
     }
 
     fn contents(history: &ClipboardHistory, query: &str) -> Vec<ClipboardContent> {
@@ -537,7 +559,10 @@ mod tests {
         assert_eq!(kept.len(), DEFAULT_MAX_ENTRIES);
         assert_eq!(kept.last(), Some(&text("1")));
 
-        let copy = |content, limits| history.record(content, None, ZonedDateTime::now(), limits);
+        let copy = |content, limits| {
+            history.follow(limits);
+            history.record(content, None, ZonedDateTime::now());
+        };
         copy(image(MAX_BYTES_IN_MEMORY - "200".len()), UNTIL_CLOSED);
         assert_eq!(contents(&history, "").len(), 2);
         copy(image(MAX_BYTES_IN_MEMORY + 1), UNTIL_CLOSED);
@@ -570,9 +595,9 @@ mod tests {
         ]
     }
 
-    fn pin_all(history: &ClipboardHistory, limits: Limits) {
+    fn pin_all(history: &ClipboardHistory) {
         for entry in history.matching("", |_| true, usize::MAX) {
-            history.set_pinned(entry.id, true, limits).unwrap();
+            history.set_pinned(entry.id, true).unwrap();
         }
     }
 
@@ -615,9 +640,9 @@ mod tests {
         let now = ZonedDateTime::now();
         for (name, days) in [("pinned", 30), ("old", 8), ("recent", 6)] {
             let copied_at = now.checked_sub(days.days()).unwrap();
-            history.record(text(name), None, copied_at, LIMITS);
+            history.record(text(name), None, copied_at);
             if name == "pinned" {
-                pin_all(&history, LIMITS);
+                pin_all(&history);
             }
         }
         assert_eq!(contents(&reopened(&files, LIMITS), "").len(), 2);
@@ -635,7 +660,7 @@ mod tests {
         let files = Arc::default();
         let history = reopened(&files, LIMITS);
         record(&history, text("pinned"));
-        pin_all(&history, LIMITS);
+        pin_all(&history);
         for content in sample() {
             record(&history, content);
         }
@@ -653,7 +678,8 @@ mod tests {
         );
         assert_eq!(files.names().len(), 1);
         let pinned = history.matching("", |_| true, 1)[0].id;
-        history.set_pinned(pinned, false, UNTIL_CLOSED).unwrap();
+        history.follow(UNTIL_CLOSED);
+        history.set_pinned(pinned, false).unwrap();
         assert!(files.names().is_empty());
     }
 
@@ -667,7 +693,7 @@ mod tests {
         }
         assert_eq!(contents(&history, "").len(), 3);
         let id = history.matching("", |_| true, 1)[0].id;
-        assert!(history.set_pinned(id, true, LIMITS).is_err());
+        assert!(history.set_pinned(id, true).is_err());
         assert!(!history.get(id).unwrap().is_pinned);
         files.fail(false);
         history.follow(LIMITS);
@@ -701,12 +727,13 @@ mod tests {
             .unwrap();
         let files: Arc<MemorySecretFiles> = Arc::default();
         let open = || {
-            let history = ClipboardHistory::new(files.clone());
-            history.load(&storage, UNTIL_CLOSED, || {});
+            let history = ClipboardHistory::new(files.clone(), UNTIL_CLOSED);
+            history.load(&storage, || {});
             history
         };
         files.fail(true);
-        assert_eq!(contents(&open(), "").len(), 2);
+        assert!(contents(&open(), "").is_empty());
+        assert!(files.names().is_empty());
         assert_ne!(storage.load("pinned-clipboard").as_deref(), Some("[]"));
         files.fail(false);
         open();
@@ -727,6 +754,26 @@ mod tests {
         assert_eq!(contents(&history, "").len(), DEFAULT_MAX_ENTRIES + 2);
         history.clear().unwrap();
         assert_eq!(contents(&open(), "").len(), 2);
+    }
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_lost() {
+        let files: Arc<MemorySecretFiles> = Arc::default();
+        let history = reopened(&files, LIMITS);
+        record(&history, text("pinned"));
+        pin_all(&history);
+        record(&history, image(3));
+        record(&history, text("other"));
+
+        files.hide(true);
+        history.follow(UNTIL_CLOSED);
+        assert!(files.names().iter().any(|name| name == "2.picture"));
+        assert!(!files.names().iter().any(|name| name == "3.entry"));
+        let blind = reopened(&files, UNTIL_CLOSED);
+        blind.clear().unwrap();
+        assert_eq!(files.names(), ["1.pinned"]);
+        files.hide(false);
+        assert_eq!(contents(&reopened(&files, LIMITS), ""), [text("pinned")]);
     }
 
     #[test]

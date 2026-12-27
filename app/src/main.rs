@@ -40,6 +40,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
 use updates::Updates;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
@@ -58,6 +59,7 @@ thread_local! {
     static TRAY_ICON: RefCell<Option<platform::windows::tray::SystemTrayIcon>> = const { RefCell::new(None) };
 }
 
+const TIDY_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const SMALL_ICON_SIZE: i32 = 32;
 const LARGE_ICON_SIZE: i32 = 96;
 
@@ -289,24 +291,29 @@ fn open_settings(window: &LauncherWindow) {
     }
 }
 
-/// Reads what was kept in the background. The page waits for it.
+/// Reads what was kept in the background, for which the page waits, and then
+/// takes out what gets too old even if nobody uses Lumos.
 fn open_clipboard_history(
     runtime: &LumosRuntime,
     storage: Arc<FileStorage>,
     settings: &Arc<dyn SettingsApi>,
 ) -> Arc<ClipboardHistory> {
     let files = SecretFiles::open("clipboard", runtime.platform_services().clone());
-    let history = Arc::new(ClipboardHistory::new(Arc::new(files)));
     let limits = Limits::of(&PluginSettings::new(
         settings.clone(),
         &clipboard::manifest(),
     ));
+    let history = Arc::new(ClipboardHistory::new(Arc::new(files), limits));
     let (started, has_started) = channel();
     let loading = history.clone();
     std::thread::spawn(move || {
-        loading.load(storage.as_ref(), limits, || {
+        loading.load(storage.as_ref(), || {
             let _ = started.send(());
         });
+        loop {
+            std::thread::sleep(TIDY_INTERVAL);
+            loading.tidy();
+        }
     });
     let _ = has_started.recv();
     history
