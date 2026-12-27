@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.9.0 - 2026-12-27
+
+- Added Keep History: the clipboard history now stays for 7 days after Lumos closes, encrypted for your Windows account. Choose how long in Settings, or Until Lumos Closes as before ([#48](https://github.com/Yugveer06/lumos/pull/48))
+- Added Pause Clipboard Recording, and a setting for it. The history says when it is paused ([#47](https://github.com/Yugveer06/lumos/pull/47))
+- Improved pinned clipboard entries, which are encrypted now ([#48](https://github.com/Yugveer06/lumos/pull/48))
+- Improved the memory used by copied pictures, which are read only when needed ([#48](https://github.com/Yugveer06/lumos/pull/48))
+- Fixed the clipboard still being recorded after Clipboard History was turned off ([#47](https://github.com/Yugveer06/lumos/pull/47))
+
 ## 0.8.1 - 2026-12-27
 
 - Added a Turn On button for fallback commands that are turned off ([#45](https://github.com/Yugveer06/lumos/pull/45))
