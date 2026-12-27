@@ -29,7 +29,7 @@ impl WebSearchEntry {
             (format!("{ID}/{}", self.id), self.homepage.to_string())
         } else {
             let url = self.address(words);
-            (format!("{ID}:{url}"), url)
+            (format!("{ID}/{}:{url}", self.id), url)
         };
         Command {
             id,
@@ -123,15 +123,15 @@ impl api::CommandProvider for WebSearchesPlugin {
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {
         let not_found = || ApiError::ItemNotFound(command_id.to_string());
-        let target = command_id.strip_prefix(self.id()).ok_or_else(not_found)?;
-        if let Some(url) = target.strip_prefix(':')
-            && url.starts_with("https://")
-        {
-            return self.browser.open_url(url);
-        }
+        let target = command_id.strip_prefix(self.id());
+        let target = target.and_then(|target| target.strip_prefix('/'));
+        let target = target.ok_or_else(not_found)?;
+        let (id, url) = target.split_once(':').unwrap_or((target, ""));
         let mut entries = ENTRIES.iter();
-        let entry = entries.find(|entry| target.strip_prefix('/') == Some(entry.id));
-        self.browser.open_url(entry.ok_or_else(not_found)?.homepage)
+        let entry = entries.find(|entry| entry.id == id).ok_or_else(not_found)?;
+        let has_url = url.starts_with("https://");
+        let url = if has_url { url } else { entry.homepage };
+        self.browser.open_url(url)
     }
 }
 

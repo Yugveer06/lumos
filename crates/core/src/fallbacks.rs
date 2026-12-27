@@ -1,8 +1,11 @@
 //! Commands offered below all results, for the words typed so far.
 
-use crate::{Activation, LauncherCore, RootCommand, WORDS, in_section, plugins::web_searches};
+use crate::plugin_registry::RegisteredPlugin;
+use crate::plugins::web_searches;
+use crate::{Activation, LauncherCore, RootCommand, WORDS, in_section};
 use api::Command;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const SECTION: &str = "fallbacks";
 /// Ids in the order of the user.
@@ -17,35 +20,31 @@ pub struct Fallback {
     pub command: Command,
     /// Those turned off keep their place, but are not offered.
     pub is_on: bool,
+    is_page: bool,
 }
 
 impl LauncherCore {
     /// In the order they are offered. Leaves out those whose plugin is gone.
     #[must_use]
     pub fn fallbacks(&self) -> Vec<Fallback> {
-        let ids = self.fallback_ids();
-        let known = ids.iter().filter_map(|id| self.known_command(id));
-        known
-            .map(|command| Fallback {
-                is_on: command.is_on,
-                command: command.result,
-            })
-            .collect()
+        self.known_among(&self.fallback_ids())
     }
 
     /// Commands that can be added. Those that make use of the words come first.
     #[must_use]
     pub fn possible_fallbacks(&self) -> Vec<Command> {
         let chosen = self.fallback_ids();
-        let mut commands: Vec<RootCommand> = self
-            .root_commands()
-            .filter(|command| !chosen.contains(&command.result.id))
+        let plugins = self.registry.plugins().iter();
+        let mut possible: Vec<Fallback> = plugins
+            .flat_map(|plugin| self.possible_of(plugin))
+            .filter(|fallback| fallback.is_on && !chosen.contains(&fallback.command.id))
             .collect();
-        commands.sort_by_cached_key(|command| {
-            let ignores_words = self.with_words(command, "words").id == command.result.id;
-            (ignores_words, command.result.title.to_lowercase())
+        possible.sort_by_cached_key(|fallback| {
+            let ignores_words = self.with_words(fallback, "words").id == fallback.command.id;
+            (ignores_words, fallback.command.title.to_lowercase())
         });
-        commands.into_iter().map(|command| command.result).collect()
+        let commands = possible.into_iter().map(|fallback| fallback.command);
+        commands.collect()
     }
 
     pub fn add_fallback(&self, id: &str) {
@@ -66,7 +65,11 @@ impl LauncherCore {
             let Some(from) = ids.iter().position(|known| known == id) else {
                 return;
             };
-            let is_shown = |place: &usize| self.known_command(&ids[*place]).is_some();
+            let known = self.known_among(ids);
+            let is_shown = |place: &usize| {
+                let mut known = known.iter();
+                known.any(|fallback| fallback.command.id == ids[*place])
+            };
             let to = if is_up {
                 (0..from).rev().find(is_shown)
             } else {
@@ -78,24 +81,28 @@ impl LauncherCore {
         });
     }
 
-    /// What to offer for `text`, unless it is among `shown` already.
+    /// What to offer for `text`, unless `shown` has it already, or has what
+    /// one finds for the words after its name.
     pub(crate) fn fallbacks_for(&self, text: &str, shown: &[Command]) -> Vec<Command> {
         let words = text.trim();
         if words.is_empty() {
             return Vec::new();
         }
-        let ids = self.fallback_ids();
-        let known = ids.iter().filter_map(|id| self.known_command(id));
+        let known = self.fallbacks().into_iter();
         let offered = known
-            .filter(|command| command.is_on)
-            .map(|command| self.with_words(&command, words))
+            .filter(|fallback| fallback.is_on)
+            .filter(|fallback| {
+                let mut shown = shown.iter();
+                !shown.any(|other| is_answer_of(&fallback.command.id, &other.id))
+            })
+            .map(|fallback| self.with_words(&fallback, words))
             .filter(|command| shown.iter().all(|other| other.id != command.id))
             .collect();
         in_section(&heading(words), offered).collect()
     }
 
-    fn with_words(&self, command: &RootCommand, words: &str) -> Command {
-        let id = &command.result.id;
+    fn with_words(&self, fallback: &Fallback, words: &str) -> Command {
+        let id = &fallback.command.id;
         let own = self.plugin_of(id).and_then(|plugin_id| {
             let command_id = &id[plugin_id.len() + 1..];
             let provider = &self.plugin(plugin_id)?.provider;
@@ -108,17 +115,47 @@ impl LauncherCore {
                 ..own
             };
         }
-        let mut result = command.result.clone();
-        if matches!(command.activation, Activation::Page(_)) {
-            result.id = format!("{id}/{WORDS}{words}");
+        let mut command = fallback.command.clone();
+        if fallback.is_page {
+            command.id = format!("{id}/{WORDS}{words}");
         }
-        result
+        command
     }
 
-    fn known_command(&self, id: &str) -> Option<RootCommand> {
-        let plugin = self.plugin(self.plugin_of(id)?)?;
-        let mut commands = self.commands_in(plugin).into_iter();
-        commands.find(|command| command.result.id == id)
+    fn possible_of(&self, plugin: &RegisteredPlugin) -> Vec<Fallback> {
+        let settings = self.settings_of(&plugin.manifest);
+        let listed = plugin.provider.listed_commands().into_iter();
+        let listed = listed.map(|command| Fallback {
+            is_on: settings.is_command_enabled(&command.id),
+            is_page: false,
+            command,
+        });
+        let named = self.commands_in(plugin).into_iter().map(Fallback::from);
+        named.chain(listed).collect()
+    }
+
+    /// Asks each plugin for its commands only once, as this happens with every
+    /// key that is typed.
+    fn known_among(&self, ids: &[String]) -> Vec<Fallback> {
+        let mut commands: HashMap<&str, Vec<RootCommand>> = HashMap::new();
+        let known = ids.iter().filter_map(|id| {
+            let Some(plugin) = self.plugin_of(id).and_then(|id| self.plugin(id)) else {
+                let (command, plugin_id) = self.listed(id)?;
+                return Some(Fallback {
+                    is_on: self.is_command_on(&plugin_id, id),
+                    is_page: false,
+                    command,
+                });
+            };
+            let commands = commands
+                .entry(&plugin.manifest.id)
+                .or_insert_with(|| self.commands_in(plugin));
+            let place = commands
+                .iter()
+                .position(|command| command.result.id == *id)?;
+            Some(commands.swap_remove(place).into())
+        });
+        known.collect()
     }
 
     fn fallback_ids(&self) -> Vec<String> {
@@ -141,6 +178,22 @@ impl LauncherCore {
             self.settings.set_value(SECTION, COMMANDS, Some(json!(ids)));
         }
     }
+}
+
+impl From<RootCommand> for Fallback {
+    fn from(command: RootCommand) -> Self {
+        Self {
+            is_on: command.is_on,
+            is_page: matches!(command.activation, Activation::Page(_)),
+            command: command.result,
+        }
+    }
+}
+
+/// Whether a result is what this command does with, or finds for, some words.
+fn is_answer_of(command_id: &str, result_id: &str) -> bool {
+    let rest = result_id.strip_prefix(command_id);
+    rest.is_some_and(|rest| rest.starts_with(['/', ':']))
 }
 
 fn heading(words: &str) -> String {
@@ -254,6 +307,56 @@ mod tests {
         core.add_fallback(LOCK);
         assert!(titles(&offered(&core, "zzz", 10)).contains(&"Lock Screen"));
         assert!(!titles(&offered(&core, "lock", 100)).contains(&"Lock Screen"));
+    }
+
+    #[test]
+    fn a_command_called_by_its_name_is_not_offered_again() {
+        let (core, _) = core_with(&Arc::default());
+        add_quicklink(&core, "Docs", "https://docs.example/{Query}");
+        let mut possible = core.possible_fallbacks().into_iter();
+        let docs = possible.find(|command| command.title == "Docs").unwrap();
+        core.add_fallback(&docs.id);
+        let all = ["Google Search", "Bing", "DuckDuckGo", "Docs"];
+        assert_eq!(titles(&offered(&core, "zzz rust", 10)), all);
+        assert_eq!(titles(&offered(&core, "google", 10)), all);
+        assert_eq!(titles(&offered(&core, "google rust", 10)), all[1..]);
+        assert_eq!(titles(&offered(&core, "docs rust", 10)), all[..3]);
+        assert_eq!(titles(&offered(&core, "docs", 10)), all);
+    }
+
+    #[test]
+    fn applications_can_be_offered_too() {
+        let (core, _) = core_with(&Arc::default());
+        let possible = core.possible_fallbacks();
+        assert!(possible.iter().any(|command| command.id == "app-3"));
+        core.add_fallback("app-3");
+        assert_eq!(listed(&core)[3], "App 3");
+        assert!(titles(&offered(&core, "zzz", 10)).contains(&"App 3"));
+        assert!(!titles(&offered(&core, "only-apps", 10)).contains(&"App 3"));
+        assert_eq!(core.owner_of("app-3").unwrap().name, "Applications");
+
+        let applications = core.settings_of(core.manifest("lumos.applications").unwrap());
+        applications.set_command_enabled("app-3", false);
+        applications.set_command_enabled("app-4", false);
+        assert!(!core.fallbacks()[3].is_on);
+        assert!(!titles(&offered(&core, "zzz", 10)).contains(&"App 3"));
+        let possible = core.possible_fallbacks();
+        assert!(!possible.iter().any(|command| command.id == "app-4"));
+    }
+
+    #[test]
+    fn more_fallbacks_of_a_plugin_ask_it_no_more_often() {
+        let settings = Arc::new(MemorySettings::default());
+        let (core, _) = core_with(&settings);
+        let reads = |text: &str| {
+            let before = settings.reads();
+            core.query(text, 10);
+            settings.reads() - before
+        };
+        core.remove_fallback("lumos.web-searches/bing");
+        let with_two = reads("zzz");
+        core.remove_fallback("lumos.web-searches/duckduckgo");
+        assert_eq!(reads("zzz"), with_two);
     }
 
     #[test]
