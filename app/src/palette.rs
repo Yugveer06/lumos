@@ -1317,16 +1317,17 @@ impl Palette {
     /// Opens what an item stands for, or runs it and closes the palette.
     pub fn activate(&self, window: &LauncherWindow, id: &str, title: &str) {
         let page = current_page();
-        if page.is_none() {
+        if page.is_none() && self.run_host_command(window, id) {
             self.core.borrow().record_use(id);
-            if self.run_host_command(window, id) {
-                return;
-            }
+            return;
         }
         let activation = match page {
             Some(_) => Activation::Run,
             None => self.core.borrow().activation(id),
         };
+        if activation != Activation::Run {
+            self.core.borrow().record_use(id);
+        }
         let result = match activation {
             Activation::Page(view) => return open_page(window, &self.core, view, ""),
             Activation::PageWith(view, words) => {
@@ -1339,7 +1340,7 @@ impl Palette {
                     let ran = self.core.borrow().execute_view_item(&view, id);
                     ran.map(|()| AfterAction::Close)
                 }
-                None => self.core.borrow().execute_item(id),
+                None => self.core.borrow().run_item(id),
             },
         };
         let item = selected_item(window).filter(|item| item.id == id);
@@ -1362,7 +1363,7 @@ impl Palette {
         if self.run_host_command(window, id) || self.ask_first(window, id) {
             return;
         }
-        let ran = self.core.borrow().execute_item(id);
+        let ran = self.core.borrow().run_item(id);
         let has_failed = ran.is_err();
         self.after_run(window, self.chosen_by_id(id, "This command"), ran);
         if has_failed {
@@ -1407,7 +1408,6 @@ impl Palette {
             Ok(after) => self.finish(window, &after),
             Err(e) => {
                 eprintln!("{} was not opened: {e}", chosen.item.title);
-                self.core.borrow().forget_use(&chosen.item.id);
                 let reason = if chosen.item.kind == "Command" {
                     e.to_string()
                 } else {
