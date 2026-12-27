@@ -13,8 +13,23 @@ description = "Find and paste what you copied"
 mode = "ListView"
 icon = "clipboard"
 
+[[commands]]
+id = "pause"
+title = "Pause Clipboard Recording"
+description = "Record nothing you copy, until you run it again"
+mode = "NoView"
+icon = "clipboard"
+other_names = ["Resume Clipboard Recording"]
+
 [settings]
 has_reset = true
+
+[[settings.fields]]
+key = "is_recording"
+type = "Boolean"
+label = "Record What You Copy"
+description = "Copies marked as secret, such as those of password managers, are never recorded"
+default = true
 
 [[settings.fields]]
 key = "max_entries"

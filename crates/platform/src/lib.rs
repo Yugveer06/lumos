@@ -236,7 +236,11 @@ pub trait PlatformServices: Send + Sync {
     }
     /// Calls back on a background thread whenever another program or Lumos
     /// copies something that is not marked private.
-    fn watch_clipboard(&self, on_change: Box<dyn Fn(ClipboardCapture) + Send>);
+    fn watch_clipboard(
+        &self,
+        is_wanted: Box<dyn Fn() -> bool + Send>,
+        on_change: Box<dyn Fn(ClipboardCapture) + Send>,
+    );
     fn launches_at_login(&self) -> bool;
     fn set_launch_at_login(&self, enabled: bool) -> Result<(), PlatformError>;
     /// Text that only this user of this computer can turn back with [`Self::decrypt`].
@@ -364,7 +368,12 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             fn set_clipboard(&self, _data: &ClipboardData) -> Result<(), PlatformError> {
                 Ok(())
             }
-            fn watch_clipboard(&self, _on_change: Box<dyn Fn(ClipboardCapture) + Send>) {}
+            fn watch_clipboard(
+                &self,
+                _is_wanted: Box<dyn Fn() -> bool + Send>,
+                _on_change: Box<dyn Fn(ClipboardCapture) + Send>,
+            ) {
+            }
             fn paste_into_active_app(&self) {}
             fn paste_text(&self, _text: &str) {}
             fn launches_at_login(&self) -> bool {

@@ -11,12 +11,19 @@ use crate::plugins::user_items::action;
 use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, BrowserApi, ClipboardApi, ClipboardContent, Command, CommandProvider,
-    ItemDetail, MetadataItem, PageAction, PageFilter, PluginManifest, Preview, SettingsApi,
+    ItemDetail, MetadataItem, Outcome, PageAction, PageFilter, PluginManifest, Preview,
+    SettingsApi,
 };
 pub use history::ClipboardHistory;
 use history::{Entry, Kind};
 use jiff::ZonedDateTime;
 use jiff::civil::Date;
+
+const ID: &str = "lumos.clipboard";
+const HISTORY: &str = "history";
+const IS_RECORDING: &str = "is_recording";
+/// Stands on the page while nothing is recorded.
+const RESUME: &str = "resume";
 
 const FILTERS: [(&str, &str); 6] = [
     ("Everything", "clipboard"),
@@ -49,8 +56,13 @@ impl ClipboardRecorder {
         }
     }
 
+    #[must_use]
+    pub fn is_recording(&self) -> bool {
+        self.settings.is_command_enabled(HISTORY) && self.settings.boolean(IS_RECORDING)
+    }
+
     pub fn copied(&self, content: ClipboardContent, source: Option<String>) {
-        if !self.settings.is_enabled() || self.is_ignored(source.as_deref()) {
+        if !self.is_recording() || self.is_ignored(source.as_deref()) {
             return;
         }
         let max_entries = self.settings.text("max_entries").parse();
@@ -76,6 +88,7 @@ impl ClipboardRecorder {
 
 pub struct ClipboardPlugin {
     history: Arc<ClipboardHistory>,
+    settings: PluginSettings,
     clipboard: Rc<dyn ClipboardApi>,
     browser: Rc<dyn BrowserApi>,
 }
@@ -84,11 +97,13 @@ impl ClipboardPlugin {
     #[must_use]
     pub fn new(
         history: Arc<ClipboardHistory>,
+        settings: PluginSettings,
         clipboard: Rc<dyn ClipboardApi>,
         browser: Rc<dyn BrowserApi>,
     ) -> Self {
         Self {
             history,
+            settings,
             clipboard,
             browser,
         }
@@ -101,11 +116,28 @@ impl ClipboardPlugin {
 
 impl CommandProvider for ClipboardPlugin {
     fn id(&self) -> &'static str {
-        "lumos.clipboard"
+        ID
     }
 
     fn name(&self) -> &'static str {
         "Clipboard"
+    }
+
+    fn run(&self, command_id: &str) -> Result<AfterAction, ApiError> {
+        if command_id.strip_prefix(ID) != Some("/pause") {
+            return Err(ApiError::ItemNotFound(command_id.to_string()));
+        }
+        let records = !self.settings.boolean(IS_RECORDING);
+        self.settings.set(IS_RECORDING, records.into());
+        let text = if records {
+            "Recording what you copy"
+        } else {
+            "Clipboard recording is paused"
+        };
+        Ok(AfterAction::Say(Outcome {
+            text: text.to_string(),
+            ..Outcome::default()
+        }))
     }
 
     fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
@@ -130,22 +162,28 @@ impl CommandProvider for ClipboardPlugin {
             5 => matches!(kind, Kind::Color(_)),
             _ => true,
         };
-        self.history
-            .matching(text, accepts, max_results)
-            .into_iter()
-            .map(|entry| Command {
-                id: entry.id.to_string(),
-                title: title(&entry.content),
-                kind: entry.copied_at.strftime("%H:%M").to_string(),
-                icon: Some(icon(entry.kind).to_string()),
-                section: Some(if entry.is_pinned {
-                    "Pinned".to_string()
-                } else {
-                    day_name(entry.copied_at.date(), today)
-                }),
-                ..Command::default()
-            })
-            .collect()
+        let is_paused = text.is_empty() && !self.settings.boolean(IS_RECORDING);
+        let paused = is_paused.then(|| Command {
+            id: RESUME.to_string(),
+            title: "Recording is paused".to_string(),
+            subtitle: "What you copy is not kept".to_string(),
+            icon: Some("clipboard".to_string()),
+            ..Command::default()
+        });
+        let entries = self.history.matching(text, accepts, max_results);
+        let entries = entries.into_iter().map(|entry| Command {
+            id: entry.id.to_string(),
+            title: title(&entry.content),
+            kind: entry.copied_at.strftime("%H:%M").to_string(),
+            icon: Some(icon(entry.kind).to_string()),
+            section: Some(if entry.is_pinned {
+                "Pinned".to_string()
+            } else {
+                day_name(entry.copied_at.date(), today)
+            }),
+            ..Command::default()
+        });
+        paused.into_iter().chain(entries).collect()
     }
 
     fn view_detail(&self, _command_id: &str, item_id: &str) -> Option<ItemDetail> {
@@ -154,6 +192,9 @@ impl CommandProvider for ClipboardPlugin {
     }
 
     fn view_actions(&self, _command_id: &str, item_id: &str) -> Vec<PageAction> {
+        if item_id == RESUME {
+            return vec![action(RESUME, "Resume Recording", "Enter")];
+        }
         let Some(entry) = self.entry(item_id) else {
             return Vec::new();
         };
@@ -180,6 +221,10 @@ impl CommandProvider for ClipboardPlugin {
         item_id: &str,
         action_id: &str,
     ) -> Result<AfterAction, ApiError> {
+        if item_id == RESUME {
+            self.settings.set(IS_RECORDING, true.into());
+            return Ok(AfterAction::Reload);
+        }
         let not_found = || ApiError::ItemNotFound(item_id.to_string());
         let entry = self.entry(item_id).ok_or_else(not_found)?;
         match action_id {
@@ -314,7 +359,7 @@ fn readable_size(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemoryBrowser, MemoryClipboard};
+    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings};
     use api::ClipboardImage;
     struct Page {
         plugin: ClipboardPlugin,
@@ -331,7 +376,12 @@ mod tests {
         let clipboard = Rc::new(MemoryClipboard::default());
         let browser = Rc::new(MemoryBrowser::default());
         Page {
-            plugin: ClipboardPlugin::new(history, clipboard.clone(), browser.clone()),
+            plugin: ClipboardPlugin::new(
+                history,
+                PluginSettings::new(Arc::new(MemorySettings::default()), &manifest()),
+                clipboard.clone(),
+                browser.clone(),
+            ),
             clipboard,
             browser,
         }
@@ -478,7 +528,6 @@ mod tests {
 
     #[test]
     fn recording_follows_the_settings() {
-        use crate::test_support::MemorySettings;
         use serde_json::json;
 
         let store = Arc::new(MemorySettings::default());
@@ -506,7 +555,33 @@ mod tests {
 
         set("enabled", json!(false));
         copy("after disabling", "Editor");
+        set("enabled", json!(true));
+        set("disabled_commands", json!(["history"]));
+        copy("after disabling the page", "Editor");
+        assert!(!recorder.is_recording());
         assert!(history.matching("disabling", |_| true, 1).is_empty());
+        set("disabled_commands", json!([]));
+        assert!(recorder.is_recording());
+    }
+
+    #[test]
+    fn a_pause_is_shown_on_the_page_and_ends_there() {
+        let page = page(&samples());
+        let toggle = || page.plugin.run("lumos.clipboard/pause").unwrap();
+        toggle();
+        assert!(!page.plugin.settings.boolean(IS_RECORDING));
+        assert_eq!(page.titles(0)[0], "Recording is paused");
+        assert_eq!(page.titles(0).len(), samples().len() + 1);
+        let offered = page.plugin.view_actions(HISTORY, RESUME);
+        page.plugin
+            .run_view_action(HISTORY, RESUME, &offered[0].id)
+            .unwrap();
+        assert!(page.plugin.settings.boolean(IS_RECORDING));
+        assert_eq!(page.titles(0).len(), samples().len());
+        toggle();
+        toggle();
+        assert!(page.plugin.settings.boolean(IS_RECORDING));
+        assert!(page.plugin.run("lumos.clipboard/other").is_err());
     }
 
     #[test]
