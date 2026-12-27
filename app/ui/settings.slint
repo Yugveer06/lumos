@@ -826,12 +826,14 @@ export component SettingsWindow inherits Window {
     // What Enter does with it.
     in property <string> enter-title;
     in property <bool> can-reset;
+    in property <bool> asks-before-reset;
 
     callback search-changed(string);
     callback selection-changed();
     callback accepted();
     callback control-key(string, bool) -> bool;
     callback reset();
+    callback reset-confirmed();
     callback filters-clicked();
     callback filter-search-changed(string);
     callback filter-chosen(string);
@@ -977,7 +979,9 @@ export component SettingsWindow inherits Window {
                 }
                 moved(delta, wraps) => { Results.move(delta, wraps); }
                 escaped => {
-                    if (root.filter-name != "") {
+                    if (root.asks-before-reset) {
+                        root.accepted();
+                    } else if (root.filter-name != "") {
                         root.filter-left();
                     } else {
                         root.closed();
@@ -1142,6 +1146,11 @@ export component SettingsWindow inherits Window {
                         text: "Reset";
                         keys: ["Ctrl", "R"];
                         clicked => { root.reset(); }
+                    }
+                    if search.is-focused && root.asks-before-reset && Results.items.length > 0: Hint {
+                        text: "Reset";
+                        keys: ["Ctrl", "Enter"];
+                        clicked => { root.reset-confirmed(); }
                     }
                 }
             }
