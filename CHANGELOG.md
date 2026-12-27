@@ -4,21 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## 0.7.0 - 2026-12-27
 
-- Added Windows settings and Control Panel tasks to the search, with a filter of their own ([#35](https://github.com/Yugveer06/lumos/pull/35))
-- Added Show Details (`Alt Enter`), which shows all facts, the whole text and the picture of a result in every theme ([#32](https://github.com/Yugveer06/lumos/pull/32))
-- Added Commands to the filter beside the search box, which lists everything Lumos and its plugins can do ([#30](https://github.com/Yugveer06/lumos/pull/30))
-- Added shortcuts for Google Search, Bing and DuckDuckGo, which are in the Commands filter too ([#33](https://github.com/Yugveer06/lumos/pull/33))
-- Added `details = false` for plugins that want to leave out Show Details ([#32](https://github.com/Yugveer06/lumos/pull/32))
-- Improved choices in Settings, which open a list with a search ([#36](https://github.com/Yugveer06/lumos/pull/36))
-- Improved menus in Settings, which follow the theme ([#36](https://github.com/Yugveer06/lumos/pull/36))
-- Improved snippets in the main search, which show their whole text ([#32](https://github.com/Yugveer06/lumos/pull/32))
-- Improved Emoji and forms, which have the bottom bar of the theme in Ink, Terminal, Paper, Block and 2000 ([#32](https://github.com/Yugveer06/lumos/pull/32))
-- Improved lists of names in Settings, such as ignored folders: a name is added only with Enter ([#31](https://github.com/Yugveer06/lumos/pull/31))
-- Fixed the Windows alert sound at every key typed into Lumos right after it was started ([#34](https://github.com/Yugveer06/lumos/pull/34))
-- Fixed Escape doing nothing in Settings after scrolling away from what had the focus ([#31](https://github.com/Yugveer06/lumos/pull/31))
-- Fixed Tab skipping text fields in Settings that are out of view ([#31](https://github.com/Yugveer06/lumos/pull/31))
-- Fixed long names running over the text beside them ([#36](https://github.com/Yugveer06/lumos/pull/36))
-- Fixed the last action running out of the window in Ink and Terminal ([#32](https://github.com/Yugveer06/lumos/pull/32))
+- Added Windows settings and Control Panel tasks to the search, with a filter of their own
+- Added Show Details (`Alt Enter`), which shows all facts, the whole text and the picture of a result in every theme
+- Added Commands to the filter beside the search box, which lists everything Lumos and its plugins can do
+- Added shortcuts for Google Search, Bing and DuckDuckGo, which are in the Commands filter too
+- Added `details = false` for plugins that want to leave out Show Details
+- Improved choices in Settings, which open a list with a search
+- Improved menus in Settings, which follow the theme
+- Improved snippets in the main search, which show their whole text
+- Improved Emoji and forms, which have the bottom bar of the theme in Ink, Terminal, Paper, Block and 2000
+- Improved lists of names in Settings, such as ignored folders: a name is added only with Enter
+- Fixed the Windows alert sound at every key typed into Lumos right after it was started
+- Fixed Escape doing nothing in Settings after scrolling away from what had the focus
+- Fixed Tab skipping text fields in Settings that are out of view
+- Fixed long names running over the text beside them
+- Fixed the last action running out of the window in Ink and Terminal
 
 ## 0.6.0 - 2026-12-27
 
