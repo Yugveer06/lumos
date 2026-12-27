@@ -15,6 +15,7 @@ mod keyboard;
 mod open_windows;
 mod secret;
 mod system;
+mod system_settings;
 pub mod tray;
 pub mod vibrancy;
 pub mod window;
@@ -24,7 +25,7 @@ use crate::{
     HotkeyHandle, KnownFolder, OnRecorded, OpenWindowInfo, PlatformError, PlatformServices,
     SuperKey, SystemAppearance, WindowBackdrop,
 };
-use api::SystemAction;
+use api::{SettingTarget, SystemAction, WindowsSetting};
 use raw_window_handle::RawWindowHandle;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt as _;
@@ -120,6 +121,14 @@ impl PlatformServices for WindowsPlatformServices {
 
     fn recycle_bin(&self) -> (u64, u64) {
         system::recycle_bin()
+    }
+
+    fn windows_settings(&self) -> Vec<WindowsSetting> {
+        system_settings::read()
+    }
+
+    fn open_windows_setting(&self, target: &SettingTarget) -> Result<(), PlatformError> {
+        system_settings::open(target)
     }
 
     fn watch_foreground(&self, on_change: Box<dyn Fn(Foreground) + Send>) {

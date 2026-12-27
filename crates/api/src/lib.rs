@@ -26,6 +26,7 @@ pub use widget::{WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A discovered application, returned from the runtime API.
 /// All paths are UTF-8 `String` (never `PathBuf`) so this type stays
@@ -113,6 +114,36 @@ pub trait WindowsApi {
     /// Most recently used first.
     fn list_windows(&self) -> Result<Vec<WindowInfo>, ApiError>;
     fn activate_window(&self, id: u64) -> Result<(), ApiError>;
+}
+
+/// Starts the id of every [`WindowsSetting`].
+pub const WINDOWS_SETTING_ID: &str = "windows-setting:";
+
+/// Something of Windows that can be opened on its own, such as a switch in Settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowsSetting {
+    /// The same in every language of Windows.
+    pub id: String,
+    pub name: String,
+    /// The part of Windows that it belongs to.
+    pub area: String,
+    /// What else Windows finds it by: in lower case, separated by `;`.
+    pub words: String,
+    pub target: SettingTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingTarget {
+    /// Arguments that open Settings there.
+    Settings(String),
+    /// The id list of a task of Control Panel.
+    ControlPanel(Vec<u8>),
+}
+
+pub trait WindowsSettingsApi {
+    /// Empty until they were read.
+    fn windows_settings(&self) -> Arc<[WindowsSetting]>;
+    fn open_windows_setting(&self, target: &SettingTarget) -> Result<(), ApiError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

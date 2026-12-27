@@ -12,7 +12,8 @@
 
 use api::{
     ApiError, BrowserApi, ClipboardApi, ClipboardContent, ClipboardImage, ComputerApi, FileInfo,
-    FileSearchApi, LauncherSystemApi, SystemAction, WindowInfo, WindowsApi,
+    FileSearchApi, LauncherSystemApi, SettingTarget, SystemAction, WindowInfo, WindowsApi,
+    WindowsSetting, WindowsSettingsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
 pub use config::{SettingsFile, skin, theme};
@@ -57,6 +58,7 @@ pub struct LumosRuntime {
     platform: Arc<dyn PlatformServices>,
     apps: Loading<Apps>,
     files: Loading<Files>,
+    windows_settings: RefCell<Arc<[WindowsSetting]>>,
 }
 
 struct Apps {
@@ -144,6 +146,7 @@ impl LumosRuntime {
             platform: Arc::from(create_platform_services()),
             apps: load_in_background(Apps::load),
             files: load_in_background(Files::load),
+            windows_settings: RefCell::default(),
         }
     }
 
@@ -173,6 +176,21 @@ impl LumosRuntime {
         }
         self.apps.save(apps);
         self.apps.replace(apps);
+    }
+
+    /// Reads the settings of Windows on a thread of its own, because that takes
+    /// seconds. The UI thread hands them to [`Self::apply_windows_settings`].
+    pub fn read_windows_settings_async(&self) -> std::sync::mpsc::Receiver<Vec<WindowsSetting>> {
+        let platform = self.platform.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(platform.windows_settings());
+        });
+        rx
+    }
+
+    pub fn apply_windows_settings(&self, settings: Vec<WindowsSetting>) {
+        *self.windows_settings.borrow_mut() = settings.into();
     }
 
     /// Bring the file index in line with `scope` on a background thread.
@@ -395,6 +413,18 @@ impl BrowserApi for LumosRuntime {
     fn open_url(&self, url: &str) -> Result<(), ApiError> {
         self.platform
             .launch_path(Path::new(url))
+            .map_err(|e| ApiError::Platform(e.to_string()))
+    }
+}
+
+impl WindowsSettingsApi for LumosRuntime {
+    fn windows_settings(&self) -> Arc<[WindowsSetting]> {
+        self.windows_settings.borrow().clone()
+    }
+
+    fn open_windows_setting(&self, target: &SettingTarget) -> Result<(), ApiError> {
+        self.platform
+            .open_windows_setting(target)
             .map_err(|e| ApiError::Platform(e.to_string()))
     }
 }

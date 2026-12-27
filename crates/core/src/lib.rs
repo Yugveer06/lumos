@@ -7,7 +7,7 @@ use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
     CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, ItemDetail,
     MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi,
-    StorageApi, UpdatesApi, WindowsApi,
+    StorageApi, UpdatesApi, WindowsApi, WindowsSettingsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -49,6 +49,9 @@ const PARTIAL_COMMAND_POSITION: usize = 3;
 const MAX_RECENT: usize = 8;
 /// Items of a page shown in the root search; the page itself has the rest.
 const MAX_ADDRESSED: usize = 6;
+/// Settings of Windows among all results. There are so many that they would
+/// leave no room for files.
+const MAX_SETTINGS_AMONG_ALL: usize = 5;
 
 /// A page opened by a `ListView`, `GridView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +93,8 @@ pub enum Scope {
     Files,
     /// Quicklinks and snippets.
     Yours,
+    /// Those of Windows.
+    Settings,
 }
 
 impl Scope {
@@ -101,6 +106,7 @@ impl Scope {
             Self::Commands => ["lumos.computer", plugins::web_searches::ID].contains(&plugin_id),
             Self::Files => plugin_id == "lumos.file-search",
             Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
+            Self::Settings => plugin_id == plugins::windows_settings::ID,
         }
     }
 
@@ -110,7 +116,7 @@ impl Scope {
             Self::All => !command.is_found_by_its_plugin,
             Self::Commands => !command.is_made_by_user,
             Self::Yours => command.is_made_by_user,
-            Self::Apps | Self::Files => false,
+            Self::Apps | Self::Files | Self::Settings => false,
         }
     }
 }
@@ -132,6 +138,7 @@ pub struct HostServices {
     pub applications: Rc<dyn ApplicationsApi>,
     pub file_search: Rc<dyn FileSearchApi>,
     pub windows: Rc<dyn WindowsApi>,
+    pub windows_settings: Rc<dyn WindowsSettingsApi>,
     pub browser: Rc<dyn BrowserApi>,
     pub clipboard: Rc<dyn ClipboardApi>,
     pub storage: Arc<dyn StorageApi>,
@@ -168,6 +175,7 @@ impl LauncherCore {
             applications,
             file_search,
             windows,
+            windows_settings,
             browser,
             clipboard,
             storage,
@@ -229,6 +237,8 @@ impl LauncherCore {
             browser.clone(),
         );
         registry.register(web_manifest, Box::new(web_plugin));
+
+        register_windows_settings(&mut registry, windows_settings);
 
         let file_manifest = plugins::file_search::manifest();
         let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search);
@@ -521,19 +531,31 @@ impl LauncherCore {
             return Vec::new();
         }
         let mut commands = Vec::new();
+        let mut settings = Vec::new();
         let mut sources = HashMap::new();
         for plugin in plugins {
-            let remaining = max_results.saturating_sub(commands.len());
+            let mut remaining = max_results.saturating_sub(commands.len());
             if remaining == 0 {
                 break;
             }
             if !self.is_enabled(&plugin.manifest.id) || !scope.includes(&plugin.manifest.id) {
                 continue;
             }
+            let is_settings = plugin.manifest.id == plugins::windows_settings::ID;
+            if is_settings && scope == Scope::All {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                remaining = remaining.min(MAX_SETTINGS_AMONG_ALL);
+            }
             let found = self.query_plugin(plugin, text, remaining);
             let ids = found.iter().map(|command| command.id.clone());
             sources.extend(ids.map(|id| (id, plugin.manifest.id.clone())));
-            commands.extend(found);
+            if is_settings {
+                settings = found;
+            } else {
+                commands.extend(found);
+            }
         }
         self.sources.replace(sources);
         let query = text.trim().to_lowercase();
@@ -565,6 +587,16 @@ impl LauncherCore {
         if lists_all && scope == Scope::Commands {
             commands.sort_by_cached_key(|command| command.title.to_lowercase());
         }
+        // Only now, as the places of commands depend on what comes before them.
+        let files = {
+            let sources = self.sources.borrow();
+            commands.iter().position(|command| {
+                let source = sources.get(&command.id);
+                source.is_some_and(|source| source == "lumos.file-search")
+            })
+        };
+        let files = files.unwrap_or(commands.len());
+        commands.splice(files..files, settings);
         if commands.is_empty() && !text.trim().is_empty() && scope == Scope::All {
             let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
             commands.extend(enabled.flat_map(|plugin| plugin.provider.fallbacks(text)));
@@ -1081,6 +1113,11 @@ impl LauncherCore {
     }
 }
 
+fn register_windows_settings(registry: &mut PluginRegistry, settings: Rc<dyn WindowsSettingsApi>) {
+    let plugin = plugins::windows_settings::WindowsSettingsPlugin::new(settings);
+    registry.register(plugins::windows_settings::manifest(), Box::new(plugin));
+}
+
 /// Gives those without a section one, for when others get one above them.
 fn in_sections(commands: &mut [Command]) {
     for command in commands {
@@ -1164,10 +1201,13 @@ fn starts_with(title: &str, query: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use api::{ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingsApi, StorageApi};
+    use api::{
+        ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingTarget, SettingsApi,
+        StorageApi, WindowsSetting, WindowsSettingsApi,
+    };
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
     pub struct MemoryStorage(Mutex<HashMap<String, String>>);
@@ -1213,6 +1253,21 @@ pub(crate) mod test_support {
     }
 
     #[derive(Default)]
+    pub struct MockWindowsSettings {
+        pub settings: RefCell<Arc<[WindowsSetting]>>,
+        pub opened: RefCell<Vec<SettingTarget>>,
+    }
+    impl WindowsSettingsApi for MockWindowsSettings {
+        fn windows_settings(&self) -> Arc<[WindowsSetting]> {
+            self.settings.borrow().clone()
+        }
+        fn open_windows_setting(&self, target: &SettingTarget) -> Result<(), ApiError> {
+            self.opened.borrow_mut().push(target.clone());
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
     pub struct MemoryClipboard(pub RefCell<Vec<ClipboardContent>>);
     impl ClipboardApi for MemoryClipboard {
         fn text(&self) -> Option<String> {
@@ -1229,9 +1284,11 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage};
+    use crate::test_support::{
+        MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage, MockWindowsSettings,
+    };
     use api::UpdateState;
     use serde_json::json;
     use std::cell::RefCell;
@@ -1290,11 +1347,12 @@ mod tests {
         }
     }
 
-    fn services() -> HostServices {
+    pub(crate) fn services() -> HostServices {
         HostServices {
             applications: Rc::new(MockApps::default()),
             file_search: Rc::new(MockFiles::default()),
             windows: Rc::new(MockWindows::default()),
+            windows_settings: Rc::new(MockWindowsSettings::default()),
             browser: Rc::new(MemoryBrowser::default()),
             clipboard: Rc::new(MemoryClipboard::default()),
             storage: Arc::new(MemoryStorage::default()),

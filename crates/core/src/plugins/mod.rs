@@ -17,3 +17,4 @@ pub mod system;
 mod user_items;
 pub mod web_searches;
 pub mod windows;
+pub mod windows_settings;

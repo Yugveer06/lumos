@@ -147,31 +147,31 @@ fn add_store_apps(apps: &mut Vec<DiscoveredApp>) {
 
 /// Name and id of each.
 fn store_apps() -> Vec<(String, String)> {
-    let mut apps = Vec::new();
-    let Some(list) = apps_folder() else {
-        return apps;
-    };
-    loop {
+    folder_items(APPS_FOLDER.trim_end_matches('\\'))
+        .filter_map(|item| {
+            // The others are shortcuts, which were found in their folders.
+            let id = shown_name(&item, SIGDN_PARENTRELATIVEPARSING);
+            let id = id.filter(|id| id.contains('!'))?;
+            Some((shown_name(&item, SIGDN_NORMALDISPLAY)?, id))
+        })
+        .collect()
+}
+
+/// What a folder of the shell holds; nothing if there is no such folder.
+pub(super) fn folder_items(path: &str) -> impl Iterator<Item = Object> {
+    let list = item_list(path);
+    std::iter::from_fn(move || {
+        let list = list.as_ref()?;
         let mut found = ptr::null_mut();
         // SAFETY: `list` is an `IEnumShellItems`, which writes one item or none.
         let result =
             unsafe { list.method::<Next>(NEXT)(list.0, 1, &raw mut found, ptr::null_mut()) };
-        if result != S_OK || found.is_null() {
-            return apps;
-        }
-        let item = Object(found);
-        let id = shown_name(&item, SIGDN_PARENTRELATIVEPARSING);
-        // The others are shortcuts, which were found in their folders.
-        if let Some(id) = id.filter(|id| id.contains('!'))
-            && let Some(name) = shown_name(&item, SIGDN_NORMALDISPLAY)
-        {
-            apps.push((name, id));
-        }
-    }
+        (result == S_OK && !found.is_null()).then(|| Object(found))
+    })
 }
 
-fn apps_folder() -> Option<Object> {
-    let path = wide(APPS_FOLDER.trim_end_matches('\\'));
+fn item_list(path: &str) -> Option<Object> {
+    let path = wide(path);
     let mut folder = ptr::null_mut();
     let mut list = ptr::null_mut();
     // SAFETY: The path is null-terminated, and each object is only used if the
@@ -199,7 +199,7 @@ fn apps_folder() -> Option<Object> {
     }
 }
 
-fn shown_name(item: &Object, kind: SIGDN) -> Option<String> {
+pub(super) fn shown_name(item: &Object, kind: SIGDN) -> Option<String> {
     let mut text = ptr::null_mut();
     // SAFETY: `item` is an `IShellItem`. The text it writes is null-terminated
     // and freed once, after it was copied.
@@ -208,13 +208,24 @@ fn shown_name(item: &Object, kind: SIGDN) -> Option<String> {
         if result < 0 || text.is_null() {
             return None;
         }
+        Some(take_text(text))
+    }
+}
+
+/// Copies a text that the shell allocated, and frees it.
+///
+/// # Safety
+/// `text` must be null-terminated, allocated by the shell and not used again.
+pub(super) unsafe fn take_text(text: *mut u16) -> String {
+    // SAFETY: As this function requires.
+    unsafe {
         let mut length = 0;
         while *text.add(length) != 0 {
             length += 1;
         }
-        let name = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        let copy = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
         CoTaskMemFree(text.cast_const().cast());
-        Some(name)
+        copy
     }
 }
 
