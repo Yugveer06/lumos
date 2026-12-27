@@ -6,6 +6,7 @@ use crate::{Corners, PlatformError};
 use raw_window_handle::RawWindowHandle;
 use std::cell::RefCell;
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::HMONITOR;
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SUBCLASSPROC, SetWindowSubclass,
 };
@@ -185,31 +186,35 @@ fn pointer() -> POINT {
     pointer
 }
 
-/// What the taskbar leaves of a screen.
-fn work_area(screen: Screen) -> Result<RECT, PlatformError> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-        MonitorFromPoint, MonitorFromWindow,
-    };
+fn monitor_at(point: POINT) -> HMONITOR {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    // SAFETY: Any point is accepted.
+    unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) }
+}
+
+fn monitor_of(screen: Screen) -> HMONITOR {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow};
     use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    match screen {
+        Screen::WithPointer => monitor_at(pointer()),
+        // SAFETY: Any window is accepted, also none.
+        Screen::WithActiveWindow => unsafe {
+            MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)
+        },
+        // The main screen is where the coordinates begin.
+        Screen::Main => monitor_at(POINT::default()),
+    }
+}
+
+/// What the taskbar leaves of a screen.
+fn work_area(monitor: HMONITOR) -> Result<RECT, PlatformError> {
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: Any point and window are accepted, also none, and the structure
-    // is live and knows its size.
-    let is_known = unsafe {
-        let monitor = match screen {
-            Screen::WithPointer => MonitorFromPoint(pointer(), MONITOR_DEFAULTTONEAREST),
-            Screen::WithActiveWindow => {
-                MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)
-            }
-            // The main screen is where the coordinates begin.
-            Screen::Main => MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
-        };
-        GetMonitorInfoW(monitor, &raw mut info) != 0
-    };
-    if is_known {
+    // SAFETY: The structure is live and knows its size.
+    if unsafe { GetMonitorInfoW(monitor, &raw mut info) } != 0 {
         Ok(info.rcWork)
     } else {
         Err(PlatformError::Win32Failed("GetMonitorInfoW failed".into()))
@@ -219,7 +224,7 @@ fn work_area(screen: Screen) -> Result<RECT, PlatformError> {
 /// Center the window on a screen (upper third, so the palette floats above
 /// the taskbar like Raycast).
 fn center_window(hwnd: HWND, screen: Screen) -> Result<(), PlatformError> {
-    let work_area = work_area(screen)?;
+    let work_area = work_area(monitor_of(screen))?;
     center_in(hwnd, work_area)?;
     // A screen with another scale changes the size of the window that arrives.
     center_in(hwnd, work_area)
@@ -302,7 +307,8 @@ pub fn show_at_pointer(
     use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos};
     let hwnd = hwnd_from(handle)?;
     cloak_until_painted(hwnd)?;
-    let (pointer, area) = (pointer(), work_area(Screen::WithPointer)?);
+    let pointer = pointer();
+    let area = work_area(monitor_at(pointer))?;
     let x = pointer.x.min(area.right - width).max(area.left);
     let y = (pointer.y - height).min(area.bottom - height).max(area.top);
     // SAFETY: Accepts any window handle.
