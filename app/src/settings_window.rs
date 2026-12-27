@@ -1666,11 +1666,7 @@ fn parse(field_type: &SettingsFieldType, text: &str) -> Result<Value, String> {
 fn is_configurable(command: &CommandManifest) -> bool {
     matches!(
         command.mode,
-        CommandMode::ListView
-            | CommandMode::GridView
-            | CommandMode::FormView
-            | CommandMode::NoView
-            | CommandMode::WebSearch
+        CommandMode::ListView | CommandMode::GridView | CommandMode::FormView | CommandMode::NoView
     )
 }
 
@@ -1932,7 +1928,7 @@ mod tests {
         let windows = launcher::plugins::windows::manifest();
         assert!(can_have_shortcut(&windows, "switch-windows"));
         let searches = launcher::plugins::web_searches::manifest();
-        assert!(!can_have_shortcut(&searches, &searches.commands[0].id));
+        assert!(can_have_shortcut(&searches, &searches.commands[0].id));
     }
 
     #[test]

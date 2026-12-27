@@ -103,7 +103,7 @@ impl Scope {
             Self::All => true,
             Self::Apps => plugin_id == "lumos.applications",
             // Its results, such as the volume that was typed, are commands.
-            Self::Commands => plugin_id == "lumos.computer",
+            Self::Commands => ["lumos.computer", plugins::web_searches::ID].contains(&plugin_id),
             Self::Files => plugin_id == "lumos.file-search",
             Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
             Self::Settings => plugin_id == plugins::windows_settings::ID,
@@ -112,7 +112,8 @@ impl Scope {
 
     fn includes_command(self, command: &RootCommand) -> bool {
         match self {
-            Self::All => true,
+            // Listed here too, they would rank above applications and match more.
+            Self::All => !command.is_found_by_its_plugin,
             Self::Commands => !command.is_made_by_user,
             Self::Yours => command.is_made_by_user,
             Self::Apps | Self::Files | Self::Settings => false,
@@ -563,6 +564,10 @@ impl LauncherCore {
             if !scope.includes_command(&command) {
                 continue;
             }
+            let is_same = |other: &Command| other.title == command.result.title;
+            if command.is_found_by_its_plugin && commands.iter().any(is_same) {
+                continue;
+            }
             if lists_all {
                 commands.push(command.result);
                 continue;
@@ -726,6 +731,7 @@ impl LauncherCore {
     fn root_commands(&self) -> impl Iterator<Item = RootCommand> {
         self.registry.plugins().iter().flat_map(|plugin| {
             let settings = self.settings_of(&plugin.manifest);
+            let is_found_by_its_plugin = plugin.manifest.id == plugins::web_searches::ID;
             let declared = plugin.manifest.commands.iter().filter_map(|command| {
                 let view = || ListView::of(&plugin.manifest, command);
                 let activation = match command.mode {
@@ -755,6 +761,7 @@ impl LauncherCore {
                 .chain(made)
                 .filter(|(command, ..)| settings.is_command_enabled(&command.id))
                 .map(|(command, activation, other_names)| RootCommand {
+                    is_found_by_its_plugin,
                     alias: settings.alias(&command.id),
                     activation,
                     is_made_by_user: other_names.is_none(),
@@ -1133,6 +1140,7 @@ struct RootCommand {
     alias: String,
     other_names: Vec<String>,
     is_made_by_user: bool,
+    is_found_by_its_plugin: bool,
 }
 
 enum CommandMatch {
@@ -1609,6 +1617,68 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn web_searches_are_commands_like_all_others() {
+        const PLUGIN: &str = plugins::web_searches::ID;
+        const GOOGLE: &str = "lumos.web-searches/google";
+        let browser = Rc::new(MemoryBrowser::default());
+        let settings = Arc::new(MemorySettings::default());
+        let core = LauncherCore::new(HostServices {
+            browser: browser.clone(),
+            settings: settings.clone(),
+            ..services()
+        });
+        let found = |scope, text: &str| -> Vec<String> {
+            let results = core.query_in(scope, text, 100);
+            let ids = results.into_iter().map(|command| command.id);
+            ids.filter(|id| id.starts_with("lumos.web-searches"))
+                .collect()
+        };
+        let engines = [
+            "lumos.web-searches/bing",
+            "lumos.web-searches/duckduckgo",
+            GOOGLE,
+        ];
+
+        assert_eq!(found(Scope::Commands, ""), engines);
+        assert_eq!(found(Scope::Commands, "goo"), [GOOGLE]);
+        assert_eq!(found(Scope::All, "google"), [GOOGLE]);
+        assert!(found(Scope::All, "search").is_empty());
+        let by_name = core.query("goo", 100);
+        assert_eq!(titles(&by_name)[9..], ["App 9", "Google Search"]);
+
+        let (owner, command) = core.command_behind(GOOGLE).unwrap();
+        assert_eq!((owner.id.as_str(), command.as_str()), (PLUGIN, "google"));
+        core.run_item(GOOGLE).unwrap();
+        assert_eq!(*browser.0.borrow(), ["https://www.google.com"]);
+        assert_eq!(core.query("", 10)[0].id, GOOGLE);
+
+        for text in ["google rust", "google sea"] {
+            let searched = found(Scope::Commands, text);
+            assert_eq!(searched, found(Scope::All, text));
+            assert!(searched.len() == 1 && searched[0].contains("?q="), "{text}");
+        }
+
+        settings.set_value(PLUGIN, "aliases", Some(json!({"google": "gg"})));
+        assert_eq!(found(Scope::Commands, "gg"), [GOOGLE]);
+        assert_eq!(found(Scope::All, "gg"), [GOOGLE]);
+        assert_eq!(
+            core.query("gg rust", 10)[0].id,
+            "lumos.web-searches:https://www.google.com/search?q=rust"
+        );
+
+        let off = Some(json!(["google"]));
+        settings.set_value(PLUGIN, "disabled_commands", off);
+        for text in ["", "google", "gg", "google rust"] {
+            for scope in [Scope::All, Scope::Commands] {
+                let found = found(scope, text);
+                let is_google = |id: &String| id == GOOGLE || id.contains("google.com");
+                assert!(!found.iter().any(is_google), "{text}");
+            }
+        }
+        assert!(core.root_command(GOOGLE).is_none());
+    }
+
     struct EmptyApps;
     impl ApplicationsApi for EmptyApps {
         fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
@@ -1980,7 +2050,7 @@ pub(crate) mod tests {
             query: &str,
             max_results: usize,
         ) -> Result<Vec<api::AppInfo>, ApiError> {
-            if ["only-apps", "win", "app 0"].contains(&query) {
+            if ["only-apps", "win", "app 0", "goo"].contains(&query) {
                 let apps = (0..max_results.min(10))
                     .map(|i| api::AppInfo {
                         id: format!("app-{i}"),
