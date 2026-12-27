@@ -123,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         applications: runtime.clone(),
         file_search: runtime.clone(),
         windows: runtime.clone(),
+        windows_settings: runtime.clone(),
         browser: runtime.clone(),
         clipboard: runtime.clone(),
         storage: storage.clone(),
@@ -155,6 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     rediscover_applications(&runtime, &window);
     refresh_file_index(&runtime, &core.borrow());
+    read_windows_settings(&runtime, &core.borrow(), &window);
 
     let platform = runtime.platform_services().clone();
     let is_visible = Arc::new(AtomicBool::new(false));
@@ -316,6 +318,33 @@ fn drain_discovery(window: &slint::Weak<LauncherWindow>, apps: &[runtime::AppInf
                 update_in_place(&w, core, true);
             }
         });
+    }
+}
+
+fn read_windows_settings(runtime: &LumosRuntime, core: &LauncherCore, window: &LauncherWindow) {
+    let manifest = core.manifest(launcher::plugins::windows_settings::ID);
+    if !manifest.is_some_and(|manifest| core.settings_of(manifest).is_enabled()) {
+        return;
+    }
+    let read = runtime.read_windows_settings_async();
+    let window = window.as_weak();
+    std::thread::spawn(move || {
+        if let Ok(settings) = read.recv() {
+            let _ =
+                slint::invoke_from_event_loop(move || apply_windows_settings(&window, settings));
+        }
+    });
+}
+
+fn apply_windows_settings(
+    window: &slint::Weak<LauncherWindow>,
+    settings: Vec<api::WindowsSetting>,
+) {
+    if let Some(runtime) = RUNTIME_STATE.with_borrow(Clone::clone) {
+        runtime.apply_windows_settings(settings);
+    }
+    if let (Some(window), Some(core)) = (window.upgrade(), CORE_STATE.with_borrow(Clone::clone)) {
+        update_in_place(&window, &core, true);
     }
 }
 

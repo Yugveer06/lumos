@@ -7,7 +7,7 @@ mod error;
 pub mod image;
 pub use error::PlatformError;
 
-use api::SystemAction;
+use api::{SettingTarget, SystemAction, WindowsSetting};
 use raw_window_handle::RawWindowHandle;
 use std::path::{Path, PathBuf};
 
@@ -251,6 +251,14 @@ pub trait PlatformServices: Send + Sync {
     /// How many things the recycle bin holds, and their bytes.
     fn recycle_bin(&self) -> (u64, u64) {
         (0, 0)
+    }
+
+    /// What Windows Settings and Control Panel can open on its own. Takes seconds.
+    fn windows_settings(&self) -> Vec<WindowsSetting> {
+        Vec::new()
+    }
+    fn open_windows_setting(&self, _target: &SettingTarget) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported)
     }
 
     /// Calls back on a background thread whenever the user goes to another

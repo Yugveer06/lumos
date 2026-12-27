@@ -18,7 +18,6 @@ pub enum CommandMode {
     WidgetSync,
     WidgetAsync,
     Quicklink,
-    WebSearch,
     WindowsSetting,
 }
 

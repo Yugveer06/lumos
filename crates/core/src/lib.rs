@@ -7,7 +7,7 @@ use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
     CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, ItemDetail,
     MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi,
-    StorageApi, UpdatesApi, WindowsApi,
+    StorageApi, UpdatesApi, WindowsApi, WindowsSettingsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -49,6 +49,9 @@ const PARTIAL_COMMAND_POSITION: usize = 3;
 const MAX_RECENT: usize = 8;
 /// Items of a page shown in the root search; the page itself has the rest.
 const MAX_ADDRESSED: usize = 6;
+/// Settings of Windows among all results. There are so many that they would
+/// leave no room for files.
+const MAX_SETTINGS_AMONG_ALL: usize = 5;
 
 /// A page opened by a `ListView`, `GridView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +93,8 @@ pub enum Scope {
     Files,
     /// Quicklinks and snippets.
     Yours,
+    /// Those of Windows.
+    Settings,
 }
 
 impl Scope {
@@ -98,18 +103,20 @@ impl Scope {
             Self::All => true,
             Self::Apps => plugin_id == "lumos.applications",
             // Its results, such as the volume that was typed, are commands.
-            Self::Commands => plugin_id == "lumos.computer",
+            Self::Commands => ["lumos.computer", plugins::web_searches::ID].contains(&plugin_id),
             Self::Files => plugin_id == "lumos.file-search",
             Self::Yours => ["lumos.quicklinks", "lumos.snippets"].contains(&plugin_id),
+            Self::Settings => plugin_id == plugins::windows_settings::ID,
         }
     }
 
     fn includes_command(self, command: &RootCommand) -> bool {
         match self {
-            Self::All => true,
+            // Listed here too, they would rank above applications and match more.
+            Self::All => !command.is_found_by_its_plugin,
             Self::Commands => !command.is_made_by_user,
             Self::Yours => command.is_made_by_user,
-            Self::Apps | Self::Files => false,
+            Self::Apps | Self::Files | Self::Settings => false,
         }
     }
 }
@@ -131,6 +138,7 @@ pub struct HostServices {
     pub applications: Rc<dyn ApplicationsApi>,
     pub file_search: Rc<dyn FileSearchApi>,
     pub windows: Rc<dyn WindowsApi>,
+    pub windows_settings: Rc<dyn WindowsSettingsApi>,
     pub browser: Rc<dyn BrowserApi>,
     pub clipboard: Rc<dyn ClipboardApi>,
     pub storage: Arc<dyn StorageApi>,
@@ -167,6 +175,7 @@ impl LauncherCore {
             applications,
             file_search,
             windows,
+            windows_settings,
             browser,
             clipboard,
             storage,
@@ -228,6 +237,8 @@ impl LauncherCore {
             browser.clone(),
         );
         registry.register(web_manifest, Box::new(web_plugin));
+
+        register_windows_settings(&mut registry, windows_settings);
 
         let file_manifest = plugins::file_search::manifest();
         let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search);
@@ -520,25 +531,41 @@ impl LauncherCore {
             return Vec::new();
         }
         let mut commands = Vec::new();
+        let mut settings = Vec::new();
         let mut sources = HashMap::new();
         for plugin in plugins {
-            let remaining = max_results.saturating_sub(commands.len());
+            let mut remaining = max_results.saturating_sub(commands.len());
             if remaining == 0 {
                 break;
             }
             if !self.is_enabled(&plugin.manifest.id) || !scope.includes(&plugin.manifest.id) {
                 continue;
             }
+            let is_settings = plugin.manifest.id == plugins::windows_settings::ID;
+            if is_settings && scope == Scope::All {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                remaining = remaining.min(MAX_SETTINGS_AMONG_ALL);
+            }
             let found = self.query_plugin(plugin, text, remaining);
             let ids = found.iter().map(|command| command.id.clone());
             sources.extend(ids.map(|id| (id, plugin.manifest.id.clone())));
-            commands.extend(found);
+            if is_settings {
+                settings = found;
+            } else {
+                commands.extend(found);
+            }
         }
         self.sources.replace(sources);
         let query = text.trim().to_lowercase();
         let lists_all = scope != Scope::All && query.is_empty();
         for command in self.root_commands() {
             if !scope.includes_command(&command) {
+                continue;
+            }
+            let is_same = |other: &Command| other.title == command.result.title;
+            if command.is_found_by_its_plugin && commands.iter().any(is_same) {
                 continue;
             }
             if lists_all {
@@ -560,6 +587,16 @@ impl LauncherCore {
         if lists_all && scope == Scope::Commands {
             commands.sort_by_cached_key(|command| command.title.to_lowercase());
         }
+        // Only now, as the places of commands depend on what comes before them.
+        let files = {
+            let sources = self.sources.borrow();
+            commands.iter().position(|command| {
+                let source = sources.get(&command.id);
+                source.is_some_and(|source| source == "lumos.file-search")
+            })
+        };
+        let files = files.unwrap_or(commands.len());
+        commands.splice(files..files, settings);
         if commands.is_empty() && !text.trim().is_empty() && scope == Scope::All {
             let enabled = plugins.iter().filter(|p| self.is_enabled(&p.manifest.id));
             commands.extend(enabled.flat_map(|plugin| plugin.provider.fallbacks(text)));
@@ -694,6 +731,7 @@ impl LauncherCore {
     fn root_commands(&self) -> impl Iterator<Item = RootCommand> {
         self.registry.plugins().iter().flat_map(|plugin| {
             let settings = self.settings_of(&plugin.manifest);
+            let is_found_by_its_plugin = plugin.manifest.id == plugins::web_searches::ID;
             let declared = plugin.manifest.commands.iter().filter_map(|command| {
                 let view = || ListView::of(&plugin.manifest, command);
                 let activation = match command.mode {
@@ -723,6 +761,7 @@ impl LauncherCore {
                 .chain(made)
                 .filter(|(command, ..)| settings.is_command_enabled(&command.id))
                 .map(|(command, activation, other_names)| RootCommand {
+                    is_found_by_its_plugin,
                     alias: settings.alias(&command.id),
                     activation,
                     is_made_by_user: other_names.is_none(),
@@ -1074,6 +1113,11 @@ impl LauncherCore {
     }
 }
 
+fn register_windows_settings(registry: &mut PluginRegistry, settings: Rc<dyn WindowsSettingsApi>) {
+    let plugin = plugins::windows_settings::WindowsSettingsPlugin::new(settings);
+    registry.register(plugins::windows_settings::manifest(), Box::new(plugin));
+}
+
 /// Gives those without a section one, for when others get one above them.
 fn in_sections(commands: &mut [Command]) {
     for command in commands {
@@ -1096,6 +1140,7 @@ struct RootCommand {
     alias: String,
     other_names: Vec<String>,
     is_made_by_user: bool,
+    is_found_by_its_plugin: bool,
 }
 
 enum CommandMatch {
@@ -1156,10 +1201,13 @@ fn starts_with(title: &str, query: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use api::{ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingsApi, StorageApi};
+    use api::{
+        ApiError, BrowserApi, ClipboardApi, ClipboardContent, SettingTarget, SettingsApi,
+        StorageApi, WindowsSetting, WindowsSettingsApi,
+    };
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
     pub struct MemoryStorage(Mutex<HashMap<String, String>>);
@@ -1205,6 +1253,21 @@ pub(crate) mod test_support {
     }
 
     #[derive(Default)]
+    pub struct MockWindowsSettings {
+        pub settings: RefCell<Arc<[WindowsSetting]>>,
+        pub opened: RefCell<Vec<SettingTarget>>,
+    }
+    impl WindowsSettingsApi for MockWindowsSettings {
+        fn windows_settings(&self) -> Arc<[WindowsSetting]> {
+            self.settings.borrow().clone()
+        }
+        fn open_windows_setting(&self, target: &SettingTarget) -> Result<(), ApiError> {
+            self.opened.borrow_mut().push(target.clone());
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
     pub struct MemoryClipboard(pub RefCell<Vec<ClipboardContent>>);
     impl ClipboardApi for MemoryClipboard {
         fn text(&self) -> Option<String> {
@@ -1221,9 +1284,11 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::test_support::{MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage};
+    use crate::test_support::{
+        MemoryBrowser, MemoryClipboard, MemorySettings, MemoryStorage, MockWindowsSettings,
+    };
     use api::UpdateState;
     use serde_json::json;
     use std::cell::RefCell;
@@ -1282,11 +1347,12 @@ mod tests {
         }
     }
 
-    fn services() -> HostServices {
+    pub(crate) fn services() -> HostServices {
         HostServices {
             applications: Rc::new(MockApps::default()),
             file_search: Rc::new(MockFiles::default()),
             windows: Rc::new(MockWindows::default()),
+            windows_settings: Rc::new(MockWindowsSettings::default()),
             browser: Rc::new(MemoryBrowser::default()),
             clipboard: Rc::new(MemoryClipboard::default()),
             storage: Arc::new(MemoryStorage::default()),
@@ -1549,6 +1615,68 @@ mod tests {
             *browser.0.borrow(),
             ["https://www.google.com/search?q=rust"]
         );
+    }
+
+    #[test]
+    fn web_searches_are_commands_like_all_others() {
+        const PLUGIN: &str = plugins::web_searches::ID;
+        const GOOGLE: &str = "lumos.web-searches/google";
+        let browser = Rc::new(MemoryBrowser::default());
+        let settings = Arc::new(MemorySettings::default());
+        let core = LauncherCore::new(HostServices {
+            browser: browser.clone(),
+            settings: settings.clone(),
+            ..services()
+        });
+        let found = |scope, text: &str| -> Vec<String> {
+            let results = core.query_in(scope, text, 100);
+            let ids = results.into_iter().map(|command| command.id);
+            ids.filter(|id| id.starts_with("lumos.web-searches"))
+                .collect()
+        };
+        let engines = [
+            "lumos.web-searches/bing",
+            "lumos.web-searches/duckduckgo",
+            GOOGLE,
+        ];
+
+        assert_eq!(found(Scope::Commands, ""), engines);
+        assert_eq!(found(Scope::Commands, "goo"), [GOOGLE]);
+        assert_eq!(found(Scope::All, "google"), [GOOGLE]);
+        assert!(found(Scope::All, "search").is_empty());
+        let by_name = core.query("goo", 100);
+        assert_eq!(titles(&by_name)[9..], ["App 9", "Google Search"]);
+
+        let (owner, command) = core.command_behind(GOOGLE).unwrap();
+        assert_eq!((owner.id.as_str(), command.as_str()), (PLUGIN, "google"));
+        core.run_item(GOOGLE).unwrap();
+        assert_eq!(*browser.0.borrow(), ["https://www.google.com"]);
+        assert_eq!(core.query("", 10)[0].id, GOOGLE);
+
+        for text in ["google rust", "google sea"] {
+            let searched = found(Scope::Commands, text);
+            assert_eq!(searched, found(Scope::All, text));
+            assert!(searched.len() == 1 && searched[0].contains("?q="), "{text}");
+        }
+
+        settings.set_value(PLUGIN, "aliases", Some(json!({"google": "gg"})));
+        assert_eq!(found(Scope::Commands, "gg"), [GOOGLE]);
+        assert_eq!(found(Scope::All, "gg"), [GOOGLE]);
+        assert_eq!(
+            core.query("gg rust", 10)[0].id,
+            "lumos.web-searches:https://www.google.com/search?q=rust"
+        );
+
+        let off = Some(json!(["google"]));
+        settings.set_value(PLUGIN, "disabled_commands", off);
+        for text in ["", "google", "gg", "google rust"] {
+            for scope in [Scope::All, Scope::Commands] {
+                let found = found(scope, text);
+                let is_google = |id: &String| id == GOOGLE || id.contains("google.com");
+                assert!(!found.iter().any(is_google), "{text}");
+            }
+        }
+        assert!(core.root_command(GOOGLE).is_none());
     }
 
     struct EmptyApps;
@@ -1922,7 +2050,7 @@ mod tests {
             query: &str,
             max_results: usize,
         ) -> Result<Vec<api::AppInfo>, ApiError> {
-            if ["only-apps", "win", "app 0"].contains(&query) {
+            if ["only-apps", "win", "app 0", "goo"].contains(&query) {
                 let apps = (0..max_results.min(10))
                     .map(|i| api::AppInfo {
                         id: format!("app-{i}"),

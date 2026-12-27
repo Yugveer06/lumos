@@ -16,6 +16,7 @@ thiserror.workspace = true
 png.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+roxmltree.workspace = true
 window-vibrancy.workspace = true
 windows.workspace = true
 windows-numerics.workspace = true
