@@ -152,6 +152,8 @@ struct State {
     rows: Rc<VecModel<SettingRow>>,
     /// Row index and message of the last rejected input.
     error: Option<(usize, String)>,
+    /// Without the shortcut that opens it, Lumos seems to be gone.
+    asks_before_reset: bool,
 }
 
 thread_local! {
@@ -194,6 +196,7 @@ pub fn open(host: impl FnOnce() -> Host) -> Result<(), slint::PlatformError> {
         targets: Vec::new(),
         rows,
         error: None,
+        asks_before_reset: false,
     };
     state.set_filter(None);
     state.window.show()?;
@@ -324,6 +327,9 @@ fn connect_frame(window: &SettingsWindow) {
 fn connect(window: &SettingsWindow) {
     window.on_search_changed(|_| {
         with_state(|state| {
+            if std::mem::take(&mut state.asks_before_reset) {
+                state.refresh();
+            }
             state.show_items();
             state.select_best();
         });
@@ -372,6 +378,9 @@ fn connect(window: &SettingsWindow) {
     });
     window.on_reset(|| {
         with_state(State::reset);
+    });
+    window.on_reset_confirmed(|| {
+        with_state(|state| state.store_hotkey(0, None));
     });
     window.on_filters_clicked(|| {
         with_state(State::open_filters);
@@ -620,6 +629,7 @@ impl State {
         if place != self.place {
             self.place = place;
             self.error = None;
+            self.asks_before_reset = false;
             self.rows.set_vec(Vec::new());
             self.refresh();
         }
@@ -667,6 +677,7 @@ impl State {
             only,
         };
         self.error = None;
+        self.asks_before_reset = false;
         self.rows.set_vec(Vec::new());
         self.listed.clear();
         self.set_filter(Some(page.to_string()));
@@ -712,6 +723,7 @@ impl State {
             return "Show Settings";
         }
         match self.rows.row_data(0) {
+            _ if self.asks_before_reset => "Cancel",
             Some(row) if row.is_fixed => "",
             Some(row) if row.kind == SettingKind::Cards => "Next",
             Some(row) if row.is_alone && row.kind == SettingKind::Choice => "Next",
@@ -723,6 +735,10 @@ impl State {
     }
 
     fn accept(&mut self) {
+        if std::mem::take(&mut self.asks_before_reset) {
+            self.refresh();
+            return;
+        }
         if self.enter_title() == "Show Settings" {
             self.set_filter(Some(self.place.page.clone()));
             return;
@@ -755,6 +771,7 @@ impl State {
         }
         match text {
             "r" => self.reset(),
+            "\n" if self.asks_before_reset => self.store_hotkey(0, None),
             "\n" => self.switch(),
             _ => return self.choose_digit(text),
         }
@@ -798,7 +815,10 @@ impl State {
         }
         let settings = self.host.settings.clone();
         match self.place.only.clone() {
-            Some(Target::PaletteHotkey) => return self.store_hotkey(0, None),
+            Some(Target::PaletteHotkey) => {
+                self.asks_before_reset = true;
+                return self.refresh();
+            }
             Some(Target::TrayIcon) => return self.toggle(0),
             Some(Target::SuperKey | Target::SuperKeyTap) => return self.choose(0, 0),
             Some(Target::Field(field)) => {
@@ -969,8 +989,12 @@ impl State {
         let mut items = self.items.iter();
         if let Some(item) = items.find(|item| item.place == self.place) {
             self.window.set_pane_title(item.title.as_str().into());
-            self.window
-                .set_pane_description(item.description.as_str().into());
+            let description = if self.asks_before_reset {
+                "Reset it? Alt Space or Ctrl Space opens Lumos then"
+            } else {
+                &item.description
+            };
+            self.window.set_pane_description(description.into());
             self.window.set_pane_icon(item.icon.as_str().into());
         }
         if let Some(row) = rows.iter_mut().find(|row| row.view.is_alone) {
@@ -993,7 +1017,9 @@ impl State {
 
     fn show_hints(&self) {
         self.window.set_enter_title(self.enter_title().into());
-        self.window.set_can_reset(self.can_reset());
+        self.window
+            .set_can_reset(self.can_reset() && !self.asks_before_reset);
+        self.window.set_asks_before_reset(self.asks_before_reset);
     }
 
     fn general_rows(&self) -> Vec<Row> {
@@ -1561,6 +1587,7 @@ impl State {
             _ => return,
         }
         self.error = None;
+        self.asks_before_reset = false;
         self.host.hotkeys.stop_recording();
         self.host.hotkeys.reload();
         self.refresh();
