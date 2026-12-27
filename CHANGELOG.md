@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.6.0 - 2026-12-27
+
+- Added themes that change everything: Windows, Beam, Islands, Ink, Terminal, Paper, Block and 2000. Windows is the new default ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Added a way to write such themes yourself, with a guide in the themes folder ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Added a shortcut, an alias and an off switch for every application ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Added the plugin of the selected result at the bottom left, with what else it offers ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Added groups, icons, `Set Shortcut`, `Configure` and `Turn Off` to the actions of commands ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Added tooltips ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Improved shortcuts, which can use any key now, such as `Win+.` ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Removed the Slate and Ember themes and the Layout setting ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Fixed most apps from the Microsoft Store not being found ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Fixed an empty window after showing the desktop with `Win+,` ([#18](https://github.com/Yugveer06/lumos/pull/18))
+- Fixed plugin searches that never finished when they reported progress ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Fixed actions offered after another one running without asking first ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Fixed date ranges in the calculator that cross into a new year or week, such as `20 dec to 5 jan` ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Fixed ignored clipboard apps not being recognized when written like `KeePass.EXE` ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Fixed Enter and shortcuts acting in Settings when a search finds nothing ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Fixed bookmarks and remote projects with the same title sharing their status ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Fixed a possible crash when checking whether Lumos opens at login ([#19](https://github.com/Yugveer06/lumos/pull/19))
+- Settings says so when the chosen theme no longer exists ([#27](https://github.com/Yugveer06/lumos/pull/27))
+- Resetting the shortcut that opens Lumos asks first ([#28](https://github.com/Yugveer06/lumos/pull/28))
+- Fixed the selection jumping to the first result shortly after Lumos starts ([#24](https://github.com/Yugveer06/lumos/pull/24))
+- Fixed one failed start erasing how often an app or file was used ([#25](https://github.com/Yugveer06/lumos/pull/25))
+- Apps opened with a shortcut count for Recent ([#25](https://github.com/Yugveer06/lumos/pull/25))
+- Ctrl X cuts selected text in the search box instead of deleting the selected result ([#23](https://github.com/Yugveer06/lumos/pull/23))
+- Deleting a snippet or quicklink asks first ([#23](https://github.com/Yugveer06/lumos/pull/23))
+- Commands that act right away, such as Toggle Mute and Lock Screen, can have a shortcut ([#22](https://github.com/Yugveer06/lumos/pull/22))
+- Lumos opens on the screen with the mouse pointer. Settings can change that to the screen with the active app or the main screen ([#21](https://github.com/Yugveer06/lumos/pull/21))
+- Update problems now say what went wrong, such as a damaged download or a full disk ([#26](https://github.com/Yugveer06/lumos/pull/26))
+
 ## 0.5.1 - 2026-12-26
 
 - Added game mode: while you play, Lumos uses no shortcuts and listens to no keys. Games are recognized by themselves
