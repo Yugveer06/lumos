@@ -773,6 +773,10 @@ impl State {
             self.set_filter((!id.is_empty()).then(|| id.to_string()));
             return;
         };
+        if target == Target::AddFallback {
+            self.host.core.borrow().add_fallback(id);
+            return self.refresh();
+        }
         // The rows can have changed while the list was open.
         let row = self.targets.iter().position(|shown| *shown == target);
         if let (Some(row), Ok(option)) = (row, id.parse()) {
@@ -1179,8 +1183,7 @@ impl State {
         }
         rows.extend(fallbacks.into_iter().map(|fallback| {
             let command = fallback.command;
-            let owner = core.plugin_of(&command.id);
-            let owner = owner.and_then(|id| core.manifest(id));
+            let owner = core.owner_of(&command.id);
             let owner = owner.map_or("", |plugin| &plugin.name);
             let description = if fallback.is_on {
                 owner.to_string()
@@ -1201,9 +1204,9 @@ impl State {
 
     fn fallback_choices(&self) -> Vec<Action> {
         let possible = self.host.core.borrow().possible_fallbacks().into_iter();
-        let entries = possible.enumerate().map(|(position, command)| Action {
+        let entries = possible.map(|command| Action {
             icon_name: command.icon.unwrap_or_default().into(),
-            ..shown_action(&action(&position.to_string(), &command.title, ""))
+            ..shown_action(&action(&command.id, &command.title, ""))
         });
         entries.collect()
     }
@@ -1562,14 +1565,6 @@ impl State {
             return;
         }
         match target {
-            Target::AddFallback => {
-                let core = self.host.core.borrow();
-                if let Some(command) = core.possible_fallbacks().get(option) {
-                    core.add_fallback(&command.id);
-                }
-                drop(core);
-                return self.refresh();
-            }
             Target::Screen => {
                 let (section, key) = palette::SCREEN;
                 theme::choose(settings, section, key, &palette::SCREENS, option);

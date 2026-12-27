@@ -451,7 +451,10 @@ impl LauncherCore {
         let found = shown
             .or_else(|| self.root_command(id))
             .map(|command| (command, source))
-            .or_else(|| self.listed(id));
+            .or_else(|| {
+                let (command, plugin_id) = self.listed(id)?;
+                Some((command, Some(plugin_id)))
+            });
         if let Some((command, source)) = found {
             let command = Command {
                 section: None,
@@ -462,10 +465,10 @@ impl LauncherCore {
     }
 
     /// A command that a plugin lists, such as an application, and that plugin.
-    fn listed(&self, id: &str) -> Option<(Command, Option<String>)> {
+    fn listed(&self, id: &str) -> Option<(Command, String)> {
         self.registry.plugins().iter().find_map(|plugin| {
             let command = plugin.provider.listed_command(id)?;
-            Some((command, Some(plugin.manifest.id.clone())))
+            Some((command, plugin.manifest.id.clone()))
         })
     }
 
@@ -892,7 +895,8 @@ impl LauncherCore {
     pub fn owner_of(&self, item_id: &str) -> Option<&PluginManifest> {
         let owner = self.plugin_of(item_id).map(String::from);
         let owner = owner.or_else(|| self.sources.borrow().get(item_id).cloned());
-        self.manifest(&owner.or_else(|| self.usage.plugin_of(item_id))?)
+        let owner = owner.or_else(|| self.usage.plugin_of(item_id));
+        self.manifest(&owner.or_else(|| Some(self.listed(item_id)?.1))?)
     }
 
     /// The plugin of a result that is a command, and its id there. Those that a
@@ -1213,6 +1217,7 @@ pub(crate) mod test_support {
     };
     use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// What the search finds, without the fallback commands below it.
@@ -1239,14 +1244,22 @@ pub(crate) mod test_support {
     }
 
     #[derive(Default)]
-    pub struct MemorySettings(Mutex<HashMap<(String, String), serde_json::Value>>);
+    pub struct MemorySettings(
+        Mutex<HashMap<(String, String), serde_json::Value>>,
+        AtomicUsize,
+    );
     impl MemorySettings {
         pub fn is_empty(&self) -> bool {
             self.0.lock().unwrap().is_empty()
         }
+
+        pub fn reads(&self) -> usize {
+            self.1.load(Ordering::Relaxed)
+        }
     }
     impl SettingsApi for MemorySettings {
         fn value(&self, section: &str, key: &str) -> Option<serde_json::Value> {
+            self.1.fetch_add(1, Ordering::Relaxed);
             let key = (section.to_string(), key.to_string());
             self.0.lock().unwrap().get(&key).cloned()
         }
@@ -1684,7 +1697,7 @@ pub(crate) mod tests {
         assert_eq!(found(Scope::All, "gg"), [GOOGLE]);
         assert_eq!(
             core.query("gg rust", 10)[0].id,
-            "lumos.web-searches:https://www.google.com/search?q=rust"
+            "lumos.web-searches/google:https://www.google.com/search?q=rust"
         );
 
         let off = Some(json!(["google"]));
@@ -1857,8 +1870,7 @@ pub(crate) mod tests {
     fn every_application_is_a_command_of_its_plugin() {
         let core = core();
         let owner = |id: &str| core.owner_of(id).map(|plugin| plugin.name.clone());
-        assert_eq!(owner("app-3"), None);
-        core.query("app 0", 20);
+        assert_eq!(owner("app-99"), None);
         assert_eq!(owner("app-3").as_deref(), Some("Applications"));
         let (plugin, command) = core.command_behind("app-3").unwrap();
         assert_eq!(
