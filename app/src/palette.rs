@@ -57,8 +57,8 @@ const SCOPES: [(&str, &str, Scope); 4] = [
 pub const SCREEN: (&str, &str) = ("general", "screen");
 /// Stored value and name; the first is the default.
 pub const SCREENS: [(&str, &str); 3] = [
-    ("pointer", "Screen with the Mouse Pointer"),
-    ("active-window", "Screen with the Active Window"),
+    ("pointer", "Screen with Mouse"),
+    ("active-window", "Screen with Active App"),
     ("main", "Main Screen"),
 ];
 
