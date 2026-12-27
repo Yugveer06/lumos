@@ -224,6 +224,16 @@ impl LumosRuntime {
         &self.platform
     }
 
+    fn open(&self, path: &Path) -> Result<(), ApiError> {
+        self.platform.launch_path(path).map_err(|e| {
+            if is_deleted(path) {
+                ApiError::ItemNotFound(path.to_string_lossy().into_owned())
+            } else {
+                ApiError::Platform(e.to_string())
+            }
+        })
+    }
+
     /// Translates a platform DTO into the wasm-safe API DTO.
     /// Subtitle convention: `sys:`-prefixed ids are "System Action".
     fn to_app_info(app: &DiscoveredApp) -> AppInfo {
@@ -276,9 +286,7 @@ impl ApplicationsApi for LumosRuntime {
             .apps
             .find(app_id)
             .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
-        self.platform
-            .launch_path(launch_target(app_id, &app.exec_path))
-            .map_err(|e| ApiError::Platform(e.to_string()))?;
+        self.open(launch_target(app_id, &app.exec_path))?;
         self.apps.search.borrow_mut().record_item_usage(app_id);
         Ok(())
     }
@@ -313,13 +321,7 @@ impl FileSearchApi for LumosRuntime {
     }
 
     fn open_file(&self, path: &str) -> Result<(), ApiError> {
-        self.platform.launch_path(Path::new(path)).map_err(|e| {
-            if is_deleted(Path::new(path)) {
-                ApiError::ItemNotFound(path.to_string())
-            } else {
-                ApiError::Platform(e.to_string())
-            }
-        })?;
+        self.open(Path::new(path))?;
         if let Some(indexer) = &self.files.index {
             indexer.record_file_usage_in_background(path.to_string());
             self.files.search.borrow_mut().record_item_usage(path);
@@ -462,6 +464,7 @@ mod tests {
         let folder = std::env::temp_dir();
         assert!(!is_deleted(&folder));
         assert!(is_deleted(&folder.join("lumos-no-such-file")));
+        assert!(!is_deleted(Path::new("shell:AppsFolder\\App!Id")));
         #[cfg(windows)]
         {
             let mut letters = ('D'..='Z').map(|letter| PathBuf::from(format!("{letter}:\\")));

@@ -897,10 +897,17 @@ impl LauncherCore {
     }
 
     pub fn execute_view_item(&self, view: &ListView, item_id: &str) -> Result<(), CoreError> {
-        self.view_provider(view)
-            .ok_or_else(|| CoreError::ItemNotFound(item_id.to_string()))?
+        let not_found = || CoreError::ItemNotFound(item_id.to_string());
+        let provider = self.view_provider(view).ok_or_else(not_found)?;
+        provider
             .execute_view_item(&view.command_id, item_id)
-            .map_err(|e| CoreError::Provider(e.to_string()))
+            .map_err(|e| match e {
+                ApiError::ItemNotFound(_) => {
+                    self.forget_use(item_id);
+                    not_found()
+                }
+                e => CoreError::Provider(e.to_string()),
+            })
     }
 
     #[must_use]
@@ -1250,7 +1257,7 @@ mod tests {
     fn services() -> HostServices {
         HostServices {
             applications: Rc::new(MockApps::default()),
-            file_search: Rc::new(MockFiles),
+            file_search: Rc::new(MockFiles::default()),
             windows: Rc::new(MockWindows::default()),
             browser: Rc::new(MemoryBrowser::default()),
             clipboard: Rc::new(MemoryClipboard::default()),
@@ -1779,6 +1786,24 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_file_is_forgotten_from_its_page_too() {
+        let core = LauncherCore::new(HostServices {
+            file_search: Rc::new(MockFiles { is_deleted: true }),
+            ..services()
+        });
+        let path = "C:\\google rust.txt";
+        core.query("google rust", 20);
+        core.record_use(path);
+        assert!(!core.usage_facts(path).is_empty());
+        let manifest = core.manifest("lumos.file-search").unwrap();
+        let mut commands = manifest.commands.iter();
+        let page = commands.find(|it| it.mode == CommandMode::ListView);
+        let view = ListView::of(manifest, page.unwrap());
+        assert!(core.execute_view_item(&view, path).is_err());
+        assert!(core.usage_facts(path).is_empty());
+    }
+
+    #[test]
     fn only_what_worked_counts_as_used() {
         let refusal = Arc::<Mutex<Option<ApiError>>>::default();
         let refuse = |error| *refusal.lock().unwrap() = error;
@@ -1859,7 +1884,10 @@ mod tests {
         }
     }
 
-    struct MockFiles;
+    #[derive(Default)]
+    struct MockFiles {
+        is_deleted: bool,
+    }
     impl FileSearchApi for MockFiles {
         fn search_files(
             &self,
@@ -1876,7 +1904,10 @@ mod tests {
             }
             Ok(Vec::new())
         }
-        fn open_file(&self, _path: &str) -> Result<(), ApiError> {
+        fn open_file(&self, path: &str) -> Result<(), ApiError> {
+            if self.is_deleted {
+                return Err(ApiError::ItemNotFound(path.to_string()));
+            }
             Ok(())
         }
         fn indexed_file_count(&self) -> usize {
