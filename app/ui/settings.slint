@@ -1,5 +1,5 @@
 //! Settings window: a list of every setting, and the chosen one to change.
-import { Touched, Lingering } from "components/Paint.slint";
+import { Touched, Lingering, Skin, Place } from "components/Paint.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
 import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
@@ -67,6 +67,26 @@ export struct SettingRow {
     is-last: bool,
     // The only one of the pane, which has its name above.
     is-alone: bool,
+}
+
+// Where the list of a combobox opens. It begins at `edge`, or ends there if it
+// opens upward.
+export struct ListPlace {
+    x: length,
+    width: length,
+    edge: length,
+    room: length,
+    opens-upward: bool,
+}
+
+export global Choosing {
+    // The combobox whose list is open.
+    in-out property <Place> button;
+    // Changes whenever a menu was closed.
+    in-out property <int> closed;
+    // From the button, the size of the window, the longest name, the height of
+    // the whole list and the width that a theme wants for it.
+    pure callback place(Place, length, length, length, length, length) -> ListPlace;
 }
 
 // Up and Down go from control to control. Text fields and recorders would keep
@@ -143,67 +163,6 @@ component Push inherits Rectangle {
     Touched { border-radius: root.border-radius; pressed: touch.pressed; }
     touch := TouchArea { clicked => { root.clicked(); } }
     focus := KeyFocus { clicked => { root.clicked(); } }
-}
-
-// Goes through choices with the arrow keys, or on with Enter and Space.
-component ChoiceFocus inherits FocusScope {
-    in property <int> count;
-    in property <int> current;
-    callback chosen(int);
-
-    focus-on-click: false;
-    changed has-focus => {
-        if (self.has-focus) {
-            FocusKeeper.focused(self.absolute-position.y, self.height);
-        }
-    }
-    key-pressed(event) => {
-        if (event.text == Key.RightArrow || event.text == " " || event.text == Key.Return) {
-            root.chosen(mod(root.current + 1, root.count));
-            return accept;
-        } else if (event.text == Key.LeftArrow) {
-            root.chosen(mod(root.current + root.count - 1, root.count));
-            return accept;
-        }
-        reject
-    }
-}
-
-// A few choices side by side.
-component Segments inherits Rectangle {
-    in property <[string]> options;
-    in property <int> current;
-    callback chosen(int);
-
-    height: 26px;
-    border-radius: LumosTheme.radius;
-    border-width: 1px;
-    border-color: focus.has-focus ? LumosTheme.text : transparent;
-    background: LumosTheme.layer;
-
-    HorizontalLayout {
-        padding: 2px;
-        spacing: 1px;
-        for option[index] in root.options: Rectangle {
-            width: label.preferred-width + 18px;
-            border-radius: max(LumosTheme.radius - 1px, 0px);
-            background: index == root.current ? LumosTheme.raised : touch.has-hover ? LumosTheme.layer : transparent;
-            animate background { duration: touch.has-hover || index == root.current ? 0ms : LumosTheme.quick; }
-            label := Text {
-                text: option;
-                font-size: LumosTheme.small;
-                font-weight: 500;
-                color: index == root.current ? LumosTheme.text : LumosTheme.text-secondary;
-            }
-            touch := TouchArea { clicked => { root.chosen(index); } }
-        }
-    }
-
-    focus := ChoiceFocus {
-        count: root.options.length;
-        current: root.current;
-        chosen(index) => { root.chosen(index); }
-    }
 }
 
 component Field inherits Rectangle {
@@ -288,22 +247,54 @@ component Field inherits Rectangle {
     }
 }
 
-component Dropdown inherits Rectangle {
+// The chosen one of some choices, and a button that lists them all.
+component Combobox inherits Rectangle {
     in property <string> text;
-    in property <[string]> options;
-    in property <int> current;
-    callback chosen(int);
+    callback opened();
+    property <bool> is-open;
 
     height: 26px;
-    width: 160px;
+    width: min(content.preferred-width, 220px);
     border-radius: LumosTheme.radius;
-    background: LumosTheme.raised;
+    property <bool> is-lit: touch.has-hover || focus.has-focus || root.is-open;
+    background: root.is-lit ? LumosTheme.raised : transparent;
+    animate background { duration: root.is-lit ? 0ms : LumosTheme.quick; }
 
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 11px;
+    function report-place() {
+        Choosing.button = {
+            x: self.absolute-position.x,
+            y: self.absolute-position.y,
+            width: self.width,
+            height: self.height,
+        };
+    }
+    function open() {
+        focus.focus();
+        root.is-open = true;
+        root.report-place();
+        root.opened();
+    }
+
+    // The list follows when the window changes its size.
+    property <Point> position: self.absolute-position;
+    changed position => {
+        if (root.is-open) {
+            root.report-place();
+        }
+    }
+    property <int> closed: Choosing.closed;
+    changed closed => {
+        if (root.is-open) {
+            root.is-open = false;
+            focus.focus();
+        }
+    }
+
+    content := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
         Text {
-            horizontal-stretch: 1;
             text: root.text;
             font-size: LumosTheme.small;
             font-weight: 500;
@@ -317,46 +308,11 @@ component Dropdown inherits Rectangle {
         }
     }
 
-    border-width: focus.has-focus ? 1px : 0px;
-    border-color: LumosTheme.text;
-
-    touch := TouchArea { clicked => { popup.show(); } }
-    focus := ChoiceFocus {
-        count: root.options.length;
-        current: root.current;
-        chosen(index) => { root.chosen(index); }
-    }
-
-    popup := PopupWindow {
-        x: 0px;
-        y: root.height + 4px;
-        width: root.width;
-        height: root.options.length * 26px + 8px;
-
-        Rectangle {
-            background: LumosTheme.menu;
-            border-radius: LumosTheme.radius;
-            border-width: 1px;
-            border-color: LumosTheme.line;
-
-            VerticalLayout {
-                padding: 4px;
-                for option[index] in root.options: Rectangle {
-                    height: 26px;
-                    border-radius: max(LumosTheme.radius - 1px, 0px);
-                    background: option-touch.has-hover ? LumosTheme.selection : transparent;
-                    animate background { duration: option-touch.has-hover ? 0ms : LumosTheme.quick; }
-                    Text {
-                        x: 9px;
-                        text: option;
-                        font-size: LumosTheme.small;
-                        color: LumosTheme.text;
-                    }
-                    if index == root.current: CheckIcon { x: parent.width - self.width - 9px; }
-                    option-touch := TouchArea { clicked => { root.chosen(index); } }
-                }
-            }
-        }
+    Touched { border-radius: root.border-radius; pressed: touch.pressed; }
+    touch := TouchArea { clicked => { root.open(); } }
+    focus := KeyFocus {
+        opens-downward: true;
+        clicked => { root.open(); }
     }
 }
 
@@ -563,6 +519,7 @@ component RowView inherits VerticalLayout {
     in property <SettingRow> data;
     callback toggled();
     callback chosen(int);
+    callback choices-clicked();
     callback committed(string);
     callback entry-added(string);
     callback entry-removed(int);
@@ -703,17 +660,9 @@ component RowView inherits VerticalLayout {
                             committed(text) => { root.committed(text); }
                         }
 
-                        if root.data.kind == SettingKind.choice && !root.data.is-fixed && root.data.options.length <= 3: Segments {
-                            options: root.data.options;
-                            current: root.data.option;
-                            chosen(index) => { root.chosen(index); }
-                        }
-
-                        if root.data.kind == SettingKind.choice && !root.data.is-fixed && root.data.options.length > 3: Dropdown {
+                        if root.data.kind == SettingKind.choice && !root.data.is-fixed: Combobox {
                             text: root.data.value;
-                            options: root.data.options;
-                            current: root.data.option;
-                            chosen(index) => { root.chosen(index); }
+                            opened => { root.choices-clicked(); }
                         }
 
                         if root.data.kind == SettingKind.text: Field {
@@ -818,10 +767,13 @@ export component SettingsWindow inherits Window {
     // The list shows the settings of one plugin.
     in property <string> filter-name;
     in property <Action> filter;
-    in-out property <bool> are-filters-open;
-    in property <[Action]> filters;
-    in-out property <int> filter-selected;
-    in-out property <string> filter-search;
+    // The one menu, with the filters or with the choices of a combobox.
+    in-out property <bool> is-menu-open;
+    in property <bool> is-choosing;
+    in property <[Action]> menu-all;
+    in property <[Action]> menu-actions;
+    in-out property <int> menu-selected;
+    in-out property <string> menu-search;
 
     // The chosen setting.
     in property <string> pane-title;
@@ -842,8 +794,9 @@ export component SettingsWindow inherits Window {
     callback reset();
     callback reset-confirmed();
     callback filters-clicked();
-    callback filter-search-changed(string);
-    callback filter-chosen(string);
+    callback choices-clicked(int);
+    callback menu-search-changed(string);
+    callback menu-chosen(string);
     callback filter-left();
     callback switched();
     callback toggled(int);
@@ -878,10 +831,14 @@ export component SettingsWindow inherits Window {
     out property <length> title-height: 30px;
     out property <length> title-buttons-width: 120px;
 
-    changed are-filters-open => {
-        Results.interactive = !root.are-filters-open;
-        if (!root.are-filters-open) {
+    changed is-menu-open => { Results.interactive = !root.is-menu-open; }
+
+    public function close-menu() {
+        if (root.is-menu-open) {
+            root.is-menu-open = false;
             search.focus-search();
+            // A combobox takes the focus back after this.
+            Choosing.closed += 1;
         }
     }
 
@@ -921,7 +878,7 @@ export component SettingsWindow inherits Window {
     // Slint drops the focus of a control that is out of view together with the
     // next key, so Escape would do nothing. While Tab scrolls to a control, it
     // is out of view for a moment as well.
-    property <bool> is-focus-out-of-view: root.is-pane-focused && !root.are-filters-open
+    property <bool> is-focus-out-of-view: root.is-pane-focused && !root.is-menu-open
         && (root.focused-top + root.focused-height + pane.viewport-y <= 0px || root.focused-top + pane.viewport-y >= pane.height);
     Timer {
         interval: 1ms;
@@ -1006,11 +963,11 @@ export component SettingsWindow inherits Window {
             search := SearchBar {
                 text <=> root.search-text;
                 placeholder: root.filter-name == "" ? "Search settings" : root.filter-name + "...";
-                enabled: !root.are-filters-open;
+                enabled: !root.is-menu-open;
                 has-back: root.filter-name != "";
                 has-filters: true;
                 filter: root.filter;
-                are-filters-open: root.are-filters-open;
+                are-filters-open: root.is-menu-open && !root.is-choosing;
                 leaves-with-tab: true;
                 edited(text) => {
                     root.expects-escape = false;
@@ -1127,6 +1084,7 @@ export component SettingsWindow inherits Window {
                                     data: row;
                                     toggled => { root.toggled(index); }
                                     chosen(option) => { root.chosen(index, option); }
+                                    choices-clicked => { root.choices-clicked(index); }
                                     committed(text) => { root.committed(index, text); }
                                     entry-added(text) => { root.entry-added(index, text); }
                                     entry-removed(entry) => { root.entry-removed(index, entry); }
@@ -1173,7 +1131,7 @@ export component SettingsWindow inherits Window {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if !search.is-focused && !root.are-filters-open: Hint {
+                    if !search.is-focused && !root.is-menu-open: Hint {
                         text: "Back to List";
                         keys: ["Esc"];
                         clicked => { search.focus-search(); }
@@ -1202,26 +1160,44 @@ export component SettingsWindow inherits Window {
             }
         }
 
-        if root.are-filters-open: TouchArea {
-            clicked => { root.are-filters-open = false; }
+        if root.is-menu-open: TouchArea {
+            clicked => { root.close-menu(); }
             scroll-event(event) => { accept }
         }
 
-        filters-stay := Lingering { is-wanted: root.are-filters-open; time: LumosTheme.calm * 0.6; }
-        if filters-stay.is-there: Popover {
-            is-leaving: filters-stay.is-leaving;
-            x: parent.width - self.width - 8px;
-            y: (root.has-title-bar ? root.title-height : 0px) + 44px - self.lift;
-            width: 240px;
+        // Only measures the names, which decide how wide their list is.
+        names := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            visible: false;
+            for entry in root.is-choosing ? root.menu-all : []: Text { text: entry.title; }
+        }
+
+        menu-stays := Lingering { is-wanted: root.is-menu-open; time: LumosTheme.calm * 0.6; }
+        if menu-stays.is-there: Popover {
+            property <ListPlace> place: Choosing.place(Choosing.button, root.width, root.height, names.preferred-width, self.full-height, Skin.menu-row-height > 0px ? Skin.menu-width : 0px);
+            is-leaving: menu-stays.is-leaving;
+            is-open: root.is-menu-open;
+            is-at-bottom: root.is-choosing && self.place.opens-upward;
+            is-from-top: !self.is-at-bottom;
+            x: root.is-choosing ? self.place.x : parent.width - self.width - 8px;
+            y: !root.is-choosing ? (root.has-title-bar ? root.title-height : 0px) + 44px - self.lift
+                : self.is-at-bottom ? self.place.edge - self.height + self.lift
+                : self.place.edge - self.lift;
+            width: root.is-choosing ? self.place.width : Skin.menu-row-height > 0px ? Skin.menu-width : 240px;
+            room: root.is-choosing ? self.place.room : 1000px;
+            count: root.menu-all.length;
             placeholder: "Search...";
             nothing: "Nothing with this name";
-            key: "p";
-            actions: root.filters;
-            selected <=> root.filter-selected;
-            search <=> root.filter-search;
-            closed => { root.are-filters-open = false; }
-            search-changed(text) => { root.filter-search-changed(text); }
-            chosen(id) => { root.filter-chosen(id); }
+            key: root.is-choosing ? "" : "p";
+            actions: root.menu-actions;
+            selected <=> root.menu-selected;
+            search <=> root.menu-search;
+            closed => { root.close-menu(); }
+            search-changed(text) => { root.menu-search-changed(text); }
+            chosen(id) => { root.menu-chosen(id); }
         }
     }
 }

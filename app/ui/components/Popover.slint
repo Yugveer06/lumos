@@ -17,6 +17,8 @@ export component Popover inherits MenuSurface {
     in property <bool> has-symbols;
     // How high it can be.
     in property <length> room: 1000px;
+    // How many actions there are before a search narrows them.
+    in property <int> count;
     in-out property <int> selected;
     in-out property <string> search;
 
@@ -35,7 +37,10 @@ export component Popover inherits MenuSurface {
 
     property <length> content: root.actions.length == 0 ? root.row-height : root.actions.length * root.row-height + root.actions[root.actions.length - 1].room-above;
     property <length> around: root.head + 2 * root.gap + (root.is-own ? 0px : 1px);
-    height: max(root.is-own ? Skin.menu-least-height : 0px, min(min(root.content, 9.5 * root.row-height) + root.around, max(root.room, 3 * root.row-height + root.around)));
+    property <length> least: root.is-own ? Skin.menu-least-height : 0px;
+    // With all of them, however much room there is.
+    out property <length> full-height: max(root.least, min(max(1, root.count) * root.row-height, 9.5 * root.row-height) + root.around);
+    height: max(root.least, min(min(root.content, 9.5 * root.row-height) + root.around, max(root.room, 3 * root.row-height + root.around)));
     pure function top-of(index: int) -> length {
         return index < 0 || index >= root.actions.length ? 0px : index * root.row-height + root.actions[index].room-above;
     }
@@ -44,6 +49,9 @@ export component Popover inherits MenuSurface {
         let target = root.selected + delta;
         root.selected = target < 0 ? last : target > last ? 0 : target;
         pane.go(root.top-of(root.selected) / 1px);
+        root.show-selected();
+    }
+    function show-selected() {
         // With the name above the first one, or whatever is left below the last.
         let top = root.selected == 0 ? 0px : root.top-of(root.selected);
         let bottom = root.top-of(root.selected) + root.row-height;
@@ -99,6 +107,9 @@ export component Popover inherits MenuSurface {
             } else if (event.text == Key.DownArrow) {
                 root.move(1);
                 return accept;
+            } else if (event.text == Key.Tab || event.text == Key.Backtab) {
+                // The focus would go to what the menu covers.
+                return accept;
             } else if (event.text == Key.Escape || (event.modifiers.control && event.text == root.key)) {
                 root.closed();
                 return accept;
@@ -129,8 +140,21 @@ export component Popover inherits MenuSurface {
     }
 
     pane := Spring { }
-    init => { pane.jump(root.top-of(root.selected) / 1px); }
-    changed actions => { pane.jump(root.top-of(root.selected) / 1px); }
+    init => {
+        pane.jump(root.top-of(root.selected) / 1px);
+        root.show-selected();
+    }
+    changed actions => {
+        pane.jump(root.top-of(root.selected) / 1px);
+        root.show-selected();
+    }
+    // Opened again while it was leaving, it is the same menu, without the focus.
+    in property <bool> is-open: true;
+    changed is-open => {
+        if (root.is-open) {
+            input.focus();
+        }
+    }
     function point-at(index: int) {
         root.selected = index;
         pane.jump(root.top-of(index) / 1px);

@@ -246,6 +246,7 @@ pub fn refresh(
 
 pub fn apply_to_settings(window: &SettingsWindow, look: &Look, platform: &dyn PlatformServices) {
     set_tokens(&window.global::<LumosTheme>(), look);
+    skin::apply_to_settings_menu(&window.global(), look, &folder());
     if let Ok(handle) = window.window().window_handle().window_handle() {
         platform.style_window(handle.as_raw(), Corners::Round, look.is_dark);
     }
