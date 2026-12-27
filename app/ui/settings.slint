@@ -889,10 +889,19 @@ export component SettingsWindow inherits Window {
     changed selected => {
         // What is being typed into the pane is stored when it loses the focus.
         search.focus-search();
+        root.expects-escape = false;
         root.selection-changed();
     }
 
     property <int> focus-changes: FocusKeeper.changes;
+    // Stays so while another program is in front, when nothing has the focus.
+    property <bool> is-pane-focused;
+    property <bool> is-search-focused: search.is-focused;
+    changed is-search-focused => {
+        if (self.is-search-focused) {
+            root.is-pane-focused = false;
+        }
+    }
     // Place of the focused control in the pane.
     property <length> focused-top;
     property <length> focused-height;
@@ -900,6 +909,7 @@ export component SettingsWindow inherits Window {
         let top = FocusKeeper.top - pane.absolute-position.y;
         root.focused-top = top - pane.viewport-y;
         root.focused-height = FocusKeeper.height;
+        root.is-pane-focused = true;
         root.expects-escape = false;
         if (top < 12px) {
             pane.viewport-y = min(0px, pane.viewport-y + 12px - top);
@@ -911,12 +921,13 @@ export component SettingsWindow inherits Window {
     // Slint drops the focus of a control that is out of view together with the
     // next key, so Escape would do nothing. While Tab scrolls to a control, it
     // is out of view for a moment as well.
-    property <bool> is-focus-out-of-view: !search.is-focused && !root.are-filters-open
+    property <bool> is-focus-out-of-view: root.is-pane-focused && !root.are-filters-open
         && (root.focused-top + root.focused-height + pane.viewport-y <= 0px || root.focused-top + pane.viewport-y >= pane.height);
     Timer {
-        interval: 50ms;
+        interval: 1ms;
         running: root.is-focus-out-of-view;
         triggered => {
+            root.is-pane-focused = false;
             search.focus-search();
             root.expects-escape = true;
         }
@@ -1010,10 +1021,7 @@ export component SettingsWindow inherits Window {
                         root.accepted();
                     }
                 }
-                moved(delta, wraps) => {
-                    root.expects-escape = false;
-                    Results.move(delta, wraps);
-                }
+                moved(delta, wraps) => { Results.move(delta, wraps); }
                 escaped => {
                     if (root.expects-escape) {
                         root.expects-escape = false;
