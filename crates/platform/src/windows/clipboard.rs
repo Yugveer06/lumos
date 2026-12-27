@@ -234,11 +234,14 @@ pub fn watch(
                     DispatchMessageW(&raw const message);
                     continue;
                 }
+                // What was copied during a pause must not count when it ends now.
+                let was_wanted = is_wanted();
                 std::thread::sleep(SETTLE_TIME);
                 let current = GetClipboardSequenceNumber();
                 if current != seen {
                     seen = current;
-                    if is_wanted()
+                    if was_wanted
+                        && is_wanted()
                         && let Some(capture) = capture()
                     {
                         on_change(capture);

@@ -127,6 +127,9 @@ impl CommandProvider for ClipboardPlugin {
         if command_id.strip_prefix(ID) != Some("/pause") {
             return Err(ApiError::ItemNotFound(command_id.to_string()));
         }
+        if !self.settings.is_command_enabled(HISTORY) {
+            return Ok(said("Clipboard History is turned off in Settings", true));
+        }
         let records = !self.settings.boolean(IS_RECORDING);
         self.settings.set(IS_RECORDING, records.into());
         let text = if records {
@@ -134,10 +137,7 @@ impl CommandProvider for ClipboardPlugin {
         } else {
             "Clipboard recording is paused"
         };
-        Ok(AfterAction::Say(Outcome {
-            text: text.to_string(),
-            ..Outcome::default()
-        }))
+        Ok(said(text, false))
     }
 
     fn page_filters(&self, _command_id: &str) -> Vec<PageFilter> {
@@ -257,6 +257,14 @@ impl CommandProvider for ClipboardPlugin {
             _ => Err(ApiError::ItemNotFound(action_id.to_string())),
         }
     }
+}
+
+fn said(text: &str, is_failure: bool) -> AfterAction {
+    AfterAction::Say(Outcome {
+        text: text.to_string(),
+        is_failure,
+        next: None,
+    })
 }
 
 fn icon(kind: Kind) -> &'static str {
@@ -567,7 +575,7 @@ mod tests {
     fn a_pause_is_shown_on_the_page_and_ends_there() {
         let page = page(&samples());
         let toggle = || page.plugin.run("lumos.clipboard/pause").unwrap();
-        toggle();
+        assert_eq!(toggle(), said("Clipboard recording is paused", false));
         assert!(!page.plugin.settings.boolean(IS_RECORDING));
         assert_eq!(page.titles(0)[0], "Recording is paused");
         assert_eq!(page.titles(0).len(), samples().len() + 1);
@@ -581,6 +589,16 @@ mod tests {
         toggle();
         assert!(page.plugin.settings.boolean(IS_RECORDING));
         assert!(page.plugin.run("lumos.clipboard/other").is_err());
+
+        page.plugin.settings.set_command_enabled(HISTORY, false);
+        assert!(matches!(
+            toggle(),
+            AfterAction::Say(Outcome {
+                is_failure: true,
+                ..
+            })
+        ));
+        assert!(page.plugin.settings.boolean(IS_RECORDING));
     }
 
     #[test]
