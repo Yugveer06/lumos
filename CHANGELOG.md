@@ -4,8 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## 0.8.1 - 2026-12-27
 
-- Improved web searches: DuckDuckGo, Google and Bing are quicklinks now, which you can change, delete and add to ([#45](https://github.com/Yugveer06/lumos/pull/45))
 - Added a Turn On button for fallback commands that are turned off ([#45](https://github.com/Yugveer06/lumos/pull/45))
+- Improved web searches: DuckDuckGo, Google and Bing are quicklinks now, which you can change, delete and add to ([#45](https://github.com/Yugveer06/lumos/pull/45))
 - Fixed fallback commands that could not be used after Web Searches was turned off ([#45](https://github.com/Yugveer06/lumos/pull/45))
 
 ## 0.8.0 - 2026-12-27
