@@ -1128,11 +1128,14 @@ impl State {
         )
         .value("Open Folder");
         own.view.error = problems.join("\n").into();
+        let missing = theme::missing(settings, &themes);
         vec![
             cards(
                 Target::Themes,
                 "Theme",
-                "How Lumos looks, and how it is arranged",
+                missing
+                    .as_deref()
+                    .unwrap_or("How Lumos looks, and how it is arranged"),
                 theme_cards.collect(),
             ),
             mode_row(&look.theme, settings),
