@@ -399,6 +399,8 @@ pub fn update_in_place(window: &LauncherWindow, core: &Core, is_new: bool) {
     let last = items.row_count() as i32 - 1;
     let same = items.iter().position(|item| Some(&item.id) == id.as_ref());
     results.set_selected(same.map_or(selected.min(last).max(0), |row| row as i32));
+    // Slint reports no change if it is the same row number as before.
+    refresh_selected(window, core);
 }
 
 /// Changes only what is different, if the results are still the same ones. A
