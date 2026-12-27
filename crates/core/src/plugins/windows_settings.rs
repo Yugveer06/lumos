@@ -180,7 +180,7 @@ impl CommandProvider for WindowsSettingsPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemorySettings, MockWindowsSettings};
+    use crate::test_support::{MemorySettings, MockWindowsSettings, results};
     use crate::tests::services;
     use crate::{CoreError, HostServices, LauncherCore, MAX_SETTINGS_AMONG_ALL, Scope};
     use api::{AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget};
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn names_stand_above_search_words_and_files() {
         let (core, ..) = core_of(usual());
-        let found = core.query("animation", 50);
+        let found = results(&core, "animation", 50);
         let expected = [
             "Animation effects",
             "Turn off unnecessary animations",
@@ -329,13 +329,13 @@ mod tests {
     #[test]
     fn apps_and_commands_keep_their_places() {
         let (core, ..) = core_of(usual());
-        let found = core.query("mouse", 50);
+        let found = results(&core, "mouse", 50);
         assert_eq!(
             titles(&found),
             ["Mouse Without Borders", "Mouse", "mouse.txt"]
         );
         // Found by its other name, "Sound Off".
-        let found = core.query("sound", 50);
+        let found = results(&core, "sound", 50);
         assert_eq!(
             titles(&found)[..3],
             ["Toggle Mute", "Sound", "my sound.wav"]
@@ -346,11 +346,11 @@ mod tests {
     fn only_a_few_stand_among_all_results() {
         let many = (10..30).map(|number| setting(&format!("animation {number}"), ""));
         let (core, ..) = core_of(many.collect());
-        let found = core.query("animation", 50);
+        let found = results(&core, "animation", 50);
         assert_eq!(found.len(), MAX_SETTINGS_AMONG_ALL + 1);
         assert_eq!(found[MAX_SETTINGS_AMONG_ALL].title, "animation.gif");
         assert_eq!(core.query_in(Scope::Settings, "animation", 50).len(), 20);
-        assert_eq!(core.query("animation", 3).len(), 3);
+        assert_eq!(results(&core, "animation", 3).len(), 3);
     }
 
     #[test]
@@ -389,14 +389,14 @@ mod tests {
         let (core, _, stored) = core_of(usual());
         core.settings_of(&manifest()).set_enabled(false);
         assert!(!stored.is_empty());
-        assert_eq!(titles(&core.query("animation", 50)), ["animation.gif"]);
+        assert_eq!(titles(&results(&core, "animation", 50)), ["animation.gif"]);
         assert!(core.query_in(Scope::Settings, "", 50).is_empty());
     }
 
     #[test]
     fn an_opened_one_is_recent() {
         let (core, runtime, _) = core_of(usual());
-        let id = core.query("animation", 50)[0].id.clone();
+        let id = results(&core, "animation", 50)[0].id.clone();
         core.run_item(&id).unwrap();
         let opened = SettingTarget::Settings("Animation effects".to_string());
         assert_eq!(*runtime.opened.borrow(), [opened]);

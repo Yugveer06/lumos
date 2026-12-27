@@ -1,7 +1,7 @@
 [plugin]
 id = "lumos.web-searches"
 name = "Web Searches"
-description = "Fallback web search commands"
+description = "Search with Google, Bing or DuckDuckGo"
 author = "lumos"
 version = "1.0.0"
 icon = "web"
@@ -23,14 +23,3 @@ id = "duckduckgo"
 title = "DuckDuckGo"
 description = "Search with DuckDuckGo"
 mode = "NoView"
-
-[[settings.fields]]
-key = "default_fallback"
-type = "Select"
-label = "Default Fallback"
-default = "google"
-options = [
-  { value = "google", label = "Google" },
-  { value = "bing", label = "Bing" },
-  { value = "duckduckgo", label = "DuckDuckGo" },
-]

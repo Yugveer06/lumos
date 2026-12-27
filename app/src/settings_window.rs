@@ -32,6 +32,7 @@ use std::time::Duration;
 
 const GENERAL: &str = "general";
 const SPACE_KEYS: &str = "space-keys";
+const FALLBACKS: &str = "fallbacks";
 /// Page of the settings of Lumos itself.
 const LUMOS: &str = "lumos";
 const TRAY_ICON: &str = "tray_icon";
@@ -90,6 +91,9 @@ enum Target {
     OpenThemesFolder,
     UseSpaceKeys,
     SpaceKey(String),
+    Fallbacks,
+    AddFallback,
+    Fallback(String),
 }
 
 /// What a line of the list opens.
@@ -436,6 +440,12 @@ fn connect_rows(window: &SettingsWindow) {
     window.on_entry_removed(|row, entry| {
         with_state(|state| state.remove_entry(index(row), index(entry)));
     });
+    window.on_row_moved(|row, is_up| {
+        with_state(|state| state.move_row(index(row), is_up));
+    });
+    window.on_row_removed(|row| {
+        with_state(|state| state.remove_row(index(row)));
+    });
     window.on_folder_requested(|row| {
         with_state(|state| state.pick_folder(index(row)));
     });
@@ -507,10 +517,8 @@ impl State {
             let place = match row.target {
                 // Comes with the themes.
                 Target::OpenThemesFolder => continue,
-                Target::UseSpaceKeys => Place {
-                    page: SPACE_KEYS.to_string(),
-                    only: None,
-                },
+                Target::UseSpaceKeys => own_page(SPACE_KEYS),
+                Target::Fallbacks => own_page(FALLBACKS),
                 _ => place,
             };
             let icon = own_icon(&row.target);
@@ -669,7 +677,7 @@ impl State {
         ];
         let plugins = self.items.iter();
         let plugins =
-            plugins.filter(|item| item.place.only.is_none() && item.place.page != SPACE_KEYS);
+            plugins.filter(|item| item.place.only.is_none() && !is_own_page(&item.place.page));
         pages.extend(plugins.map(|item| page(&item.place.page, &item.title, &item.icon)));
         pages
     }
@@ -727,10 +735,13 @@ impl State {
     }
 
     fn open_choices(&mut self, row: usize) {
-        if let Some(shown) = self.rows.row_data(row) {
-            let choices = choices(shown.options.iter(), index(shown.option));
-            self.open_menu(choices, Some(self.target(row)));
-        }
+        let target = self.target(row);
+        let choices = match self.rows.row_data(row) {
+            _ if target == Target::AddFallback => self.fallback_choices(),
+            Some(shown) => choices(shown.options.iter(), index(shown.option)),
+            None => return,
+        };
+        self.open_menu(choices, Some(target));
     }
 
     fn open_menu(&mut self, entries: Vec<Action>, choosing: Option<Target>) {
@@ -762,6 +773,10 @@ impl State {
             self.set_filter((!id.is_empty()).then(|| id.to_string()));
             return;
         };
+        if target == Target::AddFallback {
+            self.host.core.borrow().add_fallback(id);
+            return self.refresh();
+        }
         // The rows can have changed while the list was open.
         let row = self.targets.iter().position(|shown| *shown == target);
         if let (Some(row), Ok(option)) = (row, id.parse()) {
@@ -771,7 +786,7 @@ impl State {
 
     /// What Enter does with the chosen setting.
     fn enter_title(&self) -> &'static str {
-        let is_plugin = self.place.only.is_none() && self.place.page != SPACE_KEYS;
+        let is_plugin = self.place.only.is_none() && !is_own_page(&self.place.page);
         if is_plugin && self.filter.is_none() {
             return "Show Settings";
         }
@@ -929,6 +944,7 @@ impl State {
                 });
                 rows
             }
+            (None, None) if self.place.page == FALLBACKS => self.fallback_rows(),
             (None, None) => self.space_key_rows(),
         }
     }
@@ -936,8 +952,9 @@ impl State {
     fn own_rows(&self) -> Vec<Row> {
         let mut rows = self.general_rows();
         rows.extend(self.appearance_rows());
-        let uses_space_keys = self.host.core.borrow().uses_space_keys();
-        rows.push(space_keys_row(uses_space_keys));
+        let core = self.host.core.borrow();
+        rows.push(space_keys_row(core.uses_space_keys()));
+        rows.push(fallbacks_row(core.fallbacks().len()));
         rows.extend(self.about_rows());
         rows
     }
@@ -1022,17 +1039,17 @@ impl State {
         let (targets, views): (Vec<Target>, Vec<SettingRow>) =
             rows.into_iter().map(|row| (row.target, row.view)).unzip();
         self.targets = targets;
-        if views.len() != self.rows.row_count() {
-            self.rows.set_vec(views);
-            self.show_hints();
-            return;
+        for position in (views.len()..self.rows.row_count()).rev() {
+            self.rows.remove(position);
         }
         for (position, mut view) in views.into_iter().enumerate() {
-            if let Some(shown) = self.rows.row_data(position) {
-                keep_cards(&shown, &mut view);
-                keep_texts(&shown.options, &mut view.options);
-                keep_texts(&shown.entries, &mut view.entries);
-            }
+            let Some(shown) = self.rows.row_data(position) else {
+                self.rows.push(view);
+                continue;
+            };
+            keep_cards(&shown, &mut view);
+            keep_texts(&shown.options, &mut view.options);
+            keep_texts(&shown.entries, &mut view.entries);
             if self.rows.row_data(position).as_ref() != Some(&view) {
                 self.rows.set_row_data(position, view);
             }
@@ -1147,6 +1164,65 @@ impl State {
             row
         }));
         rows
+    }
+
+    fn fallback_rows(&self) -> Vec<Row> {
+        let core = self.host.core.borrow();
+        let mut rows = vec![
+            Row::new(
+                Target::AddFallback,
+                SettingKind::Choice,
+                "Add a Command",
+                "Those that use what you typed are at the top",
+            )
+            .value("Choose"),
+        ];
+        let fallbacks = core.fallbacks();
+        if !fallbacks.is_empty() {
+            rows.push(Row::heading("In This Order"));
+        }
+        rows.extend(fallbacks.into_iter().map(|fallback| {
+            let command = fallback.command;
+            let owner = core.owner_of(&command.id);
+            let owner = owner.map_or("", |plugin| &plugin.name);
+            let description = if fallback.is_on {
+                owner.to_string()
+            } else {
+                format!("{owner}, turned off")
+            };
+            let mut row = Row::new(
+                Target::Fallback(command.id),
+                SettingKind::Movable,
+                &command.title,
+                &description,
+            );
+            row.view.icon_name = command.icon.unwrap_or_default().into();
+            row
+        }));
+        rows
+    }
+
+    fn fallback_choices(&self) -> Vec<Action> {
+        let possible = self.host.core.borrow().possible_fallbacks().into_iter();
+        let entries = possible.map(|command| Action {
+            icon_name: command.icon.unwrap_or_default().into(),
+            ..shown_action(&action(&command.id, &command.title, ""))
+        });
+        entries.collect()
+    }
+
+    fn move_row(&mut self, row: usize, is_up: bool) {
+        if let Target::Fallback(id) = self.target(row) {
+            self.host.core.borrow().move_fallback(&id, is_up);
+            self.refresh();
+        }
+    }
+
+    fn remove_row(&mut self, row: usize) {
+        if let Target::Fallback(id) = self.target(row) {
+            self.host.core.borrow().remove_fallback(&id);
+            self.refresh();
+        }
     }
 
     fn look(&self) -> theme::Look {
@@ -1756,6 +1832,27 @@ fn space_keys_row(is_on: bool) -> Row {
     .checked(is_on)
 }
 
+fn fallbacks_row(count: usize) -> Row {
+    Row::new(
+        Target::Fallbacks,
+        SettingKind::Info,
+        "Fallback Commands",
+        "What you can do with the words you typed, below all results",
+    )
+    .value(count.to_string())
+}
+
+fn own_page(page: &str) -> Place {
+    Place {
+        page: page.to_string(),
+        only: None,
+    }
+}
+
+fn is_own_page(page: &str) -> bool {
+    [SPACE_KEYS, FALLBACKS].contains(&page)
+}
+
 fn item(place: Place, icon: &str, view: &SettingRow, owner: &str, is_builtin: bool) -> Item {
     Item {
         place,
@@ -1775,7 +1872,9 @@ fn value_of(view: &SettingRow) -> String {
         SettingKind::Command if view.checked && !view.value.is_empty() => view.value.to_string(),
         SettingKind::Command if view.checked && !view.alias.is_empty() => view.alias.to_string(),
         SettingKind::Toggle | SettingKind::Command => on_or_off(view.checked),
-        SettingKind::Choice | SettingKind::Hotkey | SettingKind::Text => or_none(&view.value),
+        SettingKind::Choice | SettingKind::Hotkey | SettingKind::Text | SettingKind::Info => {
+            or_none(&view.value)
+        }
         SettingKind::Cards => {
             let mut cards = view.cards.iter();
             let chosen = cards.find(|card| card.is_chosen);
@@ -1859,6 +1958,7 @@ fn own_icon(target: &Target) -> &'static str {
         Target::Motion => "video",
         Target::Progress => "clock",
         Target::UseSpaceKeys => "zap",
+        Target::Fallbacks => "arrow-down",
         Target::CheckForUpdates => "download",
         Target::OpenDataFolder => "folder",
         _ => "settings",
@@ -1911,7 +2011,7 @@ fn list_place(
 }
 
 fn belongs_to(item: &Item, page: &str) -> bool {
-    item.place.page == page || (page == LUMOS && item.place.page == SPACE_KEYS)
+    item.place.page == page || (page == LUMOS && is_own_page(&item.place.page))
 }
 
 /// A name can be found by any part of it, everything else only by the start of

@@ -2,13 +2,13 @@
 import { Touched, Lingering, Place } from "components/Paint.slint";
 import { ScrollView, Palette } from "std-widgets.slint";
 import { LumosTheme } from "tokens.slint";
-import { KindIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
+import { KindIcon, ArrowDownIcon, ArrowUpIcon, CloseIcon, ChevronDownIcon, CheckIcon, MinimizeIcon, MaximizeIcon } from "components/Icons.slint";
 import { Selectable, LineInput, KeyFocus, FocusKeeper, Entrance, Line, Heading, Keys, Hint } from "components/Controls.slint";
 import { Results, ResultList, Action } from "components/Results.slint";
 import { SearchBar } from "components/Input.slint";
 import { Popover } from "components/Popover.slint";
 
-export enum SettingKind { heading, letter, toggle, choice, text, list, hotkey, command, info, button, cards }
+export enum SettingKind { heading, letter, toggle, choice, text, list, hotkey, command, info, button, cards, movable }
 
 // Something in a miniature, in the pixels of the real window.
 export struct CardShape {
@@ -476,6 +476,85 @@ component CardView inherits Selectable {
     focus := KeyFocus { clicked => { root.clicked(); } }
 }
 
+component SmallButton inherits Rectangle {
+    in property <bool> takes-delete: false;
+    out property <bool> is-lit: touch.has-hover || focus.has-focus;
+    callback clicked();
+    callback key-clicked();
+
+    width: 22px;
+    height: 22px;
+    border-radius: LumosTheme.radius;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: LumosTheme.text;
+    background: touch.has-hover ? LumosTheme.raised : transparent;
+
+    public function take-focus() { focus.focus(); }
+
+    @children
+    Touched { border-radius: root.border-radius; pressed: touch.pressed; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    focus := KeyFocus {
+        takes-delete: root.takes-delete;
+        clicked => { root.key-clicked(); }
+    }
+}
+
+// The row that was moved by a key, whose button gets the focus again.
+global Moved {
+    in-out property <int> position;
+    in-out property <bool> is-up;
+    in-out property <int> times;
+}
+
+component PlaceButtons inherits HorizontalLayout {
+    in property <int> position;
+    in property <bool> is-first;
+    in property <bool> is-last;
+    callback moved(bool);
+    callback removed();
+    spacing: 2px;
+
+    function move-by-key(is-up: bool) {
+        if (!(is-up ? root.is-first : root.is-last)) {
+            root.moved(is-up);
+            Moved.position = root.position + (is-up ? -1 : 1);
+            Moved.is-up = is-up;
+            Moved.times += 1;
+        }
+    }
+
+    property <int> times: Moved.times;
+    changed times => {
+        if (Moved.position == root.position) {
+            if (Moved.is-up) {
+                up.take-focus();
+            } else {
+                down.take-focus();
+            }
+        }
+    }
+
+    up := SmallButton {
+        opacity: root.is-first ? 0.35 : 1;
+        clicked => { root.moved(true); }
+        key-clicked => { root.move-by-key(true); }
+        ArrowUpIcon { stroke: up.is-lit ? LumosTheme.text : LumosTheme.text-muted; }
+    }
+    down := SmallButton {
+        opacity: root.is-last ? 0.35 : 1;
+        clicked => { root.moved(false); }
+        key-clicked => { root.move-by-key(false); }
+        ArrowDownIcon { stroke: down.is-lit ? LumosTheme.text : LumosTheme.text-muted; }
+    }
+    remove := SmallButton {
+        takes-delete: true;
+        clicked => { root.removed(); }
+        key-clicked => { root.removed(); }
+        CloseIcon { stroke: remove.is-lit ? LumosTheme.text : LumosTheme.text-muted; }
+    }
+}
+
 component OptionRow inherits Rectangle {
     in property <string> text;
     in property <[string]> keys;
@@ -521,6 +600,9 @@ component OptionRow inherits Rectangle {
 
 component RowView inherits VerticalLayout {
     in property <SettingRow> data;
+    in property <int> position;
+    callback moved(bool);
+    callback removed();
     callback toggled();
     callback chosen(int);
     callback choices-clicked();
@@ -654,6 +736,23 @@ component RowView inherits VerticalLayout {
                             Toggle {
                                 checked: root.data.checked;
                                 clicked => { root.toggled(); }
+                            }
+                        }
+
+                        if root.data.kind == SettingKind.movable: VerticalLayout {
+                            alignment: center;
+                            PlaceButtons {
+                                position: root.position;
+                                is-first: root.data.is-first;
+                                is-last: root.data.is-last;
+                                moved(is-up) => { root.moved(is-up); }
+                                removed => {
+                                    if (root.data.is-last) {
+                                        // No other row takes this place, and the focus.
+                                        root.finished();
+                                    }
+                                    root.removed();
+                                }
                             }
                         }
 
@@ -809,6 +908,8 @@ export component SettingsWindow inherits Window {
     callback entry-added(int, string);
     callback entry-removed(int, int);
     callback folder-requested(int);
+    callback row-moved(int, bool);
+    callback row-removed(int);
     callback recording(int, bool);
     callback key-pressed(int, string) -> bool;
     callback hotkey-cleared(int);
@@ -1086,6 +1187,9 @@ export component SettingsWindow inherits Window {
 
                                 for row[index] in root.rows: RowView {
                                     data: row;
+                                    position: index;
+                                    moved(is-up) => { root.row-moved(index, is-up); }
+                                    removed => { root.row-removed(index); }
                                     toggled => { root.toggled(index); }
                                     chosen(option) => { root.chosen(index, option); }
                                     choices-clicked => { root.choices-clicked(index); }
