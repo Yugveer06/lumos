@@ -329,6 +329,8 @@ export component ResultList inherits Rectangle {
     in property <int> first: 0;
     in property <bool> shows-subtitle: false;
     in property <bool> has-columns: false;
+    // Room before the first row and after the last one, which scrolls away.
+    in property <length> end;
 
     property <length> skipped: root.first < Results.items.length ? Results.items[root.first].top : 0px;
 
@@ -339,14 +341,14 @@ export component ResultList inherits Rectangle {
 
     function show-selected() {
         let index = Results.selected;
-        let hidden = Results.height - root.skipped - list.visible-height;
+        let hidden = Results.height - root.skipped + 2 * root.end - list.visible-height;
         if (index <= root.first || index >= Results.items.length || hidden <= 0px) {
             list.viewport-y = 0px;
             return;
         }
         let item = Results.items[index];
         let top = item.top - root.skipped;
-        let bottom = top + (item.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.row-height;
+        let bottom = top + (item.section == "" ? 0px : LumosTheme.section-height) + LumosTheme.row-height + 2 * root.end;
         if (top < -list.viewport-y) {
             list.viewport-y = -top;
         } else if (bottom > list.visible-height - list.viewport-y) {
@@ -360,12 +362,12 @@ export component ResultList inherits Rectangle {
         height: 100%;
         enabled: Results.interactive;
         viewport-width: self.visible-width;
-        viewport-height: max(self.visible-height, Results.height - root.skipped);
+        viewport-height: max(self.visible-height, Results.height - root.skipped + 2 * root.end);
 
         // One highlight that slides from row to row.
         if root.selected >= root.first && root.selected < Results.items.length: Selectable {
             property <ResultItem> item: Results.items[root.selected];
-            y: self.item.top - root.skipped + (self.item.section == "" ? 0px : LumosTheme.section-height);
+            y: root.end + self.item.top - root.skipped + (self.item.section == "" ? 0px : LumosTheme.section-height);
             width: list.visible-width;
             height: LumosTheme.row-height;
             selected: true;
@@ -377,7 +379,7 @@ export component ResultList inherits Rectangle {
 
         for item[index] in Results.items: Rectangle {
             property <length> heading: item.section == "" ? 0px : LumosTheme.section-height;
-            property <length> from: item.top - root.skipped;
+            property <length> from: root.end + item.top - root.skipped;
             y: self.from;
             width: list.visible-width;
             height: self.heading + LumosTheme.row-height;
@@ -697,9 +699,10 @@ export component EmptyView inherits Rectangle {
 export component SideView inherits Rectangle {
     ResultList {
         x: LumosTheme.inset;
-        y: 4px;
+        y: 0px;
         width: 300px - 2 * LumosTheme.inset;
-        height: parent.height - 8px - 34px;
+        height: parent.height - 34px;
+        end: 4px;
     }
     if Results.items.length > 0: Line {
         x: 0px;

@@ -429,6 +429,7 @@ export component LauncherWindow inherits Window {
             }
             popover := Popover {
             is-leaving: menu-stays.is-leaving;
+            is-open: root.has-menu;
             property <length> below-bar: max(Skin.search.y + Skin.search.height, Skin.filter-button.y + Skin.filter-button.height) + 8px;
             // Where the button is that shows the place.
             property <Place> location: Skin.is-custom ? Skin.location : { x: 6px, y: root.height - 34px, width: 200px, height: 34px };
