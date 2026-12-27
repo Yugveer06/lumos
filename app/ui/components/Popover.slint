@@ -96,7 +96,12 @@ export component Popover inherits MenuSurface {
         color: root.is-own ? Skin.menu-search.color : LumosTheme.text;
         vertical-alignment: center;
         single-line: true;
-        init => { self.focus(); }
+        init => {
+            // It can be closed again before it is there for the first time.
+            if (root.is-open) {
+                self.focus();
+            }
+        }
         edited => { root.search-changed(self.text); }
         accepted => {
             if (root.selected < root.actions.length) {
@@ -152,7 +157,7 @@ export component Popover inherits MenuSurface {
         root.show-selected();
     }
     // Opened again while it was leaving, it is the same menu, without the focus.
-    in property <bool> is-open: true;
+    in property <bool> is-open;
     changed is-open => {
         if (root.is-open) {
             input.focus();
