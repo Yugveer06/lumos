@@ -210,6 +210,7 @@ component Field inherits Rectangle {
     in property <string> text;
     in property <string> placeholder;
     in property <bool> clears-on-commit: false;
+    in property <bool> commits-when-left: true;
     // Holds a single letter.
     in property <bool> is-letter: false;
     in property <bool> is-secret: false;
@@ -239,13 +240,18 @@ component Field inherits Rectangle {
         color: LumosTheme.text-muted;
     }
 
-    Rectangle {
+    // Tab passes by what a plain clipped Rectangle has scrolled out of view.
+    view := Flickable {
+        x: (parent.width - self.width) / 2;
         width: parent.width - (root.is-letter ? 0px : 20px);
-        clip: true;
+        height: 100%;
+        viewport-width: self.width;
+        viewport-height: self.height;
+        interactive: false;
 
         input := LineInput {
-            room: parent.width;
-            height: 100%;
+            room: view.width;
+            height: view.height;
             horizontal-alignment: root.is-letter ? center : left;
             init => { self.text = root.text; }
             font-size: root.is-letter ? LumosTheme.body : LumosTheme.small;
@@ -274,7 +280,7 @@ component Field inherits Rectangle {
             changed has-focus => {
                 if (self.has-focus) {
                     FocusKeeper.focused(root.absolute-position.y, root.height);
-                } else {
+                } else if (root.commits-when-left) {
                     root.commit();
                 }
             }
@@ -740,6 +746,7 @@ component RowView inherits VerticalLayout {
                         if root.data.kind == SettingKind.list && !root.data.picks-folders: Field {
                             width: 190px;
                             placeholder: "Type a name and press Enter";
+                            commits-when-left: false;
                             clears-on-commit: true;
                             committed(text) => { root.entry-added(text); }
                         }
@@ -886,14 +893,37 @@ export component SettingsWindow inherits Window {
     }
 
     property <int> focus-changes: FocusKeeper.changes;
+    // Place of the focused control in the pane.
+    property <length> focused-top;
+    property <length> focused-height;
     changed focus-changes => {
         let top = FocusKeeper.top - pane.absolute-position.y;
+        root.focused-top = top - pane.viewport-y;
+        root.focused-height = FocusKeeper.height;
+        root.expects-escape = false;
         if (top < 12px) {
             pane.viewport-y = min(0px, pane.viewport-y + 12px - top);
         } else if (top + FocusKeeper.height > pane.height - 12px) {
             pane.viewport-y -= top + FocusKeeper.height - pane.height + 12px;
         }
     }
+
+    // Slint drops the focus of a control that is out of view together with the
+    // next key, so Escape would do nothing. While Tab scrolls to a control, it
+    // is out of view for a moment as well.
+    property <bool> is-focus-out-of-view: !search.is-focused && !root.are-filters-open
+        && (root.focused-top + root.focused-height + pane.viewport-y <= 0px || root.focused-top + pane.viewport-y >= pane.height);
+    Timer {
+        interval: 50ms;
+        running: root.is-focus-out-of-view;
+        triggered => {
+            search.focus-search();
+            root.expects-escape = true;
+        }
+    }
+    // Who scrolled away from a control still wants Escape to lead to the list,
+    // and not to close the window.
+    property <bool> expects-escape;
 
     property <string> shown: root.pane-title + root.pane-icon;
     changed shown => {
@@ -971,15 +1001,23 @@ export component SettingsWindow inherits Window {
                 filter: root.filter;
                 are-filters-open: root.are-filters-open;
                 leaves-with-tab: true;
-                edited(text) => { root.search-changed(text); }
+                edited(text) => {
+                    root.expects-escape = false;
+                    root.search-changed(text);
+                }
                 accepted => {
                     if (Results.items.length > 0) {
                         root.accepted();
                     }
                 }
-                moved(delta, wraps) => { Results.move(delta, wraps); }
+                moved(delta, wraps) => {
+                    root.expects-escape = false;
+                    Results.move(delta, wraps);
+                }
                 escaped => {
-                    if (root.asks-before-reset) {
+                    if (root.expects-escape) {
+                        root.expects-escape = false;
+                    } else if (root.asks-before-reset) {
                         root.accepted();
                     } else if (root.filter-name != "") {
                         root.filter-left();
@@ -1097,14 +1135,14 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                         }
-                    }
 
-                    // Last, so that Tab reaches what it applies to first.
-                    if root.pane-has-switch && Results.items.length > 0: Toggle {
-                        x: parent.width - self.width - 14px;
-                        y: 14px + pane.viewport-y;
-                        checked: root.pane-is-on;
-                        clicked => { root.switched(); }
+                        // Last, so that Tab reaches what it applies to first.
+                        if root.pane-has-switch && Results.items.length > 0: Toggle {
+                            x: pane.visible-width - self.width - 14px;
+                            y: 14px;
+                            checked: root.pane-is-on;
+                            clicked => { root.switched(); }
+                        }
                     }
                 }
             }
