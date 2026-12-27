@@ -5,7 +5,7 @@ use super::icon_extractor::ComGuard;
 use crate::{Corners, PlatformError};
 use raw_window_handle::RawWindowHandle;
 use std::cell::RefCell;
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, RemoveWindowSubclass, SUBCLASSPROC, SetWindowSubclass,
 };
@@ -169,16 +169,45 @@ fn cloak_until_painted(hwnd: HWND) -> Result<(), PlatformError> {
     Ok(())
 }
 
-/// Center the window on the primary monitor's work area (upper third,
+/// Where the pointer is, and the work area of the monitor it is on.
+fn pointer_and_work_area() -> Result<(POINT, RECT), PlatformError> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pointer = POINT::default();
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Both structures are live, and the second one knows its size.
+    let is_known = unsafe {
+        GetCursorPos(&raw mut pointer);
+        let nearest = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(nearest, &raw mut monitor) != 0
+    };
+    if is_known {
+        Ok((pointer, monitor.rcWork))
+    } else {
+        Err(PlatformError::Win32Failed("GetMonitorInfoW failed".into()))
+    }
+}
+
+/// Center the window on the monitor with the pointer (upper third,
 /// so the palette floats above the taskbar like Raycast).
 pub fn center_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, HWND_TOPMOST, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos,
-        SystemParametersInfoW,
-    };
     let hwnd = hwnd_from(handle)?;
-    // SAFETY: Read current window and monitor work area bounds, position window at top-center.
+    let (_, work_area) = pointer_and_work_area()?;
+    center_in(hwnd, work_area)?;
+    // A monitor with another scale changes the size of the window that arrives.
+    center_in(hwnd, work_area)
+}
+
+fn center_in(hwnd: HWND, work_area: RECT) -> Result<(), PlatformError> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos,
+    };
+    // SAFETY: Read current window bounds, position window at top-center.
     unsafe {
         let mut win_rect: RECT = std::mem::zeroed();
         if GetWindowRect(hwnd, &raw mut win_rect) == 0 {
@@ -189,12 +218,6 @@ pub fn center_window(handle: RawWindowHandle) -> Result<(), PlatformError> {
         let win_w = win_rect.right - win_rect.left;
         let win_h = win_rect.bottom - win_rect.top;
 
-        let mut work_area: RECT = std::mem::zeroed();
-        if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work_area).cast(), 0) == 0 {
-            return Err(PlatformError::Win32Failed(
-                "SystemParametersInfoW(SPI_GETWORKAREA) failed".to_string(),
-            ));
-        }
         let x = work_area.left + (work_area.right - work_area.left - win_w) / 2;
         let y = work_area.top + (work_area.bottom - work_area.top - win_h) / 4;
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
@@ -210,7 +233,6 @@ pub fn show_message(
     (width, height): (i32, i32),
     is_aside: bool,
 ) -> Result<(), PlatformError> {
-    use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, SPI_GETWORKAREA,
         SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
@@ -255,32 +277,15 @@ pub fn show_at_pointer(
     handle: RawWindowHandle,
     (width, height): (i32, i32),
 ) -> Result<(), PlatformError> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos};
     let hwnd = hwnd_from(handle)?;
     cloak_until_painted(hwnd)?;
-    let mut pointer = POINT::default();
-    let mut monitor = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: Both structures are live, the second one knows its size, and so is
-    // the window.
-    let is_placed = unsafe {
-        GetCursorPos(&raw mut pointer);
-        let nearest = MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(nearest, &raw mut monitor) != 0 && {
-            let area = monitor.rcWork;
-            let x = pointer.x.min(area.right - width).max(area.left);
-            let y = (pointer.y - height).min(area.bottom - height).max(area.top);
-            SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW) != 0
-        }
-    };
+    let (pointer, area) = pointer_and_work_area()?;
+    let x = pointer.x.min(area.right - width).max(area.left);
+    let y = (pointer.y - height).min(area.bottom - height).max(area.top);
+    // SAFETY: Accepts any window handle.
+    let is_placed =
+        unsafe { SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_SHOWWINDOW) != 0 };
     if !is_placed {
         return Err(PlatformError::Win32Failed("SetWindowPos failed".into()));
     }
