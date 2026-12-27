@@ -51,7 +51,7 @@ const MAX_RECENT: usize = 8;
 const MAX_ADDRESSED: usize = 6;
 /// Settings of Windows among all results. There are so many that they would
 /// leave no room for files.
-const MAX_SETTINGS_AMONG_ALL: usize = 8;
+const MAX_SETTINGS_AMONG_ALL: usize = 5;
 
 /// A page opened by a `ListView`, `GridView` or `FormView` command.
 #[derive(Debug, Clone, PartialEq, Eq)]

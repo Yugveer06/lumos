@@ -9,7 +9,6 @@ use api::{
     ApiError, Command, CommandProvider, PluginManifest, WINDOWS_SETTING_ID, WindowsSetting,
     WindowsSettingsApi,
 };
-use search::{SearchEngine, SearchItem};
 
 pub const ID: &str = "lumos.windows-settings";
 
@@ -23,52 +22,78 @@ pub struct WindowsSettingsPlugin {
     searched: RefCell<Option<Searched>>,
 }
 
-/// What it takes to search one list of settings.
+/// One list of settings, and what it takes to search it.
 struct Searched {
     settings: Arc<[WindowsSetting]>,
-    /// Positions in `settings`, in the order of their names.
-    by_name: Vec<usize>,
-    /// Holds those positions as ids.
-    names: SearchEngine,
+    /// In the order of their names.
+    texts: Vec<Text>,
+}
+
+struct Text {
+    /// Of the setting in the list.
+    position: usize,
+    name: String,
+    words: Vec<String>,
+}
+
+/// How a setting matches; the best comes first.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+    StartOfName,
+    WordsOfName,
+    SearchWord,
+}
+
+impl Text {
+    fn matches(&self, text: &str) -> Option<Match> {
+        if self.name.starts_with(text) {
+            return Some(Match::StartOfName);
+        }
+        let is_named = |typed: &str| {
+            let mut words = self.name.split(|c: char| !c.is_alphanumeric());
+            words.any(|word| word.starts_with(typed))
+        };
+        if text.split_whitespace().all(is_named) {
+            return Some(Match::WordsOfName);
+        }
+        let is_found = self.words.iter().any(|word| word.starts_with(text));
+        is_found.then_some(Match::SearchWord)
+    }
+}
+
+/// In small letters, and so that `wifi` and `Wi-Fi` are the same.
+fn plain(text: &str) -> String {
+    text.trim().to_lowercase().replace('-', "")
 }
 
 impl Searched {
     fn new(settings: Arc<[WindowsSetting]>) -> Self {
-        let mut by_name: Vec<usize> = (0..settings.len()).collect();
-        by_name.sort_by_cached_key(|&position| {
-            let setting = &settings[position];
-            (setting.name.to_lowercase(), setting.area.to_lowercase())
-        });
-        let mut names = SearchEngine::with_workers(1);
-        names.set_items(by_name.iter().map(|&position| {
-            let name = settings[position].name.clone();
-            let item = SearchItem::new(position.to_string(), name.clone());
-            (item, name)
-        }));
-        Self {
-            settings,
-            by_name,
-            names,
-        }
+        let mut texts: Vec<Text> = settings
+            .iter()
+            .enumerate()
+            .map(|(position, setting)| Text {
+                position,
+                name: plain(&setting.name),
+                words: setting.words.split(';').map(plain).collect(),
+            })
+            .collect();
+        texts.sort_by(|a, b| a.name.cmp(&b.name));
+        Self { settings, texts }
     }
 
-    /// Those with a matching name, then those that Windows finds by a word that
-    /// starts with `text`. All of them by name if there is no `text`.
-    fn find(&mut self, text: &str, max_results: usize) -> Vec<&WindowsSetting> {
-        let named = self.names.search(text, max_results).into_iter();
-        let mut found: Vec<usize> = named
-            .filter_map(|result| result.item.id.parse().ok())
+    /// All of them by name if there is no `text`.
+    fn find(&self, text: &str, max_results: usize) -> Vec<&WindowsSetting> {
+        let text = plain(text);
+        let mut found: Vec<(Match, usize)> = self
+            .texts
+            .iter()
+            .filter_map(|it| Some((it.matches(&text)?, it.position)))
             .collect();
-        let start = text.trim().to_lowercase();
-        let by_word = self.by_name.iter().copied().filter(|position| {
-            let mut words = self.settings[*position].words.split(';');
-            !found.contains(position) && words.any(|word| word.trim().starts_with(&start))
-        });
-        let by_word: Vec<usize> = by_word.take(max_results - found.len()).collect();
-        found.extend(by_word);
+        found.sort_by(|(a, _), (b, _)| a.cmp(b));
         found
             .into_iter()
-            .map(|position| &self.settings[position])
+            .take(max_results)
+            .map(|(_, position)| &self.settings[position])
             .collect()
     }
 }
@@ -88,7 +113,7 @@ fn command(setting: &WindowsSetting) -> Command {
         id: setting.id.clone(),
         title: setting.name.clone(),
         subtitle: setting.area.clone(),
-        kind: "Windows Setting".to_string(),
+        kind: "Setting".to_string(),
         icon: Some("settings".to_string()),
         ..Command::default()
     }
@@ -243,7 +268,7 @@ mod tests {
             "animation.gif",
         ];
         assert_eq!(titles(&found), expected);
-        assert_eq!(found[0].kind, "Windows Setting");
+        assert_eq!(found[0].kind, "Setting");
         assert_eq!(found[0].subtitle, "Area");
         assert_eq!(found[0].icon.as_deref(), Some("settings"));
     }
@@ -258,6 +283,22 @@ mod tests {
         assert!(found("nice").is_empty());
         // Letters scattered over the words.
         assert!(found("wls").is_empty());
+    }
+
+    #[test]
+    fn a_name_matches_where_its_words_begin() {
+        let (core, ..) = core_of(vec![
+            setting("Restore your files with File History", ""),
+            setting("Manage Wi-Fi", ""),
+            setting("Wi-Fi settings", ""),
+            setting("Mouse pointer speed", ""),
+        ]);
+        let found = |text| core.query_in(Scope::Settings, text, 50);
+        for text in ["wifi", "Wi-Fi"] {
+            assert_eq!(titles(&found(text)), ["Wi-Fi settings", "Manage Wi-Fi"]);
+        }
+        assert_eq!(titles(&found("mouse sp")), ["Mouse pointer speed"]);
+        assert!(found("ointer").is_empty());
     }
 
     #[test]
@@ -301,10 +342,10 @@ mod tests {
         ];
         assert_eq!(titles(&found), expected);
         let all = core.query("", 50);
-        assert!(!all.iter().any(|c| c.kind == "Windows Setting"));
+        assert!(!all.iter().any(|c| c.kind == "Setting"));
         for scope in [Scope::Apps, Scope::Files, Scope::Commands] {
             let found = core.query_in(scope, "animation", 50);
-            assert!(!found.iter().any(|c| c.kind == "Windows Setting"));
+            assert!(!found.iter().any(|c| c.kind == "Setting"));
         }
     }
 

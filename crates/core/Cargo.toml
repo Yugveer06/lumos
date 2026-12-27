@@ -12,7 +12,6 @@ name = "launcher"
 api.workspace = true
 fend-core.workspace = true
 jiff.workspace = true
-search.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
