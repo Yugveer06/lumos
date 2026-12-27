@@ -29,17 +29,18 @@ mod updates;
 use api::SettingsApi;
 use hotkeys::Hotkeys;
 use launcher::plugins::calculator::ExchangeRates;
-use launcher::plugins::clipboard::{ClipboardHistory, ClipboardRecorder};
+use launcher::plugins::clipboard::{self, ClipboardHistory, ClipboardRecorder, Limits};
 use launcher::{HostServices, LauncherCore, PluginSettings};
 use palette::{Palette, update_in_place, update_results};
 use raw_window_handle::HasWindowHandle;
-use runtime::{CrawlScope, FileStorage, LumosRuntime, SettingsFile, data_folder};
+use runtime::{CrawlScope, FileStorage, LumosRuntime, SecretFiles, SettingsFile, data_folder};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
 use updates::Updates;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
@@ -58,6 +59,7 @@ thread_local! {
     static TRAY_ICON: RefCell<Option<platform::windows::tray::SystemTrayIcon>> = const { RefCell::new(None) };
 }
 
+const TIDY_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const SMALL_ICON_SIZE: i32 = 32;
 const LARGE_ICON_SIZE: i32 = 96;
 
@@ -115,9 +117,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Rc::new(LumosRuntime::new());
     let storage = Arc::new(FileStorage::open_default());
     let rates = Arc::new(ExchangeRates::default());
-    let clipboard_history = Arc::new(ClipboardHistory::open(storage.clone()));
     let settings: Arc<dyn SettingsApi> =
         Arc::new(SettingsFile::open(&data_folder().join("settings.toml")));
+    let clipboard_history = open_clipboard_history(&runtime, storage.clone(), &settings);
     let updates = Rc::new(Updates::start());
     let core = Rc::new(RefCell::new(LauncherCore::new(HostServices {
         applications: runtime.clone(),
@@ -287,6 +289,34 @@ fn open_settings(window: &LauncherWindow) {
     if let Err(e) = opened {
         eprintln!("Failed to open settings: {e}");
     }
+}
+
+/// Reads what was kept in the background, for which the page waits, and then
+/// takes out what gets too old even if nobody uses Lumos.
+fn open_clipboard_history(
+    runtime: &LumosRuntime,
+    storage: Arc<FileStorage>,
+    settings: &Arc<dyn SettingsApi>,
+) -> Arc<ClipboardHistory> {
+    let files = SecretFiles::open("clipboard", runtime.platform_services().clone());
+    let limits = Limits::of(&PluginSettings::new(
+        settings.clone(),
+        &clipboard::manifest(),
+    ));
+    let history = Arc::new(ClipboardHistory::new(Arc::new(files), limits));
+    let (started, has_started) = channel();
+    let loading = history.clone();
+    std::thread::spawn(move || {
+        loading.load(storage.as_ref(), || {
+            let _ = started.send(());
+        });
+        loop {
+            std::thread::sleep(TIDY_INTERVAL);
+            loading.tidy();
+        }
+    });
+    let _ = has_started.recv();
+    history
 }
 
 fn record_clipboard(

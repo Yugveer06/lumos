@@ -1,22 +1,20 @@
-//! Stored form of pinned entries, which outlive the rest of the history.
+//! The one document that held pinned entries until 0.8, not encrypted.
 
-use super::history::{Entry, kind_of};
 use crate::stored;
 use api::{ApiError, ClipboardContent, ClipboardImage, StorageApi};
 use jiff::ZonedDateTime;
-use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
+use serde::Deserialize;
 
 const STORAGE_KEY: &str = "pinned-clipboard";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct Saved {
     content: SavedContent,
     source: Option<String>,
     copied_at: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum SavedContent {
     Text(String),
@@ -30,31 +28,14 @@ enum SavedContent {
     },
 }
 
-pub fn save<'a>(
-    storage: &dyn StorageApi,
-    entries: impl Iterator<Item = &'a Entry>,
-) -> Result<(), ApiError> {
-    let saved: Vec<Saved> = entries
-        .map(|entry| Saved {
-            content: match &entry.content {
-                ClipboardContent::Text(text) => SavedContent::Text(text.clone()),
-                ClipboardContent::Files(files) => SavedContent::Files(files.clone()),
-                ClipboardContent::Image(image) => SavedContent::Image {
-                    png: to_hex(&image.png),
-                    thumbnail: to_hex(&image.thumbnail),
-                    width: image.width,
-                    height: image.height,
-                },
-            },
-            source: entry.source.clone(),
-            copied_at: entry.copied_at.to_string(),
-        })
-        .collect();
-    let text = serde_json::to_string(&saved).map_err(|e| ApiError::Platform(e.to_string()))?;
-    storage.save(STORAGE_KEY, &text)
+pub struct Pinned {
+    pub content: ClipboardContent,
+    pub source: Option<String>,
+    pub copied_at: ZonedDateTime,
 }
 
-pub fn load(storage: &dyn StorageApi) -> Vec<Entry> {
+/// Newest first.
+pub fn load(storage: &dyn StorageApi) -> Vec<Pinned> {
     let saved: Vec<Saved> = stored::load(storage, STORAGE_KEY).unwrap_or_default();
     let entries = saved.into_iter().filter_map(|saved| {
         let content = match saved.content {
@@ -72,27 +53,20 @@ pub fn load(storage: &dyn StorageApi) -> Vec<Entry> {
                 height,
             }),
         };
-        Some((content, saved.source, saved.copied_at))
-    });
-    entries
-        .zip(1..)
-        .map(|((content, source, copied_at), id)| Entry {
-            id,
-            kind: kind_of(&content),
+        Some(Pinned {
             content,
-            source,
-            copied_at: copied_at.parse().unwrap_or_else(|_| ZonedDateTime::now()),
-            is_pinned: true,
+            source: saved.source,
+            copied_at: saved
+                .copied_at
+                .parse()
+                .unwrap_or_else(|_| ZonedDateTime::now()),
         })
-        .collect()
+    });
+    entries.collect()
 }
 
-fn to_hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
+pub fn forget(storage: &dyn StorageApi) -> Result<(), ApiError> {
+    storage.save(STORAGE_KEY, "[]")
 }
 
 fn from_hex(text: &str) -> Option<Vec<u8>> {

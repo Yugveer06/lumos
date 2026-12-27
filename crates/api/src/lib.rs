@@ -98,6 +98,16 @@ pub trait SettingsApi: Send + Sync {
     fn set_value(&self, section: &str, key: &str, value: Option<serde_json::Value>);
 }
 
+/// Named files that only this user of this computer can read.
+pub trait SecretFilesApi: Send + Sync {
+    fn names(&self) -> Vec<String>;
+    /// `None` if it is not there or cannot be read.
+    fn load(&self, name: &str) -> Option<Vec<u8>>;
+    fn save(&self, name: &str, bytes: &[u8]) -> Result<(), ApiError>;
+    /// One that is not there is no error.
+    fn remove(&self, name: &str) -> Result<(), ApiError>;
+}
+
 /// Small named documents that survive restarts.
 pub trait StorageApi: Send + Sync {
     fn load(&self, key: &str) -> Option<String>;
@@ -197,6 +207,10 @@ pub trait CommandProvider {
         let mut listed = self.listed_commands().into_iter();
         listed.find(|command| command.id == command_id)
     }
+
+    /// The time to delete what the user no longer wants kept. While Settings is
+    /// open, a choice can be one that is only passed on the way to another.
+    fn settings_closed(&self) {}
 
     /// The user wants a command ranked as if it was never used.
     fn forget_use(&self, _command_id: &str) {}

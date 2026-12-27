@@ -32,10 +32,24 @@ description = "Copies marked as secret, such as those of password managers, are 
 default = true
 
 [[settings.fields]]
+key = "keep_for"
+type = "Select"
+label = "Keep History"
+description = "Encrypted, so that only your Windows account can read it. Pinned entries always stay"
+default = "7"
+options = [
+  { value = "off", label = "Until Lumos Closes" },
+  { value = "1", label = "1 Day" },
+  { value = "7", label = "7 Days" },
+  { value = "30", label = "30 Days" },
+  { value = "90", label = "3 Months" },
+]
+
+[[settings.fields]]
 key = "max_entries"
 type = "Select"
 label = "History Size"
-description = "The oldest entries are removed first. History is cleared when Lumos closes, except pinned entries"
+description = "The oldest entries are removed first"
 default = "200"
 options = [
   { value = "50", label = "50 Entries" },

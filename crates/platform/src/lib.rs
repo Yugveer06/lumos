@@ -246,6 +246,9 @@ pub trait PlatformServices: Send + Sync {
     /// Text that only this user of this computer can turn back with [`Self::decrypt`].
     fn encrypt(&self, text: &str) -> Option<String>;
     fn decrypt(&self, encrypted: &str) -> Option<String>;
+    /// Like [`Self::encrypt`], for contents of any kind and size.
+    fn protect(&self, bytes: &[u8]) -> Option<Vec<u8>>;
+    fn unprotect(&self, protected: &[u8]) -> Option<Vec<u8>>;
     /// Shows the system dialog; blocks until the user is done.
     fn pick_folder(&self, title: &str) -> Option<PathBuf>;
 
@@ -386,6 +389,12 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
                 None
             }
             fn decrypt(&self, _encrypted: &str) -> Option<String> {
+                None
+            }
+            fn protect(&self, _bytes: &[u8]) -> Option<Vec<u8>> {
+                None
+            }
+            fn unprotect(&self, _protected: &[u8]) -> Option<Vec<u8>> {
                 None
             }
             fn pick_folder(&self, _title: &str) -> Option<PathBuf> {

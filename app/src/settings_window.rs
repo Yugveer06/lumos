@@ -317,6 +317,7 @@ fn connect_frame(window: &SettingsWindow) {
         let _ = slint::invoke_from_event_loop(|| {
             if let Some(state) = OPEN.take() {
                 state.host.hotkeys.stop_recording();
+                state.host.core.borrow().settings_closed();
             }
         });
         CloseRequestResponse::HideWindow

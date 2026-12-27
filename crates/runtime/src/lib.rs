@@ -25,6 +25,7 @@ use platform::{
     create_platform_services, launch_target,
 };
 use search::{SearchEngine, SearchItem};
+pub use secret_files::SecretFiles;
 use std::{
     cell::{LazyCell, RefCell},
     collections::HashMap,
@@ -33,6 +34,7 @@ use std::{
 };
 pub use storage::{FileStorage, data_folder};
 
+mod secret_files;
 mod storage;
 
 /// Twice the preview pane, for high-density screens.
