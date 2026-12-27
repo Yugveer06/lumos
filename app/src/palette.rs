@@ -49,12 +49,13 @@ pub const DETAILS: &str = "item:details";
 const DETAILS_KEY: &str = "Alt Enter";
 /// Prefix of actions carried out by the page an item comes from.
 const ON_PAGE: &str = "page:";
-const SCOPES: [(&str, &str, Scope); 5] = [
+const SCOPES: [(&str, &str, Scope); 6] = [
     ("Everything", "search", Scope::All),
     ("Apps", "app", Scope::Apps),
     ("Commands", "command", Scope::Commands),
     ("Files", "file", Scope::Files),
     ("Links & Snippets", "link", Scope::Yours),
+    ("Settings", "settings", Scope::Settings),
 ];
 
 /// Where the screen to open on is stored.
@@ -373,7 +374,7 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
                 .then(|| core.widget_sync(query))
                 .flatten();
             let max_results = match scope {
-                Scope::Commands => MAX_PAGE_ITEMS,
+                Scope::Commands | Scope::Settings => MAX_PAGE_ITEMS,
                 _ => MAX_RESULTS,
             };
             let mut commands = core.query_in(scope, query, max_results);

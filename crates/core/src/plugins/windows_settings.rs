@@ -1,0 +1,353 @@
+//! `lumos.windows-settings` built-in plugin: finds settings of Windows.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::plugins::builtin_manifest;
+use api::{
+    ApiError, Command, CommandProvider, PluginManifest, WINDOWS_SETTING_ID, WindowsSetting,
+    WindowsSettingsApi,
+};
+use search::{SearchEngine, SearchItem};
+
+pub const ID: &str = "lumos.windows-settings";
+
+#[must_use]
+pub fn manifest() -> PluginManifest {
+    builtin_manifest(include_str!("windows_settings/plugin.toml"))
+}
+
+pub struct WindowsSettingsPlugin {
+    runtime: Rc<dyn WindowsSettingsApi>,
+    searched: RefCell<Option<Searched>>,
+}
+
+/// What it takes to search one list of settings.
+struct Searched {
+    settings: Arc<[WindowsSetting]>,
+    /// Positions in `settings`, in the order of their names.
+    by_name: Vec<usize>,
+    /// Holds those positions as ids.
+    names: SearchEngine,
+}
+
+impl Searched {
+    fn new(settings: Arc<[WindowsSetting]>) -> Self {
+        let mut by_name: Vec<usize> = (0..settings.len()).collect();
+        by_name.sort_by_cached_key(|&position| {
+            let setting = &settings[position];
+            (setting.name.to_lowercase(), setting.area.to_lowercase())
+        });
+        let mut names = SearchEngine::with_workers(1);
+        names.set_items(by_name.iter().map(|&position| {
+            let name = settings[position].name.clone();
+            let item = SearchItem::new(position.to_string(), name.clone());
+            (item, name)
+        }));
+        Self {
+            settings,
+            by_name,
+            names,
+        }
+    }
+
+    /// Those with a matching name, then those that Windows finds by a word that
+    /// starts with `text`. All of them by name if there is no `text`.
+    fn find(&mut self, text: &str, max_results: usize) -> Vec<&WindowsSetting> {
+        let named = self.names.search(text, max_results).into_iter();
+        let mut found: Vec<usize> = named
+            .filter_map(|result| result.item.id.parse().ok())
+            .collect();
+        let start = text.trim().to_lowercase();
+        let by_word = self.by_name.iter().copied().filter(|position| {
+            let mut words = self.settings[*position].words.split(';');
+            !found.contains(position) && words.any(|word| word.trim().starts_with(&start))
+        });
+        let by_word: Vec<usize> = by_word.take(max_results - found.len()).collect();
+        found.extend(by_word);
+        found
+            .into_iter()
+            .map(|position| &self.settings[position])
+            .collect()
+    }
+}
+
+impl WindowsSettingsPlugin {
+    #[must_use]
+    pub fn new(runtime: Rc<dyn WindowsSettingsApi>) -> Self {
+        Self {
+            runtime,
+            searched: RefCell::default(),
+        }
+    }
+}
+
+fn command(setting: &WindowsSetting) -> Command {
+    Command {
+        id: setting.id.clone(),
+        title: setting.name.clone(),
+        subtitle: setting.area.clone(),
+        kind: "Windows Setting".to_string(),
+        icon: Some("settings".to_string()),
+        ..Command::default()
+    }
+}
+
+impl CommandProvider for WindowsSettingsPlugin {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn name(&self) -> &'static str {
+        "Windows Settings"
+    }
+
+    fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
+        let settings = self.runtime.windows_settings();
+        if settings.is_empty() {
+            return Vec::new();
+        }
+        let mut searched = self.searched.borrow_mut();
+        if searched
+            .as_ref()
+            .is_some_and(|searched| !Arc::ptr_eq(&searched.settings, &settings))
+        {
+            *searched = None;
+        }
+        let searched = searched.get_or_insert_with(|| Searched::new(settings));
+        let found = searched.find(text, max_results).into_iter();
+        found.map(command).collect()
+    }
+
+    fn execute(&self, command_id: &str) -> Result<(), ApiError> {
+        let settings = self.runtime.windows_settings();
+        let not_found = || ApiError::ItemNotFound(command_id.to_string());
+        match settings.iter().find(|setting| setting.id == command_id) {
+            Some(setting) => self.runtime.open_windows_setting(&setting.target),
+            // It would be forgotten as gone if it was only not read yet.
+            None if settings.is_empty() && command_id.starts_with(WINDOWS_SETTING_ID) => Err(
+                ApiError::Plugin("Windows settings are still being read".to_string()),
+            ),
+            None => Err(not_found()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{MemorySettings, MockWindowsSettings};
+    use crate::tests::services;
+    use crate::{CoreError, HostServices, LauncherCore, MAX_SETTINGS_AMONG_ALL, Scope};
+    use api::{AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget};
+
+    struct Apps;
+    impl ApplicationsApi for Apps {
+        fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError> {
+            Ok(vec![AppInfo {
+                id: "app".to_string(),
+                name: "Mouse Without Borders".to_string(),
+                subtitle: String::new(),
+                exec_path: String::new(),
+                icon_path: None,
+            }])
+        }
+        fn app(&self, _app_id: &str) -> Option<AppInfo> {
+            None
+        }
+        fn search_apps(&self, query: &str, max: usize) -> Result<Vec<AppInfo>, ApiError> {
+            let mut apps = self.list_apps()?;
+            apps.retain(|app| app.name.to_lowercase().contains(query));
+            apps.truncate(max);
+            Ok(apps)
+        }
+        fn forget_app_usage(&self, _app_id: &str) {}
+        fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
+            Err(ApiError::ItemNotFound(app_id.to_string()))
+        }
+    }
+
+    struct Files;
+    impl FileSearchApi for Files {
+        fn search_files(&self, query: &str, max: usize) -> Result<Vec<FileInfo>, ApiError> {
+            let names = ["animation.gif", "mouse.txt", "my sound.wav"];
+            let names = names.into_iter().filter(|name| name.contains(query));
+            Ok(names
+                .take(max)
+                .map(|name| FileInfo {
+                    path: format!("C:\\{name}"),
+                    name: name.to_string(),
+                    size: 0,
+                    modified_secs: 0,
+                })
+                .collect())
+        }
+        fn open_file(&self, path: &str) -> Result<(), ApiError> {
+            Err(ApiError::ItemNotFound(path.to_string()))
+        }
+        fn indexed_file_count(&self) -> usize {
+            0
+        }
+    }
+
+    fn setting(name: &str, words: &str) -> WindowsSetting {
+        WindowsSetting {
+            id: format!("{WINDOWS_SETTING_ID}{name}"),
+            name: name.to_string(),
+            area: "Area".to_string(),
+            words: words.to_string(),
+            target: SettingTarget::Settings(name.to_string()),
+        }
+    }
+
+    fn usual() -> Vec<WindowsSetting> {
+        vec![
+            setting("Turn off unnecessary animations", ""),
+            setting("Bluetooth", "wireless;a nice mation;pairing"),
+            setting("Transparency effects", "animation;blur"),
+            setting("Animation effects", "motion;reanimate;animations"),
+            setting("Sound", ""),
+            setting("Mouse", ""),
+        ]
+    }
+
+    fn core_of(
+        settings: Vec<WindowsSetting>,
+    ) -> (LauncherCore, Rc<MockWindowsSettings>, Arc<MemorySettings>) {
+        let windows_settings = Rc::new(MockWindowsSettings::default());
+        windows_settings.settings.replace(settings.into());
+        let stored = Arc::new(MemorySettings::default());
+        let core = LauncherCore::new(HostServices {
+            applications: Rc::new(Apps),
+            file_search: Rc::new(Files),
+            windows_settings: windows_settings.clone(),
+            settings: stored.clone(),
+            ..services()
+        });
+        (core, windows_settings, stored)
+    }
+
+    fn titles(commands: &[Command]) -> Vec<&str> {
+        commands.iter().map(|c| c.title.as_str()).collect()
+    }
+
+    #[test]
+    fn names_stand_above_search_words_and_files() {
+        let (core, ..) = core_of(usual());
+        let found = core.query("animation", 50);
+        let expected = [
+            "Animation effects",
+            "Turn off unnecessary animations",
+            "Transparency effects",
+            "animation.gif",
+        ];
+        assert_eq!(titles(&found), expected);
+        assert_eq!(found[0].kind, "Windows Setting");
+        assert_eq!(found[0].subtitle, "Area");
+        assert_eq!(found[0].icon.as_deref(), Some("settings"));
+    }
+
+    #[test]
+    fn a_search_word_matches_only_from_its_beginning() {
+        let (core, ..) = core_of(usual());
+        let found = |text| core.query_in(Scope::Settings, text, 50);
+        assert_eq!(titles(&found("Pair")), ["Bluetooth"]);
+        assert_eq!(titles(&found("a nice m")), ["Bluetooth"]);
+        assert!(found("airing").is_empty());
+        assert!(found("nice").is_empty());
+        // Letters scattered over the words.
+        assert!(found("wls").is_empty());
+    }
+
+    #[test]
+    fn apps_and_commands_keep_their_places() {
+        let (core, ..) = core_of(usual());
+        let found = core.query("mouse", 50);
+        assert_eq!(
+            titles(&found),
+            ["Mouse Without Borders", "Mouse", "mouse.txt"]
+        );
+        // Found by its other name, "Sound Off".
+        let found = core.query("sound", 50);
+        assert_eq!(
+            titles(&found)[..3],
+            ["Toggle Mute", "Sound", "my sound.wav"]
+        );
+    }
+
+    #[test]
+    fn only_a_few_stand_among_all_results() {
+        let many = (10..30).map(|number| setting(&format!("animation {number}"), ""));
+        let (core, ..) = core_of(many.collect());
+        let found = core.query("animation", 50);
+        assert_eq!(found.len(), MAX_SETTINGS_AMONG_ALL + 1);
+        assert_eq!(found[MAX_SETTINGS_AMONG_ALL].title, "animation.gif");
+        assert_eq!(core.query_in(Scope::Settings, "animation", 50).len(), 20);
+        assert_eq!(core.query("animation", 3).len(), 3);
+    }
+
+    #[test]
+    fn their_filter_lists_them_by_name() {
+        let (core, ..) = core_of(usual());
+        let found = core.query_in(Scope::Settings, "", 50);
+        let expected = [
+            "Animation effects",
+            "Bluetooth",
+            "Mouse",
+            "Sound",
+            "Transparency effects",
+            "Turn off unnecessary animations",
+        ];
+        assert_eq!(titles(&found), expected);
+        let all = core.query("", 50);
+        assert!(!all.iter().any(|c| c.kind == "Windows Setting"));
+        for scope in [Scope::Apps, Scope::Files, Scope::Commands] {
+            let found = core.query_in(scope, "animation", 50);
+            assert!(!found.iter().any(|c| c.kind == "Windows Setting"));
+        }
+    }
+
+    #[test]
+    fn a_list_that_arrives_later_is_searched() {
+        let (core, runtime, _) = core_of(Vec::new());
+        assert!(core.query_in(Scope::Settings, "", 50).is_empty());
+        runtime.settings.replace(vec![setting("Old", "")].into());
+        assert_eq!(titles(&core.query_in(Scope::Settings, "", 50)), ["Old"]);
+        runtime.settings.replace(vec![setting("New", "")].into());
+        assert_eq!(titles(&core.query_in(Scope::Settings, "", 50)), ["New"]);
+    }
+
+    #[test]
+    fn turned_off_it_finds_nothing() {
+        let (core, _, stored) = core_of(usual());
+        core.settings_of(&manifest()).set_enabled(false);
+        assert!(!stored.is_empty());
+        assert_eq!(titles(&core.query("animation", 50)), ["animation.gif"]);
+        assert!(core.query_in(Scope::Settings, "", 50).is_empty());
+    }
+
+    #[test]
+    fn an_opened_one_is_recent() {
+        let (core, runtime, _) = core_of(usual());
+        let id = core.query("animation", 50)[0].id.clone();
+        core.run_item(&id).unwrap();
+        let opened = SettingTarget::Settings("Animation effects".to_string());
+        assert_eq!(*runtime.opened.borrow(), [opened]);
+        assert_eq!(core.query("", 50)[0].id, id);
+
+        // Right after a start nothing was read yet.
+        runtime.settings.replace(Vec::new().into());
+        assert!(core.run_item(&id).is_err());
+        assert_eq!(core.query("", 50)[0].id, id);
+        let other = core.execute_item("win32:gone");
+        assert!(
+            matches!(other, Err(CoreError::ItemNotFound(_))),
+            "{other:?}"
+        );
+
+        runtime.settings.replace(vec![setting("Sound", "")].into());
+        assert!(core.run_item(&id).is_err());
+        assert_ne!(core.query("", 50)[0].id, id);
+    }
+}

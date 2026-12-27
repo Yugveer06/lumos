@@ -1,0 +1,7 @@
+[plugin]
+id = "lumos.windows-settings"
+name = "Windows Settings"
+description = "Find settings of Windows and Control Panel"
+author = "lumos"
+version = "1.0.0"
+icon = "settings"
