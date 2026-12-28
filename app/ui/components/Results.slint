@@ -428,8 +428,14 @@ component ActionRow inherits Rectangle {
 
     height: LumosTheme.row-height;
     border-radius: LumosTheme.radius;
-    background: root.primary ? LumosTheme.accent-fill : (touch.has-hover || root.action.is-running ? LumosTheme.raised : transparent);
+    background: !root.primary && (touch.has-hover || root.action.is-running) ? LumosTheme.raised : transparent;
     animate background { duration: touch.has-hover ? 0ms : LumosTheme.quick; }
+
+    if root.primary: Selectable {
+        width: 100%;
+        height: 100%;
+        selected: true;
+    }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -439,15 +445,12 @@ component ActionRow inherits Rectangle {
             text: root.action.title;
             font-size: LumosTheme.body;
             font-weight: root.primary ? 600 : 400;
-            color: root.primary ? LumosTheme.on-accent : LumosTheme.text;
+            color: LumosTheme.text;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.action.is-running: Progress { part: root.action.part; }
-        if !root.action.is-running: Keys {
-            keys: root.action.keys;
-            on-accent: root.primary;
-        }
+        if !root.action.is-running: Keys { keys: root.action.keys; }
     }
 
     Touched {
@@ -906,7 +909,7 @@ export component Grid inherits Rectangle {
                     height: LumosTheme.tile-height;
                     border-radius: LumosTheme.radius;
                     property <bool> is-selected: Results.selected == row.first + column;
-                    background: Skin.tile.is-set ? transparent : self.is-selected ? LumosTheme.selection : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    background: Skin.tile.is-set ? transparent : self.is-selected ? LumosTheme.accent.with-alpha(0.25) : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
                     if Skin.tile.is-set && touch.has-hover && !is-selected: Painted {
                         width: 100%;
                         height: 100%;
@@ -959,8 +962,8 @@ export component Grid inherits Rectangle {
             width: root.tile-width;
             height: LumosTheme.tile-height;
             border-radius: LumosTheme.radius;
-            border-width: 1.5px;
-            border-color: LumosTheme.selection-edge;
+            border-width: LumosTheme.selection-bar ? 2px : 1.5px;
+            border-color: LumosTheme.selection-bar ? LumosTheme.accent.with-alpha(0.7) : LumosTheme.selection-edge;
             animate x, y {
                 duration: LumosTheme.quick;
                 easing: ease-out;
