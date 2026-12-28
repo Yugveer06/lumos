@@ -747,10 +747,22 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
         });
     }
     let (time, date) = time_and_date(words)?;
+    let is_weekday = matches!(date, [name] if weekday(name).is_some());
+    let occurrence = match occurrence {
+        Occurrence::ThisYear if is_weekday => Occurrence::Next(now),
+        _ => occurrence,
+    };
+    let zone = now.time_zone();
     let at = |date: Date| {
-        date.to_datetime(time)
-            .to_zoned_datetime(now.time_zone().clone())
-            .ok()
+        // An hour happens twice when the clocks go back.
+        let wall = zone.to_ambiguous_timestamp(date.to_datetime(time));
+        let (first, second) = (wall.compatible().ok()?, wall.later().ok()?);
+        let moment = match occurrence {
+            Occurrence::Next(start) if first < start.timestamp() => second,
+            Occurrence::Previous(start) if second <= start.timestamp() => second,
+            _ => first,
+        };
+        Some(moment.to_zoned_datetime(zone.clone()))
     };
     let moment = if date.is_empty() {
         match occurrence {
@@ -768,11 +780,6 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
     } else {
         let named = |occurrence| at(date_named(date, today, occurrence)?);
         let day = Span::new().days(1);
-        let is_weekday = matches!(date, [name] if weekday(name).is_some());
-        let occurrence = match occurrence {
-            Occurrence::ThisYear if is_weekday => Occurrence::Next(now),
-            _ => occurrence,
-        };
         // Whether the day of `start` itself counts depends on the time.
         match occurrence {
             Occurrence::Next(start) => {
@@ -1363,6 +1370,57 @@ mod tests {
                 "Thu, 24 Dec 2026, 17:00",
             ),
         ]);
+    }
+
+    #[test]
+    fn an_hour_that_repeats_counts_twice() {
+        for (now, query, value) in [
+            (
+                "2026-10-25T01:45+02:00",
+                "minutes until 25 oct 2:30",
+                "45 minutes",
+            ),
+            (
+                "2026-10-25T02:45+02:00",
+                "minutes until 25 oct 2:30",
+                "45 minutes",
+            ),
+            (
+                "2026-10-25T02:15+01:00",
+                "minutes until sunday 2:30",
+                "15 minutes",
+            ),
+            ("2026-10-25T02:45+02:00", "time until 2:30", "45 min"),
+            (
+                "2026-10-25T02:45+02:00",
+                "minutes since 25 oct 2:30",
+                "15 minutes",
+            ),
+            (
+                "2026-10-25T02:45+01:00",
+                "minutes since 25 oct 2:30",
+                "15 minutes",
+            ),
+            (
+                "2026-10-25T02:30+01:00",
+                "minutes since 25 oct 2:30",
+                "0 minutes",
+            ),
+            ("2026-10-25T10:00+01:00", "time since 2:30", "7 h 30 min"),
+            (
+                "2026-03-29T01:30+01:00",
+                "minutes until 29 mar 2:30",
+                "60 minutes",
+            ),
+            (
+                "2026-03-29T04:00+02:00",
+                "minutes since 29 mar 2:30",
+                "30 minutes",
+            ),
+        ] {
+            let answer = at_time(query, &format!("{now}[Europe/Berlin]"));
+            assert_eq!(answer.unwrap().0, value, "{query} on {now}");
+        }
     }
 
     #[test]
