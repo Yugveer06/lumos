@@ -909,7 +909,7 @@ export component Grid inherits Rectangle {
                     height: LumosTheme.tile-height;
                     border-radius: LumosTheme.radius;
                     property <bool> is-selected: Results.selected == row.first + column;
-                    background: Skin.tile.is-set ? transparent : self.is-selected ? LumosTheme.accent.with-alpha(0.25) : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
+                    background: Skin.tile.is-set ? transparent : self.is-selected ? (LumosTheme.selection-bar ? LumosTheme.accent.with-alpha(0.25) : LumosTheme.selection-edge.transparentize(0.72)) : touch.has-hover ? LumosTheme.raised : LumosTheme.layer;
                     if Skin.tile.is-set && touch.has-hover && !is-selected: Painted {
                         width: 100%;
                         height: 100%;
