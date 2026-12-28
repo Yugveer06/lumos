@@ -363,7 +363,9 @@ fn calendar_question(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
     let today = now.date();
     let described = |rest: &[&str]| match rest {
         [] => Some(today),
-        _ => date_named(rest, today, Occurrence::Next(now))
+        _ => timestamp(rest, now)
+            .map(|moment| moment.date())
+            .or_else(|| date_named(rest, today, Occurrence::Next(now)))
             .or_else(|| Some(moment_expression(rest, now)?.0.date())),
     };
     match words {
@@ -508,12 +510,11 @@ fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
             if !has_number && !words.contains(&"today") {
                 return None;
             }
-            let day =
-                |words| moment_named(words, now, Occurrence::ThisYear).filter(|m| !m.has_time);
+            let named = |words| moment_named(words, now, Occurrence::ThisYear);
             (
                 "time",
-                day(&words[minus + 1..])?,
-                day(&words[..minus])?,
+                named(&words[minus + 1..])?,
+                named(&words[..minus])?,
                 false,
             )
         }
@@ -767,6 +768,11 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
     } else {
         let named = |occurrence| at(date_named(date, today, occurrence)?);
         let day = Span::new().days(1);
+        let is_weekday = matches!(date, [name] if weekday(name).is_some());
+        let occurrence = match occurrence {
+            Occurrence::ThisYear if is_weekday => Occurrence::Next(now),
+            _ => occurrence,
+        };
         // Whether the day of `start` itself counts depends on the time.
         match occurrence {
             Occurrence::Next(start) => {
@@ -1211,6 +1217,12 @@ mod tests {
             ("days from 18 oct 2027", "298 days", "Mon, 18 Oct 2027"),
             ("days from 18 oct to today", "67 days", "Sun, 18 Oct 2026"),
             ("days from 18 oct and today", "67 days", "Sun, 18 Oct 2026"),
+            ("days from 29 feb", "1029 days", "Thu, 29 Feb 2024"),
+            (
+                "hours from thursday 9am",
+                "1.5 hours",
+                "Thu, 24 Dec 2026, 09:00",
+            ),
             ("weeks from 3 dec", "3 weeks", "Thu, 3 Dec 2026"),
             ("hours from 9am", "1.5 hours", "Thu, 24 Dec 2026, 09:00"),
             ("a week from monday", "Mon, 4 Jan 2027", "In 11 days"),
@@ -1315,6 +1327,32 @@ mod tests {
                 "Fri, 24 Dec 2027, 09:00",
             ),
             (
+                "hours since thursday 10:30",
+                "0 hours",
+                "Thu, 24 Dec 2026, 10:30",
+            ),
+            (
+                "hours until thursday 10:30",
+                "0 hours",
+                "Thu, 24 Dec 2026, 10:30",
+            ),
+            (
+                "hours until christmas eve 5pm",
+                "6.5 hours",
+                "Thu, 24 Dec 2026, 17:00",
+            ),
+            (
+                "hours from now to thursday 5pm",
+                "6.5 hours",
+                "Thu, 24 Dec 2026, 10:30",
+            ),
+            (
+                "hours between thursday 9am and thursday 5pm",
+                "8 hours",
+                "Thu, 31 Dec 2026, 09:00",
+            ),
+            ("thursday 5pm + 1h", "Thu, 24 Dec 2026, 18:00", "Today"),
+            (
                 "hours since monday 9am",
                 "73.5 hours",
                 "Mon, 21 Dec 2026, 09:00",
@@ -1351,6 +1389,21 @@ mod tests {
                 "Thu, 24 Dec 2026, 04:30",
             ),
             (
+                "2026-12-25T09:00 - 2026-12-24T09:00",
+                "1 day",
+                "Thu, 24 Dec 2026, 09:00",
+            ),
+            (
+                "2026-12-25T17:30 - 2026-12-24T09:00",
+                "1 day 8 h 30 min",
+                "Thu, 24 Dec 2026, 09:00",
+            ),
+            (
+                "what day is 2026-12-24T23:30+00:00",
+                "Friday",
+                "Fri, 25 Dec 2026",
+            ),
+            (
                 "2026-12-24T09:00 + 1 day",
                 "Fri, 25 Dec 2026, 09:00",
                 "Tomorrow",
@@ -1366,8 +1419,13 @@ mod tests {
         ]);
         for (now, query, value) in [
             ("2028-02-29T10:30", "days since 29 feb", "0 days"),
-            ("2097-01-01T10:30", "days until 29 feb", "2614 days"),
-            ("2103-12-31T10:30", "days since 29 feb", "2861 days"),
+            ("2096-03-01T10:30", "days until 29 feb", "2920 days"),
+            ("2104-02-28T10:30", "days since 29 feb", "2920 days"),
+            (
+                "2026-12-24T10:30",
+                "days between 1 feb and 29 feb",
+                "758 days",
+            ),
         ] {
             let answer = at_time(query, &format!("{now}[Europe/Berlin]"));
             assert_eq!(answer.unwrap().0, value, "{query} on {now}");
