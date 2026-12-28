@@ -5,9 +5,9 @@
 
 use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
-    CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, ItemDetail,
-    MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource, SettingsApi,
-    StorageApi, UpdatesApi, WindowsApi, WindowsSettingsApi,
+    CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, FormerUse,
+    ItemDetail, MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource,
+    SettingsApi, StorageApi, UpdatesApi, WindowsApi, WindowsSettingsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -160,7 +160,7 @@ pub struct HostServices {
 pub struct LauncherCore {
     registry: PluginRegistry,
     settings: Arc<dyn SettingsApi>,
-    usage: Usage,
+    usage: Rc<Usage>,
     /// What the root search shows, to know what an id stands for.
     shown: RefCell<Vec<Command>>,
     /// Ids of results and the plugins that found them.
@@ -194,6 +194,7 @@ impl LauncherCore {
         } = services;
         ready_made::add(storage.as_ref(), &settings);
         let mut registry = PluginRegistry::default();
+        let usage = Rc::new(Usage::open(storage.clone()));
 
         // First, because only the name or alias of these finds them here.
         let quicklinks_manifest = plugins::quicklinks::manifest();
@@ -222,7 +223,8 @@ impl LauncherCore {
         registry.register(emoji_manifest, Box::new(emoji_plugin));
 
         let apps_manifest = plugins::applications::manifest();
-        let apps_plugin = plugins::applications::ApplicationsPlugin::new(applications);
+        let apps_plugin =
+            plugins::applications::ApplicationsPlugin::new(applications, usage.clone());
         registry.register(apps_manifest, Box::new(apps_plugin));
 
         // Results keep registration order, and fuzzy file matches are plentiful
@@ -239,7 +241,7 @@ impl LauncherCore {
         register_windows_settings(&mut registry, windows_settings);
 
         let file_manifest = plugins::file_search::manifest();
-        let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search);
+        let file_plugin = plugins::file_search::FileSearchPlugin::new(file_search, usage.clone());
         registry.register(file_manifest, Box::new(file_plugin));
 
         registry.register(
@@ -276,7 +278,7 @@ impl LauncherCore {
         let mut core = Self {
             registry,
             settings,
-            usage: Usage::open(storage),
+            usage,
             shown: RefCell::default(),
             sources: RefCell::default(),
             addressed: RefCell::default(),
@@ -469,12 +471,12 @@ impl LauncherCore {
     }
 
     pub fn forget_use(&self, id: &str) {
-        if let Some((owner, command_id)) = self.command_behind(id)
-            && let Some(plugin) = self.plugin(&owner.id)
-        {
-            plugin.provider.forget_use(&command_id);
-        }
         self.usage.forget(id);
+    }
+
+    /// Takes over what the file index counted. Doing it again changes nothing.
+    pub fn take_over_uses(&self, files: Vec<FormerUse>) {
+        self.usage.take_over(files);
     }
 
     #[must_use]
@@ -1353,7 +1355,7 @@ pub(crate) mod tests {
         MemoryBrowser, MemoryClipboard, MemorySecretFiles, MemorySettings, MemoryStorage,
         MockWindowsSettings, results,
     };
-    use api::UpdateState;
+    use api::{UpdateState, Uses};
     use serde_json::json;
     use std::cell::RefCell;
     use std::sync::Mutex;
@@ -1692,7 +1694,7 @@ pub(crate) mod tests {
         fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
             Ok(Vec::new())
         }
-        fn search_apps(&self, _: &str, _: usize) -> Result<Vec<api::AppInfo>, ApiError> {
+        fn search_apps(&self, _: &str, _: usize, _: &Uses) -> Result<Vec<api::AppInfo>, ApiError> {
             Ok(Vec::new())
         }
         fn app(&self, _: &str) -> Option<api::AppInfo> {
@@ -1701,7 +1703,6 @@ pub(crate) mod tests {
         fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
             Err(ApiError::ItemNotFound(app_id.to_string()))
         }
-        fn forget_app_usage(&self, _: &str) {}
     }
 
     #[test]
@@ -1886,22 +1887,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn forgetting_an_application_resets_its_ranking_too() {
-        let forgotten = Arc::<Mutex<Vec<String>>>::default();
-        let core = LauncherCore::new(HostServices {
-            applications: Rc::new(MockApps {
-                forgotten: forgotten.clone(),
-                ..MockApps::default()
-            }),
-            ..services()
-        });
-        core.query("app 0", 20);
-        core.record_use("app-3");
-        core.record_use("app-4");
-        core.forget_use("app-3");
-        assert_eq!(*forgotten.lock().unwrap(), ["app-3"]);
-        assert!(core.usage_facts("app-3").is_empty());
-        assert!(!core.usage_facts("app-4").is_empty());
+    fn a_file_opened_from_its_page_counts_as_used() {
+        let core = core();
+        let path = &searches::native("C:\\google rust.txt");
+        let page = page(&core, "lumos.file-search/open-file-search");
+        core.execute_view_item(&page, path).unwrap();
+        assert_eq!(core.query("", 20)[0].id, *path);
+        assert_eq!(core.owner_of(path).unwrap().id, "lumos.file-search");
+        core.forget_use(path);
+        assert!(core.usage_facts(path).is_empty());
     }
 
     #[test]
@@ -2019,7 +2013,6 @@ pub(crate) mod tests {
         let core = LauncherCore::new(HostServices {
             applications: Rc::new(MockApps {
                 refusal: refusal.clone(),
-                ..MockApps::default()
             }),
             ..services()
         });
@@ -2051,17 +2044,17 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     struct MockApps {
-        forgotten: Arc<Mutex<Vec<String>>>,
         refusal: Arc<Mutex<Option<ApiError>>>,
     }
     impl ApplicationsApi for MockApps {
         fn list_apps(&self) -> Result<Vec<api::AppInfo>, ApiError> {
-            self.search_apps("only-apps", 10)
+            self.search_apps("only-apps", 10, &Uses::new())
         }
         fn search_apps(
             &self,
             query: &str,
             max_results: usize,
+            _uses: &Uses,
         ) -> Result<Vec<api::AppInfo>, ApiError> {
             if ["", "only-apps", "win", "app 0"].contains(&query) {
                 let apps = (0..max_results.min(10))
@@ -2088,9 +2081,6 @@ pub(crate) mod tests {
                 None => Ok(()),
             }
         }
-        fn forget_app_usage(&self, app_id: &str) {
-            self.forgotten.lock().unwrap().push(app_id.to_string());
-        }
     }
 
     #[derive(Default)]
@@ -2102,6 +2092,7 @@ pub(crate) mod tests {
             &self,
             query: &str,
             _max_results: usize,
+            _uses: &Uses,
         ) -> Result<Vec<api::FileInfo>, ApiError> {
             if query == "google rust" {
                 return Ok(vec![api::FileInfo {

@@ -4,6 +4,7 @@
 
 use nucleo::pattern::{Atom, AtomKind, CaseMatching, Normalization};
 use nucleo::{Config, Matcher, Nucleo, Utf32Str};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Every engine has its own pool and every worker its own buffers. Past eight
@@ -17,22 +18,11 @@ const MAX_EXAMINED: u32 = 2000;
 pub struct SearchItem {
     pub id: String,
     pub title: String,
-    pub usage_count: u32,
 }
 
 impl SearchItem {
     pub fn new(id: String, title: String) -> Self {
-        Self {
-            id,
-            title,
-            usage_count: 0,
-        }
-    }
-
-    #[must_use]
-    pub fn with_usage(mut self, usage_count: u32) -> Self {
-        self.usage_count = usage_count;
-        self
+        Self { id, title }
     }
 }
 
@@ -88,19 +78,13 @@ impl SearchEngine {
         self.items.is_empty()
     }
 
-    pub fn record_item_usage(&mut self, item_id: &str) {
-        if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
-            item.usage_count += 1;
-        }
-    }
-
-    pub fn forget_item_usage(&mut self, item_id: &str) {
-        if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
-            item.usage_count = 0;
-        }
-    }
-
-    pub fn search(&mut self, query: &str, max_results: usize) -> Vec<SearchResult> {
+    /// `uses` says how much items were used, by their ids. That lifts them.
+    pub fn search(
+        &mut self,
+        query: &str,
+        max_results: usize,
+        uses: &HashMap<String, f64>,
+    ) -> Vec<SearchResult> {
         let query_trimmed = query.trim();
         if query_trimmed.is_empty() {
             return self
@@ -147,7 +131,8 @@ impl SearchEngine {
         for matched in snapshot.matched_items(0..examined) {
             let item = &self.items[*matched.data as usize];
             // Usage can still lift an item that the matcher ranks below the limit.
-            if results.len() >= max_results && item.usage_count == 0 {
+            let score = uses.get(&item.id).copied().unwrap_or_default();
+            if results.len() >= max_results && score == 0.0 {
                 continue;
             }
             let text = matched.matcher_columns[0].slice(..);
@@ -159,10 +144,7 @@ impl SearchEngine {
                 continue;
             }
             let base_score = max_results.saturating_sub(results.len()) as u32;
-            let usage_boost = match item.usage_count {
-                0 => 0,
-                count => count.saturating_mul(15).saturating_add(20),
-            };
+            let usage_boost = (score * 15.0 + score.min(1.0) * 20.0) as u32;
             results.push(SearchResult {
                 item: item.clone(),
                 score: base_score.saturating_add(usage_boost),
@@ -279,8 +261,8 @@ mod tests {
             entry("1", "Visual Studio Code", "Editor"),
             entry("2", "Command Prompt", "cmd.exe"),
         ]);
-        assert_eq!(ids(&engine.search("studio", 10)), ["1"]);
-        assert_eq!(ids(&engine.search("cmd.exe", 10)), ["2"]);
+        assert_eq!(ids(&engine.search("studio", 10, &HashMap::new())), ["1"]);
+        assert_eq!(ids(&engine.search("cmd.exe", 10, &HashMap::new())), ["2"]);
     }
 
     #[test]
@@ -301,7 +283,11 @@ mod tests {
             entry("fox", "Firefox", ""),
             entry("notes", "MeetingNotes.txt", "D:\\Work\\2026"),
         ]);
-        assert!(engine.search("days till tuesday", 10).is_empty());
+        assert!(
+            engine
+                .search("days till tuesday", 10, &HashMap::new())
+                .is_empty()
+        );
         for (query, expected) in [
             ("vsc", "code"),
             ("vscode", "code"),
@@ -311,7 +297,11 @@ mod tests {
             ("notes work", "notes"),
             ("academy states", "state"),
         ] {
-            assert_eq!(ids(&engine.search(query, 10)), [expected], "{query}");
+            assert_eq!(
+                ids(&engine.search(query, 10, &HashMap::new())),
+                [expected],
+                "{query}"
+            );
         }
     }
 
@@ -320,7 +310,7 @@ mod tests {
         let mut engine = SearchEngine::new();
         let scattered = (0..50).map(|i| entry(&i.to_string(), "rxaexapxaoxarxaxt", ""));
         engine.set_items(scattered.chain([entry("good", "a long name with report", "")]));
-        assert_eq!(ids(&engine.search("report", 3)), ["good"]);
+        assert_eq!(ids(&engine.search("report", 3, &HashMap::new())), ["good"]);
     }
 
     #[test]
@@ -338,12 +328,16 @@ mod tests {
                 let text = &query[..end + letter.len_utf8()];
                 let mut fresh = SearchEngine::new();
                 fresh.set_items(items());
-                let expected = fresh.search(text, 20);
-                assert_eq!(ids(&typed.search(text, 20)), ids(&expected), "{text}");
+                let expected = fresh.search(text, 20, &HashMap::new());
+                assert_eq!(
+                    ids(&typed.search(text, 20, &HashMap::new())),
+                    ids(&expected),
+                    "{text}"
+                );
             }
         }
         typed.set_items([entry("new", "Work 31", "")]);
-        assert_eq!(ids(&typed.search("work 31", 10)), ["new"]);
+        assert_eq!(ids(&typed.search("work 31", 10, &HashMap::new())), ["new"]);
     }
 
     #[test]
@@ -351,37 +345,24 @@ mod tests {
         let mut engine = SearchEngine::new();
         engine.set_items([entry("a", "Alpha", ""), entry("b", "Beta", "")]);
         engine.set_items([entry("g", "Gamma", ""), entry("b", "Beta", "")]);
-        assert!(engine.search("alpha", 10).is_empty());
-        assert_eq!(ids(&engine.search("beta", 10)), ["b"]);
-        assert_eq!(ids(&engine.search("", 10)), ["g", "b"]);
+        assert!(engine.search("alpha", 10, &HashMap::new()).is_empty());
+        assert_eq!(ids(&engine.search("beta", 10, &HashMap::new())), ["b"]);
+        assert_eq!(ids(&engine.search("", 10, &HashMap::new())), ["g", "b"]);
     }
 
     #[test]
-    fn recorded_usage_lifts_an_item() {
-        let mut engine = SearchEngine::new();
-        engine.set_items([
-            entry("1", "Report One", ""),
-            entry("2", "Report Two", ""),
-            entry("3", "Report Six", ""),
-        ]);
-        let last = ids(&engine.search("report", 10))[2].to_string();
-        engine.record_item_usage(&last);
-        let results = engine.search("report", 10);
-        assert_eq!(results[0].item.id, last);
-        assert_eq!(results[0].item.usage_count, 1);
-        assert_eq!(results[1].item.usage_count, 0);
-    }
-
-    #[test]
-    fn forgotten_usage_lifts_only_the_others() {
+    fn what_is_used_more_comes_first() {
         let mut engine = SearchEngine::new();
         engine.set_items(["1", "2", "3"].map(|id| entry(id, &format!("Report {id}"), "")));
-        for id in ["2", "3", "3"] {
-            engine.record_item_usage(id);
-        }
-        assert_eq!(ids(&engine.search("report", 10)), ["3", "2", "1"]);
-        engine.forget_item_usage("3");
-        assert_eq!(ids(&engine.search("report", 10)), ["2", "1", "3"]);
+        let mut found = |uses: &[(&str, f64)]| {
+            let uses = uses.iter().map(|(id, used)| ((*id).to_string(), *used));
+            let results = engine.search("report", 10, &uses.collect());
+            ids(&results).join(" ")
+        };
+        assert_eq!(found(&[]), "1 2 3");
+        assert_eq!(found(&[("2", 1.0), ("3", 2.0)]), "3 2 1");
+        assert_eq!(found(&[("2", 1.0)]), "2 1 3");
+        assert_eq!(found(&[("3", 0.01)]), "1 2 3");
     }
 
     #[test]
@@ -389,8 +370,8 @@ mod tests {
         let mut engine = SearchEngine::new();
         let others = (0..200).map(|i| entry(&i.to_string(), &format!("report{i}"), ""));
         let (worst, text) = entry("used", "a much longer name than the others report", "");
-        engine.set_items(others.chain([(worst.with_usage(1), text), entry("off", "Other", "")]));
-        let found = engine.search("report", 50);
+        engine.set_items(others.chain([(worst, text), entry("off", "Other", "")]));
+        let found = engine.search("report", 50, &HashMap::from([("used".to_string(), 1.0)]));
         assert_eq!(found.len(), 50);
         let position = found.iter().position(|result| result.item.id == "used");
         assert_eq!(position, Some(16));
@@ -412,13 +393,13 @@ mod tests {
         });
 
         engine.set_items(synthetic_items);
-        let _ = engine.search("warmup", 10);
-        let _ = engine.search("App_999", 10);
+        let _ = engine.search("warmup", 10, &HashMap::new());
+        let _ = engine.search("App_999", 10, &HashMap::new());
 
         let mut elapsed_ms: Vec<u128> = Vec::with_capacity(RUNS);
         for _ in 0..RUNS {
             let start = Instant::now();
-            let results = engine.search("App_999", 10);
+            let results = engine.search("App_999", 10, &HashMap::new());
             elapsed_ms.push(start.elapsed().as_millis());
             assert!(!results.is_empty());
         }

@@ -12,8 +12,8 @@
 
 use api::{
     ApiError, BrowserApi, ClipboardApi, ClipboardContent, ClipboardImage, ComputerApi, FileInfo,
-    FileSearchApi, LauncherSystemApi, SettingTarget, SystemAction, WindowInfo, WindowsApi,
-    WindowsSetting, WindowsSettingsApi,
+    FileSearchApi, FormerUse, LauncherSystemApi, SettingTarget, SystemAction, Uses, WindowInfo,
+    WindowsApi, WindowsSetting, WindowsSettingsApi,
 };
 pub use api::{AppInfo, ApplicationsApi, StorageApi};
 pub use config::{SettingsFile, skin, theme};
@@ -75,6 +75,7 @@ struct Files {
     /// Persistent file index; `None` when the DB cannot be opened.
     index: Option<FileIndexer>,
     search: RefCell<SearchEngine>,
+    former_uses: RefCell<Vec<FormerUse>>,
 }
 
 impl Apps {
@@ -120,22 +121,32 @@ impl Files {
         let files = Self {
             index: FileIndexer::open(&data_folder().join("file_index.redb")).ok(),
             search: RefCell::new(SearchEngine::new()),
+            former_uses: RefCell::default(),
         };
-        files.reload();
+        files.former_uses.replace(files.reload());
         files
     }
 
-    fn reload(&self) {
+    /// Returns what was counted before the index stopped to.
+    fn reload(&self) -> Vec<FormerUse> {
         let Some(Ok(files)) = self.index.as_ref().map(FileIndexer::list_files) else {
-            return;
+            return Vec::new();
         };
+        let used = files.iter().filter(|file| file.usage_count > 0);
+        let former_uses = used
+            .map(|file| FormerUse {
+                path: file.path.clone(),
+                count: file.usage_count,
+                last_used: file.last_used_timestamp,
+            })
+            .collect();
         self.search
             .borrow_mut()
             .set_items(files.into_iter().map(|file| {
                 let match_text = format!("{} {}", file.name, file.path);
-                let item = SearchItem::new(file.path, file.name).with_usage(file.usage_count);
-                (item, match_text)
+                (SearchItem::new(file.path, file.name), match_text)
             }));
+        former_uses
     }
 }
 
@@ -193,6 +204,12 @@ impl LumosRuntime {
 
     pub fn apply_windows_settings(&self, settings: Vec<WindowsSetting>) {
         *self.windows_settings.borrow_mut() = settings.into();
+    }
+
+    /// What the file index counted up to 0.9, once. Ask before the first crawl,
+    /// which drops it.
+    pub fn take_former_uses(&self) -> Vec<FormerUse> {
+        self.files.former_uses.take()
     }
 
     /// Bring the file index in line with `scope` on a background thread.
@@ -292,27 +309,26 @@ impl ApplicationsApi for LumosRuntime {
         self.apps.find(app_id)
     }
 
-    fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
-        let results = self.apps.search.borrow_mut().search(query, max_results);
+    fn search_apps(
+        &self,
+        query: &str,
+        max_results: usize,
+        uses: &Uses,
+    ) -> Result<Vec<AppInfo>, ApiError> {
+        let mut engine = self.apps.search.borrow_mut();
+        let results = engine.search(query, max_results, uses);
         Ok(results
             .into_iter()
             .filter_map(|r| self.apps.find(&r.item.id))
             .collect())
     }
 
-    /// Launch by id; records the hit for usage-based ranking.
     fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
         let app = self
             .apps
             .find(app_id)
             .ok_or_else(|| ApiError::ItemNotFound(app_id.to_string()))?;
-        self.open(launch_target(app_id, &app.exec_path))?;
-        self.apps.search.borrow_mut().record_item_usage(app_id);
-        Ok(())
-    }
-
-    fn forget_app_usage(&self, app_id: &str) {
-        self.apps.search.borrow_mut().forget_item_usage(app_id);
+        self.open(launch_target(app_id, &app.exec_path))
     }
 }
 
@@ -323,8 +339,14 @@ fn is_deleted(path: &Path) -> bool {
 }
 
 impl FileSearchApi for LumosRuntime {
-    fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
-        let results = self.files.search.borrow_mut().search(query, max_results);
+    fn search_files(
+        &self,
+        query: &str,
+        max_results: usize,
+        uses: &Uses,
+    ) -> Result<Vec<FileInfo>, ApiError> {
+        let mut engine = self.files.search.borrow_mut();
+        let results = engine.search(query, max_results, uses);
         Ok(results
             .into_iter()
             .map(|r| FileInfo {
@@ -341,12 +363,7 @@ impl FileSearchApi for LumosRuntime {
     }
 
     fn open_file(&self, path: &str) -> Result<(), ApiError> {
-        self.open(Path::new(path))?;
-        if let Some(indexer) = &self.files.index {
-            indexer.record_file_usage_in_background(path.to_string());
-            self.files.search.borrow_mut().record_item_usage(path);
-        }
-        Ok(())
+        self.open(Path::new(path))
     }
 }
 

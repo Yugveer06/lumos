@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use crate::plugins::builtin_manifest;
+use crate::usage::Usage;
 use api::{ApiError, AppInfo, ApplicationsApi, Command, PluginManifest};
 
 #[must_use]
@@ -14,12 +15,12 @@ pub fn manifest() -> PluginManifest {
 
 pub struct ApplicationsPlugin {
     runtime: Rc<dyn ApplicationsApi>,
+    usage: Rc<Usage>,
 }
 
 impl ApplicationsPlugin {
-    #[must_use]
-    pub fn new(runtime: Rc<dyn ApplicationsApi>) -> Self {
-        Self { runtime }
+    pub(crate) fn new(runtime: Rc<dyn ApplicationsApi>, usage: Rc<Usage>) -> Self {
+        Self { runtime, usage }
     }
 }
 
@@ -50,7 +51,7 @@ impl api::CommandProvider for ApplicationsPlugin {
 
     fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
         self.runtime
-            .search_apps(text, max_results)
+            .search_apps(text, max_results, &self.usage.uses())
             .unwrap_or_default()
             .into_iter()
             .map(command)
@@ -64,10 +65,6 @@ impl api::CommandProvider for ApplicationsPlugin {
 
     fn listed_command(&self, command_id: &str) -> Option<Command> {
         self.runtime.app(command_id).map(command)
-    }
-
-    fn forget_use(&self, command_id: &str) {
-        self.runtime.forget_app_usage(command_id);
     }
 
     fn execute(&self, command_id: &str) -> Result<(), ApiError> {

@@ -207,6 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Index what the user wants to find, then reload the search engine if the
 /// files changed. The crawl never blocks the UI thread.
 fn refresh_file_index(runtime: &LumosRuntime, core: &LauncherCore) {
+    core.take_over_uses(runtime.take_former_uses());
     let Some(manifest) = core.manifest("lumos.file-search") else {
         return;
     };

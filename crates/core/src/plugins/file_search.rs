@@ -5,7 +5,10 @@ use std::rc::Rc;
 
 use crate::file_kind;
 use crate::plugins::builtin_manifest;
+use crate::usage::Usage;
 use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest};
+
+pub const ID: &str = "lumos.file-search";
 
 #[must_use]
 pub fn manifest() -> PluginManifest {
@@ -14,18 +17,33 @@ pub fn manifest() -> PluginManifest {
 
 pub struct FileSearchPlugin {
     runtime: Rc<dyn FileSearchApi>,
+    usage: Rc<Usage>,
 }
 
 impl FileSearchPlugin {
-    #[must_use]
-    pub fn new(runtime: Rc<dyn FileSearchApi>) -> Self {
-        Self { runtime }
+    pub(crate) fn new(runtime: Rc<dyn FileSearchApi>, usage: Rc<Usage>) -> Self {
+        Self { runtime, usage }
+    }
+}
+
+pub fn command(path: String) -> Command {
+    let name = path.rsplit(['\\', '/']).next();
+    let name = name.unwrap_or_default().to_string();
+    let (icon, kind) = file_kind::describe(&name);
+    Command {
+        id: path.clone(),
+        title: name,
+        subtitle: file_kind::shown_folder(&path),
+        kind,
+        icon: Some(icon.to_string()),
+        action: path,
+        ..Command::default()
     }
 }
 
 impl api::CommandProvider for FileSearchPlugin {
     fn id(&self) -> &'static str {
-        "lumos.file-search"
+        ID
     }
 
     fn name(&self) -> &'static str {
@@ -34,21 +52,10 @@ impl api::CommandProvider for FileSearchPlugin {
 
     fn query(&self, text: &str, max_results: usize) -> Vec<Command> {
         self.runtime
-            .search_files(text, max_results)
+            .search_files(text, max_results, &self.usage.uses())
             .unwrap_or_default()
             .into_iter()
-            .map(|file| {
-                let (icon, kind) = file_kind::describe(&file.name);
-                Command {
-                    id: file.path.clone(),
-                    title: file.name,
-                    subtitle: file_kind::shown_folder(&file.path),
-                    kind,
-                    icon: Some(icon.to_string()),
-                    action: file.path,
-                    ..Command::default()
-                }
-            })
+            .map(|file| command(file.path))
             .collect()
     }
 
@@ -74,5 +81,12 @@ impl api::CommandProvider for FileSearchPlugin {
             return Err(ApiError::ItemNotFound(command_id.to_string()));
         }
         self.runtime.open_file(command_id)
+    }
+
+    fn execute_view_item(&self, _command_id: &str, item_id: &str) -> Result<(), ApiError> {
+        self.execute(item_id)?;
+        let command = command(item_id.to_string());
+        self.usage.record(command, Some(ID.to_string()));
+        Ok(())
     }
 }
