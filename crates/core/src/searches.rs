@@ -159,6 +159,7 @@ fn core() -> LauncherCore {
     let files = FILES.map(String::from).into_iter().chain(songs);
     let files = files.map(|path| {
         let name = path.rsplit('\\').next().unwrap_or_default().to_string();
+        let path = native(&path);
         let text = format!("{name} {path}");
         (SearchItem::new(path, name), text)
     });
@@ -194,6 +195,16 @@ fn core() -> LauncherCore {
         }
     }
     core
+}
+
+/// Only absolute paths can be opened, and what those look like depends on the
+/// system.
+fn native(path: &str) -> String {
+    if cfg!(windows) {
+        path.to_string()
+    } else {
+        path.trim_start_matches("C:").replace('\\', "/")
+    }
 }
 
 fn engine(items: impl IntoIterator<Item = (SearchItem, String)>) -> RefCell<SearchEngine> {
