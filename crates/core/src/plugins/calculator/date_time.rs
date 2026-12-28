@@ -495,11 +495,17 @@ fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
                 .iter()
                 .position(|word| matches!(*word, "and" | "to"))?;
             let this_year = |words| moment_named(words, now, Occurrence::ThisYear);
-            let from = this_year(&dates[..and])?;
-            let end = &dates[and + 1..];
+            let (start, end) = (&dates[..and], &dates[and + 1..]);
+            let from = this_year(start)?;
             let to = this_year(end).filter(|to| to.at >= from.at);
             let after_from = || moment_named(end, now, Occurrence::Next(&from.at));
             let to = to.or_else(after_from)?;
+            // Only `today` and other fixed ends are still before the start.
+            let from = if to.at < from.at && is_weekday(start) {
+                moment_named(start, now, Occurrence::Previous(&to.at))?
+            } else {
+                from
+            };
             (*unit, from, to, false)
         }
         _ => {
@@ -754,9 +760,8 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
         });
     }
     let (time, date) = time_and_date(words)?;
-    let is_weekday = matches!(date, [name] if weekday(name).is_some());
     let occurrence = match occurrence {
-        Occurrence::ThisYear if is_weekday => Occurrence::Next(now),
+        Occurrence::ThisYear if is_weekday(date) => Occurrence::Next(now),
         _ => occurrence,
     };
     let at = |date: Date| local_moment(date.to_datetime(time), now, occurrence);
@@ -832,6 +837,12 @@ fn local_moment(
 
 fn start_of_day(date: Date, now: &ZonedDateTime) -> Option<ZonedDateTime> {
     date.to_zoned_datetime(now.time_zone().clone()).ok()
+}
+
+/// `monday` and `monday 9am`, which come again every week.
+fn is_weekday(words: &[&str]) -> bool {
+    let date = time_and_date(words).map_or(words, |(_, date)| date);
+    matches!(date, [name] if weekday(name).is_some())
 }
 
 /// Splits `5pm tomorrow` and `friday at 17:30`.
@@ -1290,6 +1301,71 @@ mod tests {
             let answer = at_time(query, &format!("{now}[Europe/Berlin]"));
             assert_eq!(answer.unwrap().0, value, "{query} on {now}");
         }
+    }
+
+    #[test]
+    fn a_range_from_a_weekday_reaches_back() {
+        check(&[
+            (
+                "days between monday and today",
+                "3 days",
+                "Mon, 21 Dec 2026",
+            ),
+            (
+                "days from monday to yesterday",
+                "2 days",
+                "Mon, 21 Dec 2026",
+            ),
+            ("days from thursday to today", "7 days", "Thu, 17 Dec 2026"),
+            (
+                "workdays from friday to today",
+                "4 workdays",
+                "Fri, 18 Dec 2026",
+            ),
+            (
+                "days from friday to 20 dec 2026",
+                "2 days",
+                "Fri, 18 Dec 2026",
+            ),
+            (
+                "hours from thursday 9am to now",
+                "1.5 hours",
+                "Thu, 24 Dec 2026, 09:00",
+            ),
+            (
+                "hours from thursday 5pm to now",
+                "161.5 hours",
+                "Thu, 17 Dec 2026, 17:00",
+            ),
+            (
+                "hours from 9am monday to now",
+                "73.5 hours",
+                "Mon, 21 Dec 2026, 09:00",
+            ),
+            ("days from monday to tomorrow", "4 days", "Mon, 21 Dec 2026"),
+            (
+                "days from monday to 20 dec 2026",
+                "6 days",
+                "Mon, 14 Dec 2026",
+            ),
+            (
+                "days from monday to 20 jan 2027",
+                "23 days",
+                "Mon, 28 Dec 2026",
+            ),
+            ("days from friday to monday", "3 days", "Fri, 25 Dec 2026"),
+            ("days from today to monday", "4 days", "Thu, 24 Dec 2026"),
+            (
+                "days from next monday to today",
+                "-4 days",
+                "Mon, 28 Dec 2026",
+            ),
+            (
+                "days between christmas and today",
+                "-1 day",
+                "Fri, 25 Dec 2026",
+            ),
+        ]);
     }
 
     #[test]
