@@ -363,7 +363,7 @@ fn calendar_question(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
     let today = now.date();
     let described = |rest: &[&str]| match rest {
         [] => Some(today),
-        _ => timestamp(rest, now)
+        _ => timestamp(rest, now, Occurrence::ThisYear)
             .map(|moment| moment.date())
             .or_else(|| date_named(rest, today, Occurrence::Next(now)))
             .or_else(|| Some(moment_expression(rest, now)?.0.date())),
@@ -510,7 +510,14 @@ fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
             if !has_number && !words.contains(&"today") {
                 return None;
             }
-            let named = |words| moment_named(words, now, Occurrence::ThisYear);
+            let written = |words| {
+                let at = timestamp(words, now, Occurrence::ThisYear)?;
+                Some(Moment { at, has_time: true })
+            };
+            // `thursday 5pm - thursday 9am` could mean two different weeks.
+            let day =
+                |words| moment_named(words, now, Occurrence::ThisYear).filter(|m| !m.has_time);
+            let named = |words| written(words).or_else(|| day(words));
             (
                 "time",
                 named(&words[minus + 1..])?,
@@ -736,7 +743,7 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
             has_time: true,
         });
     }
-    if let Some(at) = timestamp(words, now) {
+    if let Some(at) = timestamp(words, now, occurrence) {
         return Some(Moment { at, has_time: true });
     }
     let today = now.date();
@@ -752,18 +759,7 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
         Occurrence::ThisYear if is_weekday => Occurrence::Next(now),
         _ => occurrence,
     };
-    let zone = now.time_zone();
-    let at = |date: Date| {
-        // An hour happens twice when the clocks go back.
-        let wall = zone.to_ambiguous_timestamp(date.to_datetime(time));
-        let (first, second) = (wall.compatible().ok()?, wall.later().ok()?);
-        let moment = match occurrence {
-            Occurrence::Next(start) if first < start.timestamp() => second,
-            Occurrence::Previous(start) if second <= start.timestamp() => second,
-            _ => first,
-        };
-        Some(moment.to_zoned_datetime(zone.clone()))
-    };
+    let at = |date: Date| local_moment(date.to_datetime(time), now, occurrence);
     let moment = if date.is_empty() {
         match occurrence {
             Occurrence::Next(start) => {
@@ -804,18 +800,34 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
 }
 
 /// `2026-12-24T09:00`, in local time unless it names an offset.
-fn timestamp(words: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime> {
+fn timestamp(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> Option<ZonedDateTime> {
     let [text] = words else {
         return None;
     };
     if !text.contains('t') {
         return None;
     }
-    let zone = now.time_zone().clone();
     match text.parse::<Timestamp>() {
-        Ok(timestamp) => Some(timestamp.to_zoned_datetime(zone)),
-        Err(_) => text.parse::<DateTime>().ok()?.to_zoned_datetime(zone).ok(),
+        Ok(timestamp) => Some(timestamp.to_zoned_datetime(now.time_zone().clone())),
+        Err(_) => local_moment(text.parse().ok()?, now, occurrence),
     }
+}
+
+fn local_moment(
+    local: DateTime,
+    now: &ZonedDateTime,
+    occurrence: Occurrence,
+) -> Option<ZonedDateTime> {
+    let zone = now.time_zone();
+    // An hour happens twice when the clocks go back.
+    let ambiguous = zone.to_ambiguous_timestamp(local);
+    let (first, second) = (ambiguous.compatible().ok()?, ambiguous.later().ok()?);
+    let moment = match occurrence {
+        Occurrence::Next(start) if first < start.timestamp() => second,
+        Occurrence::Previous(start) if second <= start.timestamp() => second,
+        _ => first,
+    };
+    Some(moment.to_zoned_datetime(zone.clone()))
 }
 
 fn start_of_day(date: Date, now: &ZonedDateTime) -> Option<ZonedDateTime> {
@@ -1344,6 +1356,11 @@ mod tests {
                 "Thu, 24 Dec 2026, 10:30",
             ),
             (
+                "hours since christmas eve 5pm",
+                "8753.5 hours",
+                "Wed, 24 Dec 2025, 17:00",
+            ),
+            (
                 "hours until christmas eve 5pm",
                 "6.5 hours",
                 "Thu, 24 Dec 2026, 17:00",
@@ -1391,6 +1408,26 @@ mod tests {
                 "15 minutes",
             ),
             ("2026-10-25T02:45+02:00", "time until 2:30", "45 min"),
+            (
+                "2026-10-25T02:45+02:00",
+                "minutes until 2026-10-25T02:30",
+                "45 minutes",
+            ),
+            (
+                "2026-10-25T02:45+02:00",
+                "minutes until 2026-10-25T02:30+02:00",
+                "-15 minutes",
+            ),
+            (
+                "2026-10-25T02:45+01:00",
+                "minutes since 2026-10-25T02:30",
+                "15 minutes",
+            ),
+            (
+                "2026-10-25T02:30+02:00",
+                "minutes until 25 oct 2:30",
+                "0 minutes",
+            ),
             (
                 "2026-10-25T02:45+02:00",
                 "minutes since 25 oct 2:30",
@@ -1585,6 +1622,7 @@ mod tests {
             "days until 1/2/2027",
             "friday night",
             "from friday",
+            "thursday 5pm - thursday 9am",
             "week from monday",
             "days from",
             "days from hell",
