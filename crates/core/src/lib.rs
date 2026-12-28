@@ -474,7 +474,7 @@ impl LauncherCore {
         self.usage.forget(id);
     }
 
-    /// Takes over what the file index counted. Doing it again changes nothing.
+    /// Takes over what the file index counted up to 0.9. Works once.
     pub fn take_over_uses(&self, files: Vec<FormerUse>) {
         self.usage.take_over(files);
     }

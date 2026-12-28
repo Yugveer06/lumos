@@ -144,7 +144,7 @@ impl SearchEngine {
                 continue;
             }
             let base_score = max_results.saturating_sub(results.len()) as u32;
-            let usage_boost = (score * 15.0 + score.min(1.0) * 20.0) as u32;
+            let usage_boost = (score * 15.0 + score.min(1.0) * 20.0).round() as u32;
             results.push(SearchResult {
                 item: item.clone(),
                 score: base_score.saturating_add(usage_boost),
@@ -371,7 +371,11 @@ mod tests {
         let others = (0..200).map(|i| entry(&i.to_string(), &format!("report{i}"), ""));
         let (worst, text) = entry("used", "a much longer name than the others report", "");
         engine.set_items(others.chain([(worst, text), entry("off", "Other", "")]));
-        let found = engine.search("report", 50, &HashMap::from([("used".to_string(), 1.0)]));
+        let found = engine.search(
+            "report",
+            50,
+            &HashMap::from([("used".to_string(), 0.999_999)]),
+        );
         assert_eq!(found.len(), 50);
         let position = found.iter().position(|result| result.item.id == "used");
         assert_eq!(position, Some(16));

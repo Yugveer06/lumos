@@ -32,7 +32,7 @@ pub struct IndexedFile {
     pub name: String,
     pub size: u64,
     pub modified_secs: u64,
-    /// Counted up to 0.9 and only read since. The next crawl drops it.
+    /// Counted up to 0.9 and only read since.
     #[serde(default, skip_serializing)]
     pub usage_count: u32,
     #[serde(default, skip_serializing)]
@@ -230,7 +230,7 @@ fn update(db: &Database, found: &Walk) -> Result<bool, IndexerError> {
         for file in &found.files {
             if let Ok(Some(existing)) = table.get(file.path.as_str())
                 && let Ok(known) = rmp_serde::from_slice::<IndexedFile>(existing.value())
-                && known == *file
+                && (known.size, known.modified_secs) == (file.size, file.modified_secs)
             {
                 continue;
             }
@@ -414,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn former_counts_are_read_until_the_next_crawl() {
+    fn former_counts_stay_until_the_file_changes() {
         let dir = temp_dir("former");
         fs::write(dir.join("report.pdf"), b"pdf").unwrap();
         let indexer = FileIndexer::open(&temp_dir("former-db").join("test.redb")).unwrap();
@@ -438,9 +438,11 @@ mod tests {
             (known.usage_count, known.last_used_timestamp)
         };
         assert_eq!(store(7), (7, 1_700_000_000));
-        assert_eq!(crawl(), [true]);
-        assert_eq!(indexer.list_files().unwrap().remove(0), file);
         assert_eq!(crawl(), [false]);
+        assert_eq!(indexer.list_files().unwrap()[0].usage_count, 7);
+        fs::write(dir.join("report.pdf"), b"longer").unwrap();
+        assert_eq!(crawl(), [true]);
+        assert_eq!(indexer.list_files().unwrap()[0].usage_count, 0);
     }
 
     #[test]

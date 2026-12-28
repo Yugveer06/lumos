@@ -206,8 +206,7 @@ impl LumosRuntime {
         *self.windows_settings.borrow_mut() = settings.into();
     }
 
-    /// What the file index counted up to 0.9, once. Ask before the first crawl,
-    /// which drops it.
+    /// What the file index counted up to 0.9.
     pub fn take_former_uses(&self) -> Vec<FormerUse> {
         self.files.former_uses.take()
     }

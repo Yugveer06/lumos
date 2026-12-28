@@ -4,7 +4,7 @@
 use crate::plugins::clipboard::day_name;
 use crate::plugins::file_search;
 use crate::stored;
-use api::{Command, FormerUse, MetadataItem, StorageApi, Uses};
+use api::{ApiError, Command, FormerUse, MetadataItem, StorageApi, Uses};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const STORAGE_KEY: &str = "usage";
-const MAX_ENTRIES: usize = 200;
+/// Says that the counts of the file index are in here.
+const TAKEN_OVER_KEY: &str = "usage-has-files";
+const MAX_ENTRIES: usize = 1000;
 const HALF_LIFE_SECONDS: f64 = 30.0 * 24.0 * 60.0 * 60.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,33 +75,39 @@ impl Usage {
         self.uses.borrow().clone()
     }
 
-    /// Files opened from the root search were counted here as well.
+    /// Works once. Files opened from the root search were counted here as well.
     pub fn take_over(&self, files: Vec<FormerUse>) {
-        if files.is_empty() {
+        if files.is_empty() || self.storage.load(TAKEN_OVER_KEY).is_some() {
             return;
         }
         let mut entries = self.entries.borrow_mut();
         for file in files {
-            let score = f64::from(file.count);
-            if let Some(used) = entries.iter_mut().find(|used| used.command.id == file.path) {
-                if used.count < file.count {
-                    used.count = file.count;
-                    used.score = used.score.max(score);
-                }
-                continue;
-            }
             let time = Timestamp::from_second(file.last_used as i64).unwrap_or_default();
-            entries.push(Used {
+            let former = Used {
                 command: file_search::command(file.path),
                 plugin_id: Some(file_search::ID.to_string()),
                 count: file.count,
-                score,
+                score: f64::from(file.count),
                 last_opened: time.to_zoned_datetime(TimeZone::system()).to_string(),
-            });
+            };
+            let known = entries
+                .iter_mut()
+                .find(|used| used.command.id == former.command.id);
+            let Some(known) = known else {
+                entries.push(former);
+                continue;
+            };
+            known.count = known.count.max(former.count);
+            known.score = known.score.max(former.score);
+            if known.last_opened() < former.last_opened() {
+                known.last_opened = former.last_opened;
+            }
         }
         entries.sort_by_cached_key(|used| Reverse(used.last_opened()));
-        entries.truncate(MAX_ENTRIES);
-        self.save(&entries);
+        drop_least_used(&mut entries);
+        if self.save(&entries).is_ok() {
+            let _ = self.storage.save(TAKEN_OVER_KEY, "true");
+        }
     }
 
     /// Without a plugin, it stays that of the last time.
@@ -122,8 +130,9 @@ impl Usage {
             last_opened: now.to_string(),
         };
         entries.insert(0, used);
-        entries.truncate(MAX_ENTRIES);
-        self.save(&entries);
+        drop_least_used(&mut entries);
+        // Not worth interrupting anyone for.
+        let _ = self.save(&entries);
     }
 
     pub fn plugin_of(&self, id: &str) -> Option<String> {
@@ -137,16 +146,14 @@ impl Usage {
         let before = entries.len();
         entries.retain(|used| used.command.id != id);
         if entries.len() != before {
-            self.save(&entries);
+            let _ = self.save(&entries);
         }
     }
 
-    fn save(&self, entries: &[Used]) {
+    fn save(&self, entries: &[Used]) -> Result<(), ApiError> {
         self.uses.replace(uses_of(entries));
-        // Not worth interrupting anyone for.
-        if let Ok(text) = serde_json::to_string(entries) {
-            let _ = self.storage.save(STORAGE_KEY, &text);
-        }
+        let text = serde_json::to_string(entries).map_err(|e| ApiError::Plugin(e.to_string()))?;
+        self.storage.save(STORAGE_KEY, &text)
     }
 
     /// The first `max` that `choose` makes something of, from the command and
@@ -185,6 +192,19 @@ impl Usage {
     }
 }
 
+/// Never the one opened last, which has had no time to be used more.
+fn drop_least_used(entries: &mut Vec<Used>) {
+    let now = Timestamp::now();
+    while entries.len() > MAX_ENTRIES {
+        let scores = entries.iter().map(|used| used.score_at(now)).enumerate();
+        let least = scores.skip(1).min_by(|(_, a), (_, b)| a.total_cmp(b));
+        let Some((position, _)) = least else {
+            return;
+        };
+        entries.remove(position);
+    }
+}
+
 fn uses_of(entries: &[Used]) -> Rc<Uses> {
     let now = Timestamp::now();
     let uses = entries.iter();
@@ -196,6 +216,7 @@ fn uses_of(entries: &[Used]) -> Rc<Uses> {
 mod tests {
     use super::*;
     use crate::test_support::MemoryStorage;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn counts_and_orders_by_last_use() {
@@ -256,32 +277,84 @@ mod tests {
         assert_eq!(score(&Usage::open(storage), "old"), 30);
     }
 
-    #[test]
-    fn what_the_file_index_counted_is_taken_over_once() {
-        let usage = Usage::open(Arc::new(MemoryStorage::default()));
-        for path in ["both", "since", "since"] {
-            usage.record(file_search::command(path.to_string()), None);
-        }
-        let file = |path: &str, count, days| FormerUse {
+    fn former(path: &str, count: u32, days: i64) -> FormerUse {
+        FormerUse {
             path: path.to_string(),
             count,
             last_used: days_ago(days).as_second() as u64,
-        };
-        for _ in 0..2 {
-            usage.take_over(vec![
-                file("older", 4, 30),
-                file("both", 3, 9),
-                file("since", 1, 9),
-                file("page", 1, 0),
-            ]);
-            let entries = usage.entries.borrow();
-            let known: Vec<_> = entries
-                .iter()
-                .map(|used| (used.command.title.as_str(), used.count))
-                .collect();
-            let expected = [("since", 2), ("both", 3), ("page", 1), ("older", 4)];
-            assert_eq!(known, expected);
         }
-        assert!((usage.uses()["older"] - 2.0).abs() < 0.01);
+    }
+
+    fn counts(usage: &Usage) -> Vec<(String, u32)> {
+        let entries = usage.entries.borrow();
+        let known = entries.iter();
+        known
+            .map(|used| (used.command.title.clone(), used.count))
+            .collect()
+    }
+
+    #[test]
+    fn what_the_file_index_counted_is_taken_over_once() {
+        let storage = Arc::new(MemoryStorage::default());
+        let stored = |path: &str, count: u32, days| {
+            let time = days_ago(days).to_zoned_datetime(TimeZone::UTC).to_string();
+            let command = file_search::command(path.to_string());
+            serde_json::json!({ "command": command, "count": count, "last_opened": time })
+        };
+        let entries = serde_json::json!([stored("here", 2, 1), stored("page", 1, 180)]);
+        storage.save(STORAGE_KEY, &entries.to_string()).unwrap();
+        let files = || {
+            let files = [("here", 1, 9), ("page", 2, 0), ("only", 4, 30)];
+            Vec::from(files.map(|(path, count, days)| former(path, count, days)))
+        };
+        let usage = Usage::open(storage.clone());
+        usage.take_over(Vec::new());
+        usage.take_over(files());
+        let expected = [("page", 2), ("here", 2), ("only", 4)].map(|(id, n)| (id.to_string(), n));
+        assert_eq!(counts(&usage), expected);
+        for id in ["page", "only"] {
+            assert!((usage.uses()[id] - 2.0).abs() < 0.01, "{id}");
+        }
+
+        usage.forget("only");
+        let reopened = Usage::open(storage);
+        reopened.take_over(files());
+        assert_eq!(counts(&reopened), expected[..2]);
+    }
+
+    #[test]
+    fn taking_over_is_tried_again_if_it_could_not_be_saved() {
+        #[derive(Default)]
+        struct FullDisk(MemoryStorage, AtomicBool);
+        impl StorageApi for FullDisk {
+            fn load(&self, key: &str) -> Option<String> {
+                self.0.load(key)
+            }
+            fn save(&self, key: &str, text: &str) -> Result<(), ApiError> {
+                if self.1.load(Ordering::Relaxed) && key == STORAGE_KEY {
+                    return Err(ApiError::Platform("full".to_string()));
+                }
+                self.0.save(key, text)
+            }
+        }
+        let storage = Arc::new(FullDisk::default());
+        for is_full in [true, false] {
+            storage.1.store(is_full, Ordering::Relaxed);
+            Usage::open(storage.clone()).take_over(vec![former("a", 3, 0)]);
+            let is_known = Usage::open(storage.clone()).uses().contains_key("a");
+            assert_eq!(is_known, !is_full);
+        }
+    }
+
+    #[test]
+    fn the_least_used_makes_room_but_never_the_newest() {
+        let usage = Usage::open(Arc::new(MemoryStorage::default()));
+        let mut files = vec![former("often", 9, 40)];
+        files.extend((0..MAX_ENTRIES + 5).map(|i| former(&format!("twice {i}"), 2, 0)));
+        usage.take_over(files);
+        usage.record(file_search::command("new".to_string()), None);
+        let uses = usage.uses();
+        assert_eq!(uses.len(), MAX_ENTRIES);
+        assert!(uses.contains_key("often") && uses.contains_key("new"));
     }
 }
