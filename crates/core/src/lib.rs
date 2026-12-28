@@ -28,6 +28,8 @@ pub mod placeholder;
 pub mod plugin_registry;
 pub mod plugins;
 mod ready_made;
+#[cfg(test)]
+mod searches;
 mod settings;
 mod space_keys;
 mod stored;

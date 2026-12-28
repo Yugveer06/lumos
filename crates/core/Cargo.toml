@@ -17,5 +17,8 @@ serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+search.workspace = true
+
 [lints]
 workspace = true
