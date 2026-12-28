@@ -1354,6 +1354,7 @@ mod tests {
                 "Mon, 28 Dec 2026",
             ),
             ("days from friday to monday", "3 days", "Fri, 25 Dec 2026"),
+            ("days from friday to tomorrow", "0 days", "Fri, 25 Dec 2026"),
             ("days from today to monday", "4 days", "Thu, 24 Dec 2026"),
             (
                 "days from next monday to today",
