@@ -1,11 +1,11 @@
 //! Searches that must find the right thing first, among made-up applications,
 //! files, windows and settings.
 
-use crate::test_support::{MemorySettings, MockWindowsSettings};
+use crate::test_support::{MemorySettings, MemoryStorage, MockWindowsSettings};
 use crate::tests::services;
-use crate::{HostServices, LauncherCore};
+use crate::{HostServices, LauncherCore, Scope};
 use api::{
-    ApiError, AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget, SettingsApi,
+    ApiError, AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget, SettingsApi, Uses,
     WindowInfo, WindowsApi, WindowsSetting,
 };
 use search::{SearchEngine, SearchItem};
@@ -154,7 +154,37 @@ fn first(core: &LauncherCore, text: &str) -> [String; 2] {
     LIMITS.map(|limit| core.query(text, limit).swap_remove(0).title)
 }
 
+#[test]
+fn what_is_used_more_is_still_first_after_a_restart() {
+    let storage = Arc::new(MemoryStorage::default());
+    let apps = |core: &LauncherCore| {
+        core.query_in(Scope::Apps, "visual", 10)
+            .swap_remove(0)
+            .title
+    };
+    let core = core_with(storage.clone());
+    assert_eq!(apps(&core), "Visual Studio 2026");
+    core.run_item("Visual Studio Code").unwrap();
+    assert_eq!(apps(&core), "Visual Studio Code");
+
+    let core = core_with(storage);
+    assert_eq!(apps(&core), "Visual Studio Code");
+    core.forget_use("Visual Studio Code");
+    assert_eq!(apps(&core), "Visual Studio 2026");
+}
+
 fn core() -> LauncherCore {
+    let core = core_with(Arc::new(MemoryStorage::default()));
+    for (text, times) in OPENED {
+        let id = core.query(text, 10).swap_remove(0).id;
+        for _ in 0..times {
+            core.run_item(&id).unwrap();
+        }
+    }
+    core
+}
+
+fn core_with(storage: Arc<MemoryStorage>) -> LauncherCore {
     let songs = (1..=60).map(|n| format!("C:\\Users\\me\\Music\\Volume 40\\Track {n}.mp3"));
     let files = FILES.map(String::from).into_iter().chain(songs);
     let files = files.map(|path| {
@@ -177,7 +207,8 @@ fn core() -> LauncherCore {
     let settings = Arc::new(MemorySettings::default());
     let aliases = json!({ "Remote Desktop Connection": "re" });
     settings.set_value("lumos.applications", "aliases", Some(aliases));
-    let core = LauncherCore::new(HostServices {
+    LauncherCore::new(HostServices {
+        storage,
         applications: Rc::new(Apps(engine(applications))),
         file_search: Rc::new(Files(engine(files))),
         windows: Rc::new(Windows),
@@ -187,19 +218,12 @@ fn core() -> LauncherCore {
         }),
         settings,
         ..services()
-    });
-    for (text, times) in OPENED {
-        let id = core.query(text, 10).swap_remove(0).id;
-        for _ in 0..times {
-            core.run_item(&id).unwrap();
-        }
-    }
-    core
+    })
 }
 
 /// Only absolute paths can be opened, and what those look like depends on the
 /// system.
-fn native(path: &str) -> String {
+pub fn native(path: &str) -> String {
     if cfg!(windows) {
         path.to_string()
     } else {
@@ -229,8 +253,13 @@ impl ApplicationsApi for Apps {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError> {
         Ok(APPLICATIONS.map(app).into())
     }
-    fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError> {
-        let found = self.0.borrow_mut().search(query, max_results);
+    fn search_apps(
+        &self,
+        query: &str,
+        max_results: usize,
+        uses: &Uses,
+    ) -> Result<Vec<AppInfo>, ApiError> {
+        let found = self.0.borrow_mut().search(query, max_results, uses);
         Ok(found.iter().map(|found| app(&found.item.id)).collect())
     }
     fn app(&self, app_id: &str) -> Option<AppInfo> {
@@ -240,19 +269,24 @@ impl ApplicationsApi for Apps {
         if !APPLICATIONS.contains(&app_id) {
             return Err(ApiError::ItemNotFound(app_id.to_string()));
         }
-        self.0.borrow_mut().record_item_usage(app_id);
         Ok(())
-    }
-    fn forget_app_usage(&self, app_id: &str) {
-        self.0.borrow_mut().forget_item_usage(app_id);
     }
 }
 
 struct Files(RefCell<SearchEngine>);
 
 impl FileSearchApi for Files {
-    fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError> {
-        let found = self.0.borrow_mut().search(query, max_results).into_iter();
+    fn search_files(
+        &self,
+        query: &str,
+        max_results: usize,
+        uses: &Uses,
+    ) -> Result<Vec<FileInfo>, ApiError> {
+        let found = self
+            .0
+            .borrow_mut()
+            .search(query, max_results, uses)
+            .into_iter();
         let files = found.map(|found| FileInfo {
             path: found.item.id,
             name: found.item.title,
@@ -261,8 +295,7 @@ impl FileSearchApi for Files {
         });
         Ok(files.collect())
     }
-    fn open_file(&self, path: &str) -> Result<(), ApiError> {
-        self.0.borrow_mut().record_item_usage(path);
+    fn open_file(&self, _path: &str) -> Result<(), ApiError> {
         Ok(())
     }
     fn indexed_file_count(&self) -> usize {

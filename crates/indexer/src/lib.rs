@@ -25,15 +25,17 @@ const DATABASE_CACHE_BYTES: usize = 1024 * 1024;
 const FILE_CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("file_cache_v1");
 
 /// A file discovered by the indexer crawler. Paths are `String` so the DTO
-/// stays wasm-safe, mirroring `api::AppInfo`. Usage fields feed the central
-/// ranker.
+/// stays wasm-safe, mirroring `api::AppInfo`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexedFile {
     pub path: String,
     pub name: String,
     pub size: u64,
     pub modified_secs: u64,
+    /// Counted up to 0.9 and only read since.
+    #[serde(default, skip_serializing)]
     pub usage_count: u32,
+    #[serde(default, skip_serializing)]
     pub last_used_timestamp: u64,
 }
 
@@ -208,40 +210,6 @@ impl FileIndexer {
         }
         Ok(files)
     }
-
-    /// Counts one more use of the file at `path`, without waiting for the disk.
-    pub fn record_file_usage_in_background(&self, path: String) {
-        let db = Arc::clone(&self.db);
-        thread::spawn(move || {
-            let _ = record_usage(&db, &path);
-        });
-    }
-}
-
-/// Returns `false` when the path is not indexed.
-fn record_usage(db: &Database, path: &str) -> Result<bool, IndexerError> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let write_txn = db.begin_write()?;
-    let previous = {
-        let table = write_txn.open_table(FILE_CACHE_TABLE)?;
-        table
-            .get(path)?
-            .and_then(|guard| rmp_serde::from_slice::<IndexedFile>(guard.value()).ok())
-    };
-    let Some(mut file) = previous else {
-        return Ok(false);
-    };
-    file.usage_count = file.usage_count.saturating_add(1);
-    file.last_used_timestamp = now;
-    let bytes = rmp_serde::to_vec(&file)?;
-    {
-        let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
-        table.insert(path, bytes.as_slice())?;
-    }
-    write_txn.commit()?;
-    Ok(true)
 }
 
 #[derive(Default)]
@@ -252,8 +220,7 @@ struct Walk {
 }
 
 /// Makes the file table hold exactly what the walk of all roots found, except
-/// that known files of unreadable folders stay. Existing usage counts are
-/// preserved. Returns whether anything changed.
+/// that known files of unreadable folders stay. Returns whether anything changed.
 fn update(db: &Database, found: &Walk) -> Result<bool, IndexerError> {
     let write_txn = db.begin_write()?;
     let mut changed = false;
@@ -261,20 +228,15 @@ fn update(db: &Database, found: &Walk) -> Result<bool, IndexerError> {
         let mut table = write_txn.open_table(FILE_CACHE_TABLE)?;
 
         for file in &found.files {
-            let mut stored = file.clone();
-            // Preserve accumulated usage stats from previous crawls.
             if let Ok(Some(existing)) = table.get(file.path.as_str())
-                && let Ok(prev) = rmp_serde::from_slice::<IndexedFile>(existing.value())
+                && let Ok(known) = rmp_serde::from_slice::<IndexedFile>(existing.value())
+                && (known.size, known.modified_secs) == (file.size, file.modified_secs)
             {
-                stored.usage_count = prev.usage_count;
-                stored.last_used_timestamp = prev.last_used_timestamp;
-                if stored == prev {
-                    continue;
-                }
+                continue;
             }
             changed = true;
-            let bytes = rmp_serde::to_vec(&stored)?;
-            table.insert(stored.path.as_str(), bytes.as_slice())?;
+            let bytes = rmp_serde::to_vec(file)?;
+            table.insert(file.path.as_str(), bytes.as_slice())?;
         }
 
         let present: HashSet<&str> = found.files.iter().map(|file| file.path.as_str()).collect();
@@ -452,29 +414,35 @@ mod tests {
     }
 
     #[test]
-    fn test_file_indexer_preserves_usage_across_crawls() {
-        let dir = temp_dir("usage");
+    fn former_counts_stay_until_the_file_changes() {
+        let dir = temp_dir("former");
         fs::write(dir.join("report.pdf"), b"pdf").unwrap();
+        let indexer = FileIndexer::open(&temp_dir("former-db").join("test.redb")).unwrap();
+        let crawl = || {
+            let changes = indexer.crawl_async(scope([&dir]));
+            changes.iter().collect::<Vec<_>>()
+        };
+        assert_eq!(crawl(), [true]);
+        let file = indexer.list_files().unwrap().remove(0);
 
-        let db_path = dir.join("test.redb");
-        let indexer = FileIndexer::open(&db_path).unwrap();
-        let rx = indexer.crawl_async(scope([&dir]));
-        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
-
-        let path = dir.join("report.pdf").to_string_lossy().into_owned();
-        assert!(record_usage(&indexer.db, &path).unwrap());
-        assert!(record_usage(&indexer.db, &path).unwrap());
-
-        fs::write(dir.join("report.pdf"), b"longer pdf").unwrap();
-        let rx = indexer.crawl_async(scope([&dir]));
-        assert_eq!(rx.iter().collect::<Vec<_>>(), [true]);
-
-        let files = indexer.list_files().unwrap();
-        assert_eq!(files.len(), 1);
-        assert_eq!(files[0].usage_count, 2);
-        assert!(files[0].last_used_timestamp > 0);
-
-        assert!(!record_usage(&indexer.db, &dir.join("missing.txt").to_string_lossy()).unwrap());
+        let store = |count: u32| {
+            let row = (&file.path, &file.name, file.size, file.modified_secs);
+            let row = (row.0, row.1, row.2, row.3, count, 1_700_000_000_u64);
+            let write = indexer.db.begin_write().unwrap();
+            let bytes = rmp_serde::to_vec(&row).unwrap();
+            let mut table = write.open_table(FILE_CACHE_TABLE).unwrap();
+            table.insert(file.path.as_str(), bytes.as_slice()).unwrap();
+            drop(table);
+            write.commit().unwrap();
+            let known = indexer.list_files().unwrap().remove(0);
+            (known.usage_count, known.last_used_timestamp)
+        };
+        assert_eq!(store(7), (7, 1_700_000_000));
+        assert_eq!(crawl(), [false]);
+        assert_eq!(indexer.list_files().unwrap()[0].usage_count, 7);
+        fs::write(dir.join("report.pdf"), b"longer").unwrap();
+        assert_eq!(crawl(), [true]);
+        assert_eq!(indexer.list_files().unwrap()[0].usage_count, 0);
     }
 
     #[test]

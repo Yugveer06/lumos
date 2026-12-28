@@ -68,16 +68,36 @@ pub struct Command {
 pub trait ApplicationsApi: Send {
     fn list_apps(&self) -> Result<Vec<AppInfo>, ApiError>;
     fn app(&self, app_id: &str) -> Option<AppInfo>;
-    fn search_apps(&self, query: &str, max_results: usize) -> Result<Vec<AppInfo>, ApiError>;
+    fn search_apps(
+        &self,
+        query: &str,
+        max_results: usize,
+        uses: &Uses,
+    ) -> Result<Vec<AppInfo>, ApiError>;
     fn launch_app(&self, app_id: &str) -> Result<(), ApiError>;
-    /// Ranks it as if it was never launched.
-    fn forget_app_usage(&self, app_id: &str);
+}
+
+/// How much things were used lately, by their ids. One use today is 1.
+pub type Uses = HashMap<String, f64>;
+
+/// How often a file was opened, as the file index counted it up to 0.9.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormerUse {
+    pub path: String,
+    pub count: u32,
+    /// Seconds since 1970.
+    pub last_used: u64,
 }
 
 /// Indexed-file search surface. Implemented by the runtime over the
 /// `indexer` file table; consumed by core's file-search provider.
 pub trait FileSearchApi: Send {
-    fn search_files(&self, query: &str, max_results: usize) -> Result<Vec<FileInfo>, ApiError>;
+    fn search_files(
+        &self,
+        query: &str,
+        max_results: usize,
+        uses: &Uses,
+    ) -> Result<Vec<FileInfo>, ApiError>;
     fn open_file(&self, path: &str) -> Result<(), ApiError>;
     fn indexed_file_count(&self) -> usize;
 }
@@ -211,9 +231,6 @@ pub trait CommandProvider {
     /// The time to delete what the user no longer wants kept. While Settings is
     /// open, a choice can be one that is only passed on the way to another.
     fn settings_closed(&self) {}
-
-    /// The user wants a command ranked as if it was never used.
-    fn forget_use(&self, _command_id: &str) {}
 
     /// Whether a user command needs words typed after its title.
     fn takes_query(&self, _command_id: &str) -> bool {

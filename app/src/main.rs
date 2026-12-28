@@ -214,6 +214,7 @@ fn refresh_file_index(runtime: &LumosRuntime, core: &LauncherCore) {
     if !settings.is_enabled() {
         return;
     }
+    core.take_over_uses(runtime.take_former_uses());
     let scope = CrawlScope {
         roots: settings.list("folders").iter().map(PathBuf::from).collect(),
         ignored_names: settings.list("ignored_names"),

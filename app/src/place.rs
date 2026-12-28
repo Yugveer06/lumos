@@ -177,10 +177,13 @@ pub fn refresh(window: &LauncherWindow, core: &LauncherCore) {
     location.set_title(title.as_str().into());
 }
 
-/// What anyone can do with a command, whichever it is.
+/// What anyone can do with a result, most of it only if it is a command.
 pub fn command_groups(core: &LauncherCore, item_id: &str) -> Vec<Group> {
+    let is_used = !core.usage_facts(item_id).is_empty();
+    let reset = is_used.then(|| action(RESET_RANKING, "Reset Ranking", ""));
     let Some((plugin, command)) = core.command_behind(item_id) else {
-        return Vec::new();
+        let reset = reset.map(|reset| Group::new("", vec![reset]));
+        return reset.into_iter().collect();
     };
     if plugin.id == SYSTEM {
         return Vec::new();
@@ -190,9 +193,7 @@ pub fn command_groups(core: &LauncherCore, item_id: &str) -> Vec<Group> {
         set_up.push(action(SHORTCUT, "Set Shortcut…", ""));
     }
     set_up.push(action(COMMAND_SETTINGS, "Configure…", "Ctrl Shift ,"));
-    if !core.usage_facts(item_id).is_empty() {
-        set_up.push(action(RESET_RANKING, "Reset Ranking", ""));
-    }
+    set_up.extend(reset);
     let turn_off = PageAction {
         confirm: Some("Turn it off? Settings can turn it on again".to_string()),
         ..action(TURN_OFF, "Turn Off", "")
@@ -317,13 +318,13 @@ pub fn run(palette: &Palette, window: &LauncherWindow, id: &str, item_id: Option
             }
         }
         RESET_RANKING | TURN_OFF => {
-            let Some((plugin, command)) = command_at(palette, item_id) else {
-                return true;
-            };
+            let command = command_at(palette, item_id);
             let core = palette.core.borrow();
             if id == RESET_RANKING {
                 core.forget_use(item_id.unwrap_or_default());
-            } else if let Some(manifest) = core.manifest(&plugin) {
+            } else if let Some((plugin, command)) = command
+                && let Some(manifest) = core.manifest(&plugin)
+            {
                 core.settings_of(manifest)
                     .set_command_enabled(&command, false);
             }

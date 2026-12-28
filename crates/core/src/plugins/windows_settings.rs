@@ -183,7 +183,7 @@ mod tests {
     use crate::test_support::{MemorySettings, MockWindowsSettings, results};
     use crate::tests::services;
     use crate::{CoreError, HostServices, LauncherCore, MAX_SETTINGS_AMONG_ALL, Scope};
-    use api::{AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget};
+    use api::{AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget, Uses};
 
     struct Apps;
     impl ApplicationsApi for Apps {
@@ -199,13 +199,12 @@ mod tests {
         fn app(&self, _app_id: &str) -> Option<AppInfo> {
             None
         }
-        fn search_apps(&self, query: &str, max: usize) -> Result<Vec<AppInfo>, ApiError> {
+        fn search_apps(&self, query: &str, max: usize, _: &Uses) -> Result<Vec<AppInfo>, ApiError> {
             let mut apps = self.list_apps()?;
             apps.retain(|app| app.name.to_lowercase().contains(query));
             apps.truncate(max);
             Ok(apps)
         }
-        fn forget_app_usage(&self, _app_id: &str) {}
         fn launch_app(&self, app_id: &str) -> Result<(), ApiError> {
             Err(ApiError::ItemNotFound(app_id.to_string()))
         }
@@ -213,7 +212,12 @@ mod tests {
 
     struct Files;
     impl FileSearchApi for Files {
-        fn search_files(&self, query: &str, max: usize) -> Result<Vec<FileInfo>, ApiError> {
+        fn search_files(
+            &self,
+            query: &str,
+            max: usize,
+            _: &Uses,
+        ) -> Result<Vec<FileInfo>, ApiError> {
             let names = ["animation.gif", "mouse.txt", "my sound.wav"];
             let names = names.into_iter().filter(|name| name.contains(query));
             Ok(names
