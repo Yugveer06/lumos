@@ -477,6 +477,17 @@ fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
             (*unit, this_moment(), next(target)?, true)
         }
         [unit, "since", start @ ..] => (*unit, previous(start)?, this_moment(), true),
+        // `week from monday` means a week after it.
+        [unit, "from", date @ ..]
+            if unit.ends_with('s') && !date.iter().any(|word| matches!(*word, "and" | "to")) =>
+        {
+            let date = previous(date)?;
+            if date.at > *now {
+                (*unit, this_moment(), date, true)
+            } else {
+                (*unit, date, this_moment(), true)
+            }
+        }
         [unit, "between" | "from", dates @ ..] => {
             let and = dates
                 .iter()
@@ -1151,6 +1162,19 @@ mod tests {
     }
 
     #[test]
+    fn counts_from_a_single_date() {
+        check(&[
+            ("days from 18 oct", "67 days", "Sun, 18 Oct 2026"),
+            ("how many days from 25 dec", "364 days", "Thu, 25 Dec 2025"),
+            ("days from 18 oct 2027", "298 days", "Mon, 18 Oct 2027"),
+            ("days from 18 oct to today", "67 days", "Sun, 18 Oct 2026"),
+            ("weeks from 3 dec", "3 weeks", "Thu, 3 Dec 2026"),
+            ("hours from 9am", "1.5 hours", "Thu, 24 Dec 2026, 09:00"),
+            ("a week from monday", "Mon, 4 Jan 2027", "In 11 days"),
+        ]);
+    }
+
+    #[test]
     fn the_end_of_a_range_follows_its_start() {
         for (now, query, value) in [
             (
@@ -1307,6 +1331,10 @@ mod tests {
             "days until 1/2/2027",
             "friday night",
             "from friday",
+            "week from monday",
+            "days from",
+            "days from hell",
+            "days from 18 oct to",
             "99999 workdays ago",
         ] {
             assert_eq!(at(query), None, "{query}");
