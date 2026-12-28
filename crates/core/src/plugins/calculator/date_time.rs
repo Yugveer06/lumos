@@ -1168,6 +1168,7 @@ mod tests {
             ("how many days from 25 dec", "364 days", "Thu, 25 Dec 2025"),
             ("days from 18 oct 2027", "298 days", "Mon, 18 Oct 2027"),
             ("days from 18 oct to today", "67 days", "Sun, 18 Oct 2026"),
+            ("days from 18 oct and today", "67 days", "Sun, 18 Oct 2026"),
             ("weeks from 3 dec", "3 weeks", "Thu, 3 Dec 2026"),
             ("hours from 9am", "1.5 hours", "Thu, 24 Dec 2026, 09:00"),
             ("a week from monday", "Mon, 4 Jan 2027", "In 11 days"),
