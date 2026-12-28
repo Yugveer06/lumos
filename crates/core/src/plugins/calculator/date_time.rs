@@ -1,7 +1,7 @@
 //! Date arithmetic, countdowns and time-zone conversion.
 
 use super::Answer;
-use jiff::civil::{Date, Time, Weekday};
+use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{Span, Timestamp, Unit, ZonedDateTime};
 
@@ -451,7 +451,7 @@ struct Moment {
 
 fn countdown(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
     let next = |words: &[&str]| moment_named(words, now, Occurrence::Next(now));
-    let previous = |words: &[&str]| moment_named(words, now, Occurrence::Previous);
+    let previous = |words: &[&str]| moment_named(words, now, Occurrence::Previous(now));
     let this_moment = || Moment {
         at: now.clone(),
         has_time: true,
@@ -724,6 +724,9 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
             has_time: true,
         });
     }
+    if let Some(at) = timestamp(words, now) {
+        return Some(Moment { at, has_time: true });
+    }
     let today = now.date();
     if let Some(date) = date_named(words, today, occurrence) {
         return Some(Moment {
@@ -747,16 +750,48 @@ fn moment_named(words: &[&str], now: &ZonedDateTime, occurrence: Occurrence) -> 
                     moment
                 }
             }
-            Occurrence::Previous if at(today)? > *now => at(today.yesterday().ok()?)?,
+            Occurrence::Previous(_) if at(today)? > *now => at(today.yesterday().ok()?)?,
             _ => at(today)?,
         }
     } else {
-        at(date_named(date, today, occurrence)?)?
+        let named = |occurrence| at(date_named(date, today, occurrence)?);
+        let day = Span::new().days(1);
+        // Whether the day of `start` itself counts depends on the time.
+        match occurrence {
+            Occurrence::Next(start) => {
+                let (before, after) = (start.checked_sub(day).ok()?, start.checked_add(day).ok()?);
+                named(Occurrence::Next(&before))
+                    .filter(|moment| moment >= start)
+                    .or_else(|| named(Occurrence::Next(&after)))?
+            }
+            Occurrence::Previous(start) => {
+                let (before, after) = (start.checked_sub(day).ok()?, start.checked_add(day).ok()?);
+                named(Occurrence::Previous(&after))
+                    .filter(|moment| moment <= start)
+                    .or_else(|| named(Occurrence::Previous(&before)))?
+            }
+            Occurrence::ThisYear => named(occurrence)?,
+        }
     };
     Some(Moment {
         at: moment,
         has_time: true,
     })
+}
+
+/// `2026-12-24T09:00`, in local time unless it names an offset.
+fn timestamp(words: &[&str], now: &ZonedDateTime) -> Option<ZonedDateTime> {
+    let [text] = words else {
+        return None;
+    };
+    if !text.contains('t') {
+        return None;
+    }
+    let zone = now.time_zone().clone();
+    match text.parse::<Timestamp>() {
+        Ok(timestamp) => Some(timestamp.to_zoned_datetime(zone)),
+        Err(_) => text.parse::<DateTime>().ok()?.to_zoned_datetime(zone).ok(),
+    }
 }
 
 fn start_of_day(date: Date, now: &ZonedDateTime) -> Option<ZonedDateTime> {
@@ -785,13 +820,14 @@ enum Occurrence<'a> {
     ThisYear,
     /// The first one from then on.
     Next(&'a ZonedDateTime),
-    Previous,
+    /// The last one up to then.
+    Previous(&'a ZonedDateTime),
 }
 
 fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Date> {
     let start = match occurrence {
-        Occurrence::Next(start) => start.date(),
-        Occurrence::ThisYear | Occurrence::Previous => today,
+        Occurrence::Next(start) | Occurrence::Previous(start) => start.date(),
+        Occurrence::ThisYear => today,
     };
     match words {
         ["today" | "now"] => return Some(today),
@@ -821,7 +857,7 @@ fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Dat
         [name] => {
             if let Some(day) = weekday(name) {
                 let nth = match occurrence {
-                    Occurrence::Previous => -1,
+                    Occurrence::Previous(_) => -1,
                     Occurrence::ThisYear | Occurrence::Next(_) => 1,
                 };
                 return start.nth_weekday(nth, day).ok();
@@ -831,7 +867,7 @@ fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Dat
     }
     if let Some(this_year) = holiday(words, start.year()) {
         return match occurrence {
-            Occurrence::Previous if this_year > today => holiday(words, today.year() - 1),
+            Occurrence::Previous(_) if this_year > start => holiday(words, start.year() - 1),
             Occurrence::Next(_) | Occurrence::ThisYear if this_year < start => {
                 holiday(words, start.year() + 1)
             }
@@ -868,11 +904,16 @@ fn date_named(words: &[&str], today: Date, occurrence: Occurrence) -> Option<Dat
     if let Some(year) = year {
         return in_year(year);
     }
-    let this_year = in_year(start.year())?;
+    // Around 2100, two leap days are eight years apart.
+    let years = 0..=8;
     match occurrence {
-        Occurrence::Next(_) if this_year < start => in_year(start.year() + 1),
-        Occurrence::Previous if this_year > today => in_year(today.year() - 1),
-        _ => Some(this_year),
+        Occurrence::Next(_) => years
+            .filter_map(|years| in_year(start.year() + years))
+            .find(|date| *date >= start),
+        Occurrence::Previous(_) => years
+            .filter_map(|years| in_year(start.year() - years))
+            .find(|date| *date <= start),
+        Occurrence::ThisYear => in_year(start.year()),
     }
 }
 
@@ -1116,6 +1157,7 @@ mod tests {
     fn counts_between_dates() {
         check(&[
             ("days until christmas", "1 day", "Fri, 25 Dec 2026"),
+            ("days until 24 dec", "0 days", "Thu, 24 Dec 2026"),
             ("how many days until 1 mar", "67 days", "Mon, 1 Mar 2027"),
             ("weeks until dec 31st", "1 week", "Thu, 31 Dec 2026"),
             ("days since 25 dec", "364 days", "Thu, 25 Dec 2025"),
@@ -1215,6 +1257,99 @@ mod tests {
     }
 
     #[test]
+    fn the_time_decides_whether_today_counts() {
+        check(&[
+            (
+                "hours since thursday 9am",
+                "1.5 hours",
+                "Thu, 24 Dec 2026, 09:00",
+            ),
+            (
+                "hours since thursday 5pm",
+                "161.5 hours",
+                "Thu, 17 Dec 2026, 17:00",
+            ),
+            (
+                "hours until thursday 5pm",
+                "6.5 hours",
+                "Thu, 24 Dec 2026, 17:00",
+            ),
+            (
+                "hours until thursday 9am",
+                "166.5 hours",
+                "Thu, 31 Dec 2026, 09:00",
+            ),
+            (
+                "days since 24 dec 5pm",
+                "364.7 days",
+                "Wed, 24 Dec 2025, 17:00",
+            ),
+            (
+                "days until christmas eve 9am",
+                "364.9 days",
+                "Fri, 24 Dec 2027, 09:00",
+            ),
+            (
+                "hours since monday 9am",
+                "73.5 hours",
+                "Mon, 21 Dec 2026, 09:00",
+            ),
+            (
+                "hours since today 5pm",
+                "-6.5 hours",
+                "Thu, 24 Dec 2026, 17:00",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn timestamps_keep_their_time() {
+        check(&[
+            (
+                "hours since 2026-12-24T09:00",
+                "1.5 hours",
+                "Thu, 24 Dec 2026, 09:00",
+            ),
+            (
+                "hours until 2026-12-25T09:00:00",
+                "22.5 hours",
+                "Fri, 25 Dec 2026, 09:00",
+            ),
+            (
+                "hours since 2026-12-24T09:00Z",
+                "0.5 hours",
+                "Thu, 24 Dec 2026, 10:00",
+            ),
+            (
+                "hours since 2026-12-24T09:00+05:30",
+                "6 hours",
+                "Thu, 24 Dec 2026, 04:30",
+            ),
+            (
+                "2026-12-24T09:00 + 1 day",
+                "Fri, 25 Dec 2026, 09:00",
+                "Tomorrow",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn finds_the_nearest_leap_day() {
+        check(&[
+            ("days since 29 feb", "1029 days", "Thu, 29 Feb 2024"),
+            ("days until feb 29", "432 days", "Tue, 29 Feb 2028"),
+        ]);
+        for (now, query, value) in [
+            ("2028-02-29T10:30", "days since 29 feb", "0 days"),
+            ("2097-01-01T10:30", "days until 29 feb", "2614 days"),
+            ("2103-12-31T10:30", "days since 29 feb", "2861 days"),
+        ] {
+            let answer = at_time(query, &format!("{now}[Europe/Berlin]"));
+            assert_eq!(answer.unwrap().0, value, "{query} on {now}");
+        }
+    }
+
+    #[test]
     fn answers_calendar_questions() {
         check(&[
             ("when is easter 2026", "Sun, 5 Apr 2026", "263 days ago"),
@@ -1271,6 +1406,8 @@ mod tests {
             "25:00 to tokyo",
             "in 3 parsecs",
             "31 feb + 1 day",
+            "days since 31 feb",
+            "days until 30 feb",
             "from",
             "days until",
             "today - ",
