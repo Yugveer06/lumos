@@ -1,6 +1,6 @@
 //! Pages that show their items as tiles: where each goes, and which is next.
 
-use crate::{GridRow, GridTile, LauncherWindow, LumosTheme, ResultItem, Results};
+use crate::{GridRow, GridTile, LauncherWindow, LumosTheme, ResultItem, ResultSource, Results};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 
@@ -42,7 +42,7 @@ pub fn lay_out(window: &LauncherWindow, items: &[ResultItem]) {
             let starts_section = previous != Some(section);
             previous = Some(section);
             let tiles = items[first..first + count].iter().map(|item| GridTile {
-                font: font(&item.kind).into(),
+                font: font(item.source).into(),
                 text: item.icon_name.clone(),
             });
             let mut row = GridRow {
@@ -76,10 +76,10 @@ pub fn clear(window: &LauncherWindow) {
 
 /// Left to choose a font, Windows draws some emoji without colour and many
 /// symbols as empty boxes. An empty name stands for the usual font.
-fn font(kind: &str) -> &'static str {
-    match kind {
-        "Emoji" => "Segoe UI Emoji",
-        "Symbol" => "Segoe UI Symbol",
+fn font(source: ResultSource) -> &'static str {
+    match source {
+        ResultSource::Emoji => "Segoe UI Emoji",
+        ResultSource::Symbol => "Segoe UI Symbol",
         _ => "",
     }
 }

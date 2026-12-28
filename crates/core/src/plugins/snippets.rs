@@ -8,7 +8,7 @@ use crate::plugins::user_items::{
 use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, ClipboardApi, Command, CommandProvider, Form, FormError, FormField,
-    ItemDetail, MetadataItem, PageAction, PluginManifest, Preview, StorageApi,
+    ItemDetail, MetadataItem, PageAction, PluginManifest, Preview, Source, StorageApi,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -69,6 +69,7 @@ impl SnippetsPlugin {
             id: snippet.key(),
             title: snippet.name.clone(),
             subtitle: hint.to_string(),
+            source: Source::Snippet,
             kind: "Snippet".to_string(),
             icon: Some("snippet".to_string()),
             ..Command::default()

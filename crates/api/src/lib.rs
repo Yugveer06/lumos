@@ -40,6 +40,36 @@ pub struct AppInfo {
     pub icon_path: Option<String>,
 }
 
+impl AppInfo {
+    /// Whether it is a part of Windows, such as Task Manager, that Lumos lists
+    /// by itself.
+    #[must_use]
+    pub fn is_system_tool(&self) -> bool {
+        self.id.starts_with("sys:")
+    }
+}
+
+/// What a result is. Decides what can be done with it, unlike its label.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    App,
+    SystemTool,
+    File,
+    Window,
+    /// One of Lumos or of a plugin.
+    Command,
+    WindowsSetting,
+    Quicklink,
+    Snippet,
+    Answer,
+    Update,
+    Emoji,
+    Symbol,
+    /// Anything else on the page of a plugin.
+    #[default]
+    PluginItem,
+}
+
 /// A command surfaced to the UI. The host renders it; the provider executes it.
 /// For app-launch commands, `action` carries the `exec_path` (used for icon
 /// extraction and dispatch).
@@ -48,7 +78,9 @@ pub struct Command {
     pub id: String,
     pub title: String,
     pub subtitle: String,
-    /// One or two words for what it is, such as `App`.
+    #[serde(default)]
+    pub source: Source,
+    /// One or two words for what it is, such as `App`. Only to be read.
     #[serde(default)]
     pub kind: String,
     /// Name of an icon. On a `GridView` page, the text the tile shows.

@@ -13,12 +13,12 @@ use crate::skin;
 use crate::{
     Action, CORE_STATE, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest,
     LARGE_ICON_SIZE, LauncherWindow, Location, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem,
-    Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications,
+    ResultSource, Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications,
     settings_window, theme,
 };
 use api::{
-    ActionTarget, AfterAction, Command, PageAction, PageFilter, PageStatus, Preview, WidgetAction,
-    WidgetDescriptor, WidgetLayout,
+    ActionTarget, AfterAction, Command, PageAction, PageFilter, PageStatus, Preview, Source,
+    WidgetAction, WidgetDescriptor, WidgetLayout,
 };
 use launcher::{Activation, Chosen, CoreError, LauncherCore, ListView, SIGN_DELAY, Scope, about};
 use platform::image::RgbaImage;
@@ -647,6 +647,7 @@ fn result_item(
         title: command.title.as_str().into(),
         folder: folder.into(),
         subtitle: command.subtitle.into(),
+        source: shown_source(command.source),
         kind: command.kind.into(),
         icon_key: command.action.into(),
         icon,
@@ -658,10 +659,26 @@ fn result_item(
     }
 }
 
+macro_rules! same_sources {
+    ($($name:ident)*) => {
+        fn shown_source(source: Source) -> ResultSource {
+            match source { $(Source::$name => ResultSource::$name,)* }
+        }
+
+        fn source_of(shown: ResultSource) -> Source {
+            match shown { $(ResultSource::$name => Source::$name,)* }
+        }
+    };
+}
+same_sources!(
+    App SystemTool File Window Command WindowsSetting Quicklink Snippet Answer Update Emoji Symbol
+    PluginItem
+);
+
 /// For results that say nothing else about themselves.
 /// The name of the plugin that a command is from, unless it says the same.
 fn plugin_beside(core: &LauncherCore, command: &Command) -> Option<String> {
-    if command.kind != "Command" || !command.subtitle.is_empty() {
+    if command.source != Source::Command || !command.subtitle.is_empty() {
         return None;
     }
     let plugin = core.manifest(core.plugin_of(&command.id)?)?;
@@ -978,7 +995,7 @@ fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
         let has_more = known.preview != Preview::Icon || !facts.is_empty();
         (page_detail(known.preview, item, &facts), facts, has_more)
     } else {
-        let mut facts = facts(item);
+        let mut facts = facts(core, item);
         facts.extend(usage());
         // The type stands in the row already.
         let has_more = facts.len() > usize::from(!item.kind.is_empty());
@@ -1008,20 +1025,20 @@ fn icon_detail(item: &ResultItem) -> Detail {
 }
 
 /// What is known about a result without a page.
-fn facts(item: &ResultItem) -> Vec<Fact> {
+fn facts(core: &LauncherCore, item: &ResultItem) -> Vec<Fact> {
     let mut facts: Vec<Fact> = Vec::new();
     if !item.kind.is_empty() {
         facts.push(fact("Type", item.kind.clone()));
     }
     let is_path = Path::new(item.icon_key.as_str()).is_absolute();
     if !item.subtitle.is_empty() {
-        let label = match item.kind.as_str() {
-            _ if item.subtitle.starts_with("Type your text") => "Use",
-            "Quicklink" => "Link",
-            "Snippet" => "Text",
-            "Window" => "App",
-            "Answer" => "Calculation",
-            "Update" => "Details",
+        let label = match item.source {
+            _ if matches!(core.activation(&item.id), Activation::Complete(_)) => "Use",
+            ResultSource::Quicklink => "Link",
+            ResultSource::Snippet => "Text",
+            ResultSource::Window => "App",
+            ResultSource::Answer => "Calculation",
+            ResultSource::Update => "Details",
             _ if is_of_job(item) => "Details",
             _ => "Where",
         };
@@ -1109,6 +1126,7 @@ fn answer(widget: &WidgetDescriptor) -> Option<Command> {
         id: ANSWER.to_string(),
         title: right_value.clone(),
         subtitle: left_value.clone(),
+        source: Source::Answer,
         kind: "Answer".to_string(),
         icon: Some("calculator".to_string()),
         ..Command::default()
@@ -1156,7 +1174,7 @@ fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
         if !actions.is_empty() {
             return actions;
         }
-        let title = if item.kind == "Window" {
+        let title = if item.source == ResultSource::Window {
             "Switch to Window"
         } else {
             "Open"
@@ -1200,10 +1218,10 @@ fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
             })
             .collect();
     }
-    let title = match item.kind.as_str() {
-        "System" => "Run",
-        "Command" if core.activation(&item.id) == Activation::Run => "Run",
-        "Update" => "Restart to Update",
+    let title = match item.source {
+        ResultSource::SystemTool => "Run",
+        ResultSource::Command if core.activation(&item.id) == Activation::Run => "Run",
+        ResultSource::Update => "Restart to Update",
         _ => "Open",
     };
     let mut actions = vec![action("open", title, "Enter")];
@@ -1212,11 +1230,12 @@ fn usual_actions(core: &LauncherCore, item: &ResultItem) -> Vec<PageAction> {
 }
 
 fn path_actions(item: &ResultItem) -> Vec<PageAction> {
-    if !Path::new(item.icon_key.as_str()).is_absolute() || item.kind == "System" {
+    let is_path = Path::new(item.icon_key.as_str()).is_absolute();
+    if !is_path || item.source == ResultSource::SystemTool {
         return Vec::new();
     }
     let copy = action("copy-path", "Copy Path", "Ctrl Shift C");
-    if item.kind == "App" {
+    if item.source == ResultSource::App {
         vec![
             action("run-as-administrator", "Run as Administrator", "Ctrl Enter"),
             action("show-in-folder", "Show in Folder", "Ctrl O"),
@@ -1238,6 +1257,7 @@ fn chosen(item: &ResultItem, plugin_id: &str, action: &PageAction) -> Chosen {
             id: item.id.to_string(),
             title: item.title.to_string(),
             subtitle: item.subtitle.to_string(),
+            source: source_of(item.source),
             kind: item.kind.to_string(),
             icon: Some(item.icon_name.to_string()),
             action: item.icon_key.to_string(),
@@ -1693,7 +1713,7 @@ impl Palette {
             Ok(after) => self.finish(window, &after),
             Err(e) => {
                 eprintln!("{} was not opened: {e}", chosen.item.title);
-                let reason = if chosen.item.kind == "Command" {
+                let reason = if chosen.item.source == Source::Command {
                     e.to_string()
                 } else {
                     "It could not be opened. It may have been moved or deleted".to_string()
@@ -2044,6 +2064,26 @@ mod tests {
         assert_eq!(row(&["new", "a", "b"], 1), Some(2));
         assert_eq!(row(&["b", "a", "b"], 2), Some(2));
         assert_eq!(row(&["a", "c"], 1), None);
+    }
+
+    #[test]
+    fn a_label_does_not_decide_what_can_be_done() {
+        let offers = |source, kind: &str| {
+            let item = ResultItem {
+                source,
+                kind: kind.into(),
+                icon_key: std::env::temp_dir().to_string_lossy().as_ref().into(),
+                ..ResultItem::default()
+            };
+            let ids = path_actions(&item).into_iter().map(|action| action.id);
+            ids.collect::<Vec<_>>().join(" ")
+        };
+        let of_app = "run-as-administrator show-in-folder copy-path";
+        assert_eq!(offers(ResultSource::App, "Program"), of_app);
+        for source in [ResultSource::File, ResultSource::PluginItem] {
+            assert_eq!(offers(source, "App"), "show-in-folder copy-path");
+        }
+        assert_eq!(offers(ResultSource::SystemTool, "App"), "");
     }
 
     #[test]

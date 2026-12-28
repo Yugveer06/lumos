@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::plugins::builtin_manifest;
 use api::{
-    ApiError, Command, CommandProvider, PluginManifest, WINDOWS_SETTING_ID, WindowsSetting,
+    ApiError, Command, CommandProvider, PluginManifest, Source, WINDOWS_SETTING_ID, WindowsSetting,
     WindowsSettingsApi,
 };
 
@@ -131,6 +131,7 @@ fn command(setting: &WindowsSetting) -> Command {
         id: setting.id.clone(),
         title: setting.name.clone(),
         subtitle: setting.area.clone(),
+        source: Source::WindowsSetting,
         kind: "Setting".to_string(),
         icon: Some("settings".to_string()),
         ..Command::default()

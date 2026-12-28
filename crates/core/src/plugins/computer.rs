@@ -4,7 +4,7 @@
 use crate::plugins::builtin_manifest;
 use api::{
     AfterAction, ApiError, Command, CommandProvider, ComputerApi, Outcome, PluginManifest, RunNews,
-    SystemAction,
+    Source, SystemAction,
 };
 use std::cell::Cell;
 use std::sync::Arc;
@@ -135,6 +135,7 @@ impl CommandProvider for ComputerPlugin {
         let volume = asked_volume(text).map(|percent| Command {
             id: format!("{ID}/{VOLUME}{percent}"),
             title: format!("Set Volume to {percent} %"),
+            source: Source::Command,
             kind: "Command".to_string(),
             icon: Some("volume".to_string()),
             ..Command::default()

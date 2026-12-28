@@ -6,7 +6,7 @@ use crate::settings::PluginSettings;
 use crate::stored;
 use api::{
     AfterAction, ApiError, ClipboardApi, Command, CommandProvider, PageAction, PageFilter,
-    PluginManifest, StorageApi,
+    PluginManifest, Source, StorageApi,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -239,18 +239,21 @@ impl CommandProvider for EmojiPlugin {
         max_results: usize,
     ) -> Vec<Command> {
         let tone = self.settings.text("skin_tone");
-        let shown = |emoji: &Emoji, section: &str| Command {
-            id: emoji.text.to_string(),
-            title: emoji.name.to_string(),
-            kind: if self.catalog().groups[emoji.group] == TEXT_SYMBOLS {
-                "Symbol"
+        let shown = |emoji: &Emoji, section: &str| {
+            let (source, kind) = if self.catalog().groups[emoji.group] == TEXT_SYMBOLS {
+                (Source::Symbol, "Symbol")
             } else {
-                "Emoji"
+                (Source::Emoji, "Emoji")
+            };
+            Command {
+                id: emoji.text.to_string(),
+                title: emoji.name.to_string(),
+                source,
+                kind: kind.to_string(),
+                icon: Some(emoji.in_tone(&tone).into_owned()),
+                section: Some(section.to_string()),
+                ..Command::default()
             }
-            .to_string(),
-            icon: Some(emoji.in_tone(&tone).into_owned()),
-            section: Some(section.to_string()),
-            ..Command::default()
         };
         let group = filter.checked_sub(1);
         if !text.trim().is_empty() {
