@@ -54,6 +54,7 @@ const ICONS: &[(&str, &[u8])] = &icons![
     "package",
     "pause",
     "pdf",
+    "pencil",
     "play",
     "plus",
     "power",
@@ -61,6 +62,7 @@ const ICONS: &[(&str, &[u8])] = &icons![
     "restart",
     "search",
     "settings",
+    "shield",
     "sheet",
     "skip-back",
     "skip-forward",
@@ -160,7 +162,7 @@ fn symbol(name: &str) -> Image {
         let end = drawing.rfind("</g>")? + "</g>".len();
         let symbol = &drawing[start..end];
         let symbol = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"11 11 42 42\">{symbol}</svg>"
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"14 14 36 36\">{symbol}</svg>"
         );
         Image::load_from_svg_data(symbol.as_bytes()).ok()
     };
