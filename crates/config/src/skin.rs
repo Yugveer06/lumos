@@ -520,6 +520,7 @@ impl Skin {
         let parts = self.parts.iter().chain(&self.results.parts).chain(singles);
         let parts = parts.chain(styles.into_iter().flatten()).chain(of_menu);
         let parts = parts.chain(morphs).chain(&self.actions.frame);
+        let parts = parts.chain(&self.results.section);
         if parts
             .clone()
             .any(|part| !is_between(part.delay, 0.0, MOST_MS))

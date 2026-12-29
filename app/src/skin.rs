@@ -502,7 +502,7 @@ fn apply_parts(
         )
     };
     target.set_menu_button(place_of(Content::Menu));
-    let has_chips = own.iter().any(|part| part.show == Content::Filters);
+    let has_chips = skin.parts.iter().any(|part| part.show == Content::Filters);
     target.set_filter_button(place_of(if has_chips {
         Content::Filters
     } else {

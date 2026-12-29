@@ -166,6 +166,10 @@ export component LauncherWindow inherits Window {
     changed has-results => { root.content-changed(root.has-page, root.has-results); }
     property <bool> has-back: root.page-title != "" || root.details-open;
     changed has-back => { root.tell-skin(); }
+    function menu-pressed() {
+        if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
+    }
+
     function tell-skin() {
         Skin.filter-title = root.shown-filter;
         Skin.has-filter = root.shown-filter != "";
@@ -229,9 +233,7 @@ export component LauncherWindow inherits Window {
             has-form: root.form-open;
             opened: opened.now;
             turned: turned.now;
-            menu-clicked => {
-                if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
-            }
+            menu-clicked => { root.menu-pressed(); }
             filter-clicked => { root.open-filters(); }
             filter-chosen(index) => { root.filter-chosen(index); }
             closed => { root.escape-pressed(); }
@@ -291,7 +293,7 @@ export component LauncherWindow inherits Window {
                 escaped => { root.escape-pressed(); }
                 backspace-on-empty => { root.leave-page(); }
                 mark-clicked => {
-                    if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
+                    root.menu-pressed();
                 }
                 filters-clicked => { root.open-filters(); }
                 space-pressed => { root.space-pressed() }
@@ -379,6 +381,11 @@ export component LauncherWindow inherits Window {
             has-page: root.has-page;
             has-form: root.form-open;
             opened: opened.now;
+            menu-clicked => { root.menu-pressed(); }
+            filter-clicked => { root.open-filters(); }
+            filter-chosen(index) => { root.filter-chosen(index); }
+            closed => { root.escape-pressed(); }
+            dragged => { root.drag-window(); }
         }
 
         if !Skin.is-custom: TouchArea {

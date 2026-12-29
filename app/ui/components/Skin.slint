@@ -557,6 +557,7 @@ component Drawn inherits Rectangle {
         property <bool> has-preview: Results.detail.hero != HeroKind.icon && Results.detail.hero != HeroKind.answer;
         // While there is a preview, it takes the place of what else belongs to a result
         // and is only for when there is none.
+        property <bool> is-now: part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list) || (part.when == PartWhen.results && root.has-current) || (part.when == PartWhen.foot && (root.has-form || Results.items.length > 0)) || part.when == ((part.place > 0 ? self.index == Results.selected : root.has-current && self.has-preview) ? PartWhen.selected : PartWhen.not-selected);
         if part.show == PartKind.location && (Location.icon-name != "" || Location.message != "") && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list)): Rectangle {
             x: part.align == PartAlign.right ? part.x + part.width - self.width : part.x;
             y: part.y;
@@ -572,7 +573,7 @@ component Drawn inherits Rectangle {
                 part: part;
             }
         }
-        if part.show == PartKind.filters && (Skin.has-filter || Skin.page-title != ""): Chips {
+        if part.show == PartKind.filters && self.is-now && (Skin.has-filter || Skin.page-title != ""): Chips {
             x: part.x;
             y: part.y;
             width: part.width;
@@ -581,8 +582,7 @@ component Drawn inherits Rectangle {
             has-form: root.has-form;
             chosen(index) => { root.filter-chosen(index); }
         }
-        if part.show != PartKind.location && part.show != PartKind.filters && (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter)
-            && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list) || (part.when == PartWhen.results && root.has-current) || (part.when == PartWhen.foot && (root.has-form || Results.items.length > 0)) || part.when == ((part.place > 0 ? self.index == Results.selected : root.has-current && self.has-preview) ? PartWhen.selected : PartWhen.not-selected)): PartView {
+        if part.show != PartKind.location && part.show != PartKind.filters && (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter) && self.is-now: PartView {
             part: part;
             clock: root.opened;
             item: root.has-page ? { title: Results.detail.title } : Results.items[index];
@@ -629,12 +629,22 @@ export component SkinAbove inherits Rectangle {
     in property <bool> has-page;
     in property <bool> has-form;
     in property <float> opened;
+    callback menu-clicked();
+    callback filter-clicked();
+    callback filter-chosen(int);
+    callback closed();
+    callback dragged();
 
     Drawn {
         parts: Skin.above-parts;
         has-form: root.has-form;
         has-page: root.has-page;
         opened: root.opened;
+        menu-clicked => { root.menu-clicked(); }
+        filter-clicked => { root.filter-clicked(); }
+        filter-chosen(index) => { root.filter-chosen(index); }
+        closed => { root.closed(); }
+        dragged => { root.dragged(); }
     }
     if Skin.actions-frame.is-set && !root.has-form && Results.items.length > 0: Rectangle {
         x: Skin.actions.x;
