@@ -111,6 +111,10 @@ impl PlatformServices for WindowsPlatformServices {
         launch(path, "runas")
     }
 
+    fn currency(&self) -> Option<String> {
+        desktop::currency()
+    }
+
     fn appearance(&self) -> SystemAppearance {
         desktop::appearance()
     }

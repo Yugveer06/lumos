@@ -1,8 +1,7 @@
-"""Draws app/assets/icons: a Phosphor symbol on a gradient tile for every name.
+"""Draws app/assets/icons: a Lucide symbol on a coloured tile for every name.
 
 Run it after changing ICONS, and add new names to app/src/icons.rs and to
-`Icon` in crates/api/src/icon.rs. Symbols are filled where a solid shape can
-still be recognized, and bold lines otherwise.
+`Icon` in crates/api/src/icon.rs. Menus show the symbol without its tile.
 """
 
 import re
@@ -10,93 +9,93 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 
-PHOSPHOR = "https://unpkg.com/@phosphor-icons/core@2.1.1/assets"
+LUCIDE = "https://unpkg.com/lucide-static@1.31.0/icons"
 
-BLUE = "#5aaeff #1763e0"
-CYAN = "#5fd3f7 #0a84c6"
-TEAL = "#52dfcd #0b8f86"
-GREEN = "#5fdc96 #0f9a5c"
-AMBER = "#ffcb55 #e08a00"
-ORANGE = "#ffa45c #e8550f"
-RED = "#ff7d77 #d92c35"
-PINK = "#ff8cc6 #d92b83"
-VIOLET = "#b795ff #7441e6"
-INDIGO = "#8c97ff #4a4be0"
-GRAPHITE = "#666c79 #2c2f38"
+BLUE = "#4a94f0 #2f78dd"
+CYAN = "#35b0dc #1b8fbe"
+TEAL = "#2fb3a5 #189487"
+GREEN = "#3db678 #239a5e"
+AMBER = "#eda52f #d48a12"
+ORANGE = "#f0813f #dc6524"
+RED = "#ea5f5c #d3423f"
+PINK = "#e564a4 #cd4489"
+VIOLET = "#9672ea #7a53d3"
+INDIGO = "#6f79e8 #555ed2"
+GRAPHITE = "#646a77 #4b505b"
 
 ICONS = {
-    "app": ("squares-four-fill", BLUE),
-    "archive": ("archive-fill", AMBER),
-    "arrow-down": ("arrow-fat-down-fill", GRAPHITE),
-    "arrow-left": ("arrow-fat-left-fill", GRAPHITE),
-    "arrow-right": ("arrow-fat-right-fill", GRAPHITE),
-    "arrow-up": ("arrow-fat-up-fill", GRAPHITE),
-    "audio": ("music-notes-fill", PINK),
-    "bell": ("bell-fill", RED),
-    "calculator": ("calculator-fill", GREEN),
-    "camera": ("camera-fill", GRAPHITE),
-    "check": ("check-fat-fill", GREEN),
-    "clipboard": ("clipboard-text-fill", ORANGE),
-    "clock": ("clock-fill", INDIGO),
-    "code": ("code-bold", INDIGO),
-    "color": ("palette-fill", PINK),
-    "command": ("terminal-bold", GRAPHITE),
-    "download": ("download-simple-bold", BLUE),
-    "emoji": ("smiley-fill", AMBER),
-    "eye": ("eye-fill", CYAN),
-    "file": ("file-fill", GRAPHITE),
-    "file-search": ("file-magnifying-glass-fill", CYAN),
-    "folder": ("folder-fill", BLUE),
-    "github": ("git-pull-request-bold", GRAPHITE),
-    "globe": ("globe-hemisphere-west-fill", BLUE),
-    "heart": ("heart-fill", RED),
-    "home": ("house-fill", ORANGE),
-    "image": ("image-fill", TEAL),
-    "keyboard": ("keyboard-fill", GRAPHITE),
-    "link": ("link-bold", INDIGO),
-    "lock": ("lock-simple-fill", AMBER),
-    "mail": ("envelope-simple-fill", BLUE),
-    "map-pin": ("map-pin-fill", RED),
-    "microphone": ("microphone-fill", RED),
-    "minus": ("minus-bold", RED),
-    "monitor": ("monitor-fill", TEAL),
-    "moon": ("moon-fill", INDIGO),
-    "package": ("package-fill", ORANGE),
-    "pause": ("pause-fill", GRAPHITE),
-    "pdf": ("file-pdf-fill", RED),
-    "play": ("play-fill", GREEN),
-    "plus": ("plus-bold", GREEN),
-    "power": ("power-bold", RED),
-    "puzzle": ("puzzle-piece-fill", VIOLET),
-    "restart": ("arrow-clockwise-bold", ORANGE),
-    "search": ("magnifying-glass-bold", CYAN),
-    "settings": ("gear-six-fill", GRAPHITE),
-    "sheet": ("table-fill", GREEN),
-    "skip-back": ("skip-back-fill", GRAPHITE),
-    "skip-forward": ("skip-forward-fill", GRAPHITE),
-    "slides": ("presentation-fill", ORANGE),
-    "snippet": ("quotes-fill", PINK),
-    "sort": ("sort-ascending-bold", INDIGO),
-    "star": ("star-fill", AMBER),
-    "terminal": ("terminal-window-fill", INDIGO),
-    "text-file": ("file-text-fill", BLUE),
-    "trash": ("trash-fill", RED),
-    "upload": ("upload-simple-bold", BLUE),
-    "video": ("film-strip-fill", VIOLET),
-    "volume": ("speaker-high-fill", PINK),
-    "volume-off": ("speaker-slash-fill", GRAPHITE),
-    "web": ("globe-simple-bold", CYAN),
-    "wifi": ("wifi-high-bold", BLUE),
-    "window": ("app-window-fill", TEAL),
-    "x": ("x-bold", RED),
-    "zap": ("lightning-fill", AMBER),
+    "app": ("layout-grid", BLUE),
+    "archive": ("archive", AMBER),
+    "arrow-down": ("arrow-down", GRAPHITE),
+    "arrow-left": ("arrow-left", GRAPHITE),
+    "arrow-right": ("arrow-right", GRAPHITE),
+    "arrow-up": ("arrow-up", GRAPHITE),
+    "audio": ("music", PINK),
+    "bell": ("bell", RED),
+    "calculator": ("calculator", GREEN),
+    "camera": ("camera", GRAPHITE),
+    "check": ("check", GREEN),
+    "clipboard": ("clipboard", ORANGE),
+    "clock": ("clock", INDIGO),
+    "code": ("code", INDIGO),
+    "color": ("palette", PINK),
+    "command": ("terminal", GRAPHITE),
+    "download": ("download", BLUE),
+    "emoji": ("smile", AMBER),
+    "eye": ("eye", CYAN),
+    "file": ("file", GRAPHITE),
+    "file-search": ("file-search", CYAN),
+    "folder": ("folder", BLUE),
+    "github": ("git-pull-request", GRAPHITE),
+    "globe": ("globe", BLUE),
+    "heart": ("heart", RED),
+    "home": ("house", ORANGE),
+    "image": ("image", TEAL),
+    "keyboard": ("keyboard", GRAPHITE),
+    "link": ("link", INDIGO),
+    "lock": ("lock", AMBER),
+    "mail": ("mail", BLUE),
+    "map-pin": ("map-pin", RED),
+    "microphone": ("mic", RED),
+    "minus": ("minus", RED),
+    "monitor": ("monitor", TEAL),
+    "moon": ("moon", INDIGO),
+    "package": ("package", ORANGE),
+    "pause": ("pause", GRAPHITE),
+    "pdf": ("file-type", RED),
+    "pencil": ("pencil", BLUE),
+    "play": ("play", GREEN),
+    "plus": ("plus", GREEN),
+    "power": ("power", RED),
+    "puzzle": ("puzzle", VIOLET),
+    "restart": ("rotate-cw", ORANGE),
+    "search": ("search", CYAN),
+    "settings": ("settings", GRAPHITE),
+    "sheet": ("table", GREEN),
+    "shield": ("shield-check", TEAL),
+    "skip-back": ("skip-back", GRAPHITE),
+    "skip-forward": ("skip-forward", GRAPHITE),
+    "slides": ("presentation", ORANGE),
+    "snippet": ("quote", PINK),
+    "sort": ("arrow-down-wide-narrow", INDIGO),
+    "star": ("star", AMBER),
+    "terminal": ("square-terminal", INDIGO),
+    "text-file": ("file-text", BLUE),
+    "trash": ("trash-2", RED),
+    "upload": ("upload", BLUE),
+    "video": ("film", VIOLET),
+    "volume": ("volume-2", PINK),
+    "volume-off": ("volume-x", GRAPHITE),
+    "web": ("earth", CYAN),
+    "wifi": ("wifi", BLUE),
+    "window": ("app-window", TEAL),
+    "x": ("x", RED),
+    "zap": ("zap", AMBER),
 }
 
 TILE = """<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\
-<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{light}"/><stop offset="1" stop-color="{dark}"/></linearGradient>\
-<linearGradient id="e" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".5" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".16"/></linearGradient></defs>\
-<rect x="2" y="2" width="60" height="60" rx="16" fill="url(#t)"/>\
-<rect x="3" y="3" width="58" height="58" rx="15" fill="none" stroke="url(#e)" stroke-width="2"/>\
+<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{light}"/><stop offset="1" stop-color="{dark}"/></linearGradient></defs>\
+<rect x="2" y="2" width="60" height="60" rx="15" fill="url(#t)"/>\
 {symbol}</svg>
 """
 
@@ -108,10 +107,13 @@ LOGO = """<g transform="translate(9.5 11.5) scale(2.16)" fill="none" stroke-line
 
 
 def symbol(name: str) -> str:
-    weight = name.rsplit("-", 1)[1]
-    with urlopen(f"{PHOSPHOR}/{weight}/{name}.svg", timeout=30) as answer:
-        paths = "".join(re.findall(r"<path[^>]*/>", answer.read().decode()))
-    return f'<g transform="translate(13 13) scale(.1484)" fill="#fff">{paths}</g>'
+    with urlopen(f"{LUCIDE}/{name}.svg", timeout=30) as answer:
+        drawing = re.search(r"<svg[^>]*>(.*)</svg>", answer.read().decode(), re.DOTALL)
+    shapes = "".join(line.strip() for line in drawing[1].splitlines())
+    return (
+        '<g transform="translate(15 15) scale(1.4167)" fill="none" stroke="#fff" '
+        f'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">{shapes}</g>'
+    )
 
 
 def main() -> None:

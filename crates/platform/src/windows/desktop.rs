@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Globalization::{GEO_CURRENCYCODE, GetGeoInfoEx, GetUserDefaultGeoName};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
@@ -87,6 +88,27 @@ pub fn appearance() -> SystemAppearance {
         has_motion: has_motion(),
         has_transparency: number(PERSONALIZE, "EnableTransparency") != Some(0),
     }
+}
+
+/// Goes by the country, as many people prefer how another one writes dates.
+pub fn currency() -> Option<String> {
+    let mut country = [0u16; 16];
+    let mut code = [0u16; 9];
+    // SAFETY: The lengths match the buffers, and the name is null-terminated
+    // as soon as it is found.
+    let length = unsafe {
+        if GetUserDefaultGeoName(country.as_mut_ptr(), country.len() as i32) == 0 {
+            return None;
+        }
+        GetGeoInfoEx(
+            country.as_ptr(),
+            GEO_CURRENCYCODE,
+            code.as_mut_ptr(),
+            code.len() as i32,
+        )
+    };
+    let length = usize::try_from(length).ok()?.checked_sub(1)?;
+    String::from_utf16(&code[..length]).ok()
 }
 
 /// Red, green, blue and an unused byte for each shade: three lighter ones from
