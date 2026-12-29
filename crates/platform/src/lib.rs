@@ -166,6 +166,8 @@ pub struct GlassPane {
     pub entrance: PaneEntrance,
     pub delay: f32,
     pub time: PaneTime,
+    /// Its top moves down when there are few results.
+    pub can_shrink: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,6 +322,8 @@ pub trait PlatformServices: Send + Sync {
     }
     /// Shows only the glass that is there with this.
     fn show_glass_of(&self, _content: Content) {}
+    /// Moves the top of the glass that can shrink down by this much.
+    fn shrink_glass(&self, _by: f32) {}
 
     /// Apply native OS window vibrancy/backdrop effects.
     fn apply_window_vibrancy(

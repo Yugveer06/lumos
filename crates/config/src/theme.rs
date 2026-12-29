@@ -25,8 +25,9 @@ pub const DEFAULT_THEME: &str = "Windows";
 /// For people who want to write a theme.
 pub const GUIDE: &str = include_str!("../themes/README.md");
 const GLASS: &str = include_str!("../themes/glass.toml");
-const BUILT_IN: [&str; 9] = [
+const BUILT_IN: [&str; 10] = [
     include_str!("../themes/windows.toml"),
+    include_str!("../themes/fluent.toml"),
     GLASS,
     include_str!("../themes/beam.toml"),
     include_str!("../themes/ink.toml"),

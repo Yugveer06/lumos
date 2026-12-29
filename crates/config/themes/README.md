@@ -134,6 +134,7 @@ Everything is made of parts: a box, with something in it.
 | --- | --- |
 | `text`, `picture` | Your own `text` or `file` |
 | `icon`, `title`, `subtitle`, `kind`, `index` | Of the result it is in, elsewhere of the selected one |
+| `used` | When a result was last used, and its kind: `4 days ago • App` |
 | `state`, `progress` | How an action is doing; until then `state` is the kind, `progress` nothing |
 | `preview`, `facts` | More about the selected result |
 | `count`, `message`, `filter` | Number of results, what Lumos has to say, the chosen filter |
@@ -147,6 +148,7 @@ Everything is made of parts: a box, with something in it.
 | `selected` | It is selected | The selected result has a preview |
 | `not-selected` | It is not | It has none |
 | `hovered` | The pointer is on it | |
+| `details` | Its details are open inside of it, see `details_height` | |
 | `list`, `results` | | No grid or form is open; for `results`, something was found as well |
 | `page` | | A grid or form is open |
 
@@ -161,6 +163,8 @@ Everything is made of parts: a box, with something in it.
 | `row_height` | 14 to 300 |
 | `columns` | Results beside each other |
 | `growth` | How much taller the selected one is |
+| `details_height` | How much taller it gets for its details, which open inside of it then instead of as a page |
+| `least_height` | With few results, the launcher gets lower, but leaves them this much. What begins above them moves down |
 | `section_x` | Where names of sections begin |
 | `section` | One part, for how they are written: `font`, `size`, `weight`, `color` |
 | `end` | Free space behind the last one, for what floats above |

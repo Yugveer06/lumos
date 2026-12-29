@@ -9,7 +9,7 @@ use windows::Foundation::TimeSpan;
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionEasingFunction, Compositor, ContainerVisual, SpriteVisual,
+    CompositionEasingFunction, Compositor, ContainerVisual, RectangleClip, SpriteVisual,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -35,6 +35,7 @@ const USUAL_DPI: u16 = 96;
 
 thread_local! {
     static CONTENT: Cell<Content> = const { Cell::new(Content::Nothing) };
+    static SHRUNK_BY: Cell<f32> = const { Cell::new(0.0) };
     static GLASS: RefCell<Option<Glass>> = const { RefCell::new(None) };
     /// Windows wants one for each thread, for as long as it lives.
     static QUEUE: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
@@ -47,7 +48,7 @@ struct Glass {
     // Shows nothing any more once this is dropped.
     _target: DesktopWindowTarget,
     root: ContainerVisual,
-    panes: Vec<(GlassPane, SpriteVisual)>,
+    panes: Vec<(GlassPane, SpriteVisual, RectangleClip)>,
     motion: GlassMotion,
     is_shown: bool,
 }
@@ -89,6 +90,16 @@ pub fn show(content: Content) {
     GLASS.with_borrow(|glass| {
         if let Some(glass) = glass {
             glass.show(content);
+        }
+    });
+}
+
+/// Leaves room free above the panes that can shrink.
+pub fn shrink(by: f32) {
+    SHRUNK_BY.set(by);
+    GLASS.with_borrow(|glass| {
+        if let Some(glass) = glass {
+            let _ = glass.fit();
         }
     });
 }
@@ -202,11 +213,9 @@ impl Glass {
         let mut visuals = Vec::with_capacity(panes.len());
         for pane in panes {
             let visual = compositor.CreateSpriteVisual()?;
-            visual.SetSize(Vector2::new(pane.width, pane.height))?;
-            visual.SetOffset(place(pane))?;
             visual.SetBrush(&blur)?;
             let corner = Vector2::new(pane.radius, pane.radius);
-            visual.SetClip(&compositor.CreateRectangleClipWithSidesAndRadius(
+            let clip = compositor.CreateRectangleClipWithSidesAndRadius(
                 0.0,
                 0.0,
                 pane.width,
@@ -215,11 +224,12 @@ impl Glass {
                 corner,
                 corner,
                 corner,
-            )?)?;
+            )?;
+            visual.SetClip(&clip)?;
             root.Children()?.InsertAtTop(&visual)?;
-            visuals.push((*pane, visual));
+            visuals.push((*pane, visual, clip));
         }
-        Ok(Self {
+        let glass = Self {
             launcher,
             window,
             compositor,
@@ -228,11 +238,23 @@ impl Glass {
             panes: visuals,
             motion,
             is_shown: false,
-        })
+        };
+        glass.fit()?;
+        Ok(glass)
+    }
+
+    fn fit(&self) -> Result<()> {
+        for (pane, visual, clip) in &self.panes {
+            let height = pane.height - shrunk_by(pane);
+            visual.SetSize(Vector2::new(pane.width, height))?;
+            clip.SetBottom(height)?;
+            visual.SetOffset(place(pane))?;
+        }
+        Ok(())
     }
 
     fn show(&self, content: Content) {
-        for (pane, visual) in &self.panes {
+        for (pane, visual, _) in &self.panes {
             let is_visible = match pane.time {
                 PaneTime::Always => true,
                 PaneTime::List => content != Content::Page,
@@ -283,7 +305,7 @@ impl Glass {
             return Ok(());
         }
         let easing = self.easing()?;
-        for (pane, visual) in &self.panes {
+        for (pane, visual, _) in &self.panes {
             let distance = self.motion.distance;
             let (x, y) = match pane.entrance {
                 PaneEntrance::None => continue,
@@ -318,5 +340,13 @@ impl Glass {
 }
 
 fn place(pane: &GlassPane) -> Vector3 {
-    Vector3::new(pane.x, pane.y, 0.0)
+    Vector3::new(pane.x, pane.y + shrunk_by(pane), 0.0)
+}
+
+fn shrunk_by(pane: &GlassPane) -> f32 {
+    if pane.can_shrink {
+        SHRUNK_BY.get().clamp(0.0, pane.height)
+    } else {
+        0.0
+    }
 }

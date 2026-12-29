@@ -74,6 +74,7 @@ fn kind(show: Content) -> PartKind {
         Content::Title => PartKind::Title,
         Content::Subtitle => PartKind::Subtitle,
         Content::Kind => PartKind::Kind,
+        Content::Used => PartKind::Used,
         Content::Index => PartKind::Index,
         Content::Count => PartKind::Count,
         Content::Message => PartKind::Message,
@@ -102,6 +103,7 @@ fn when(when: When) -> PartWhen {
         When::Selected => PartWhen::Selected,
         When::NotSelected => PartWhen::NotSelected,
         When::Hovered => PartWhen::Hovered,
+        When::Details => PartWhen::Details,
         When::List => PartWhen::List,
         When::Results => PartWhen::Results,
         When::Foot => PartWhen::Foot,
@@ -184,6 +186,7 @@ impl Source<'_> {
             y: place.y,
             width: place.width,
             height: place.height,
+            reaches_end: part.height <= 0.0,
             align: alignment(part.align),
             text: part.text.as_str().into(),
             before: part.before.as_str().into(),
@@ -288,7 +291,11 @@ pub fn glass(look: &Look) -> (Vec<GlassPane>, GlassMotion) {
         blurred.filter(|part| part.behind == Behind::Blurred && part.layer == Layer::Below);
     let panes = blurred.map(|part| {
         let place = window.place(part.x, part.y, part.width, part.height);
+        let results = window.place(0.0, skin.results.y, 0.0, 0.0).y;
         GlassPane {
+            can_shrink: skin.results.least_height > 0.0
+                && place.y <= results
+                && place.y + place.height > results,
             x: place.x,
             y: place.y,
             width: place.width,
@@ -335,6 +342,8 @@ pub fn apply(target: &Skin<'_>, look: &Look, folder: &Path, has_glass: bool) {
         target.set_height(HEIGHT);
         target.set_columns(1);
         target.set_growth(0.0);
+        target.set_details_height(0.0);
+        target.set_least_results(0.0);
         target.set_hides_scrollbar(false);
         let none = skin::Skin::default();
         apply_controls(
@@ -541,8 +550,13 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
         height: results.row_height,
         ..grown
     };
+    let unfolded = Room {
+        height: grown.height + results.details_height,
+        ..grown
+    };
     target.set_row_parts(source.parts(&results.parts, |part| match part.when {
         When::Selected => grown,
+        When::Details => unfolded,
         _ => usual,
     }));
     let chosen: Vec<skin::Part> = results
@@ -571,6 +585,8 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     target.set_row_height(results.row_height);
     target.set_columns(i32::from(results.columns.max(1)));
     target.set_growth(results.growth);
+    target.set_details_height(results.details_height);
+    target.set_least_results(results.least_height);
     target.set_section_x(results.section_x);
     let section = results.section.as_ref();
     target.set_section(section.map_or_else(Part::default, |part| source.part(part, window)));
@@ -908,7 +924,12 @@ pub fn miniature(look: &Look) -> Miniature {
                 When::Always => true,
                 When::Selected => is_selected,
                 When::NotSelected => !is_selected,
-                When::Hovered | When::List | When::Results | When::Foot | When::Page => false,
+                When::Hovered
+                | When::Details
+                | When::List
+                | When::Results
+                | When::Foot
+                | When::Page => false,
             };
             if is_shown {
                 draw(

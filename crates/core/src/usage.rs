@@ -10,6 +10,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -193,6 +194,41 @@ impl Usage {
         }
         facts
     }
+
+    pub fn last_used(&self, commands: &[Command]) -> Vec<Option<String>> {
+        let entries = self.entries.borrow();
+        let mut times: HashMap<&str, Option<&Used>> = commands
+            .iter()
+            .map(|command| (command.id.as_str(), None))
+            .collect();
+        for used in entries.iter() {
+            if let Some(time) = times.get_mut(used.command.id.as_str()) {
+                *time = Some(used);
+            }
+        }
+        let now = Timestamp::now();
+        let found = commands.iter().map(|command| times[command.id.as_str()]);
+        let found = found.map(|used| Some(ago(now.duration_since(used?.last_opened()?).as_secs())));
+        found.collect()
+    }
+}
+
+fn ago(seconds: i64) -> String {
+    const MINUTE: i64 = 60;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    const MONTH: i64 = 30 * DAY;
+    let (length, name) = match seconds {
+        ..MINUTE => return "Just now".to_string(),
+        MINUTE..HOUR => (MINUTE, "minute"),
+        HOUR..DAY => (HOUR, "hour"),
+        DAY..MONTH => (DAY, "day"),
+        MONTH.. => (MONTH, "month"),
+    };
+    match seconds / length {
+        1 => format!("1 {name} ago"),
+        count => format!("{count} {name}s ago"),
+    }
 }
 
 /// Up to 0.9 only the label said what something was. Nothing on the page of a
@@ -292,6 +328,29 @@ mod tests {
         assert_eq!(score(&usage, "old"), 30);
         assert_eq!(usage.facts("old")[0].value, "9 times");
         assert_eq!(score(&Usage::open(storage), "old"), 30);
+    }
+
+    #[test]
+    fn tells_how_long_ago_something_was_used() {
+        for (seconds, expected) in [
+            (-5, "Just now"),
+            (59, "Just now"),
+            (60, "1 minute ago"),
+            (59 * 60 + 59, "59 minutes ago"),
+            (60 * 60, "1 hour ago"),
+            (4 * 24 * 60 * 60, "4 days ago"),
+            (45 * 24 * 60 * 60, "1 month ago"),
+        ] {
+            assert_eq!(ago(seconds), expected);
+        }
+        let command = |id: &str| Command {
+            id: id.to_string(),
+            ..Command::default()
+        };
+        let usage = Usage::open(Arc::new(MemoryStorage::default()));
+        usage.record(command("a"), None);
+        let times = usage.last_used(&[command("new"), command("a")]);
+        assert_eq!(times, [None, Some("Just now".to_string())]);
     }
 
     #[test]

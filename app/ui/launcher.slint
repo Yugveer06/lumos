@@ -112,6 +112,8 @@ export component LauncherWindow inherits Window {
     callback form-submitted();
     callback open-settings();
     callback content-changed(bool, bool);
+    callback spare-changed(length);
+    callback dismissed();
     callback open-lumos-menu();
     callback menu-search-changed(string);
     callback menu-chosen(string);
@@ -141,7 +143,15 @@ export component LauncherWindow inherits Window {
         root.tell-skin();
         root.turn-page();
     }
-    changed details-open => { entrance.play(); }
+    property <bool> has-details-page: root.details-open && (Skin.details-height <= 0px || Results.is-grid);
+    changed has-details-page => { entrance.play(); }
+    property <length> details-height: root.details-open && !root.has-details-page ? Skin.details-height : 0px;
+    animate details-height { duration: Skin.glide * 1ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    // Room above the results that they do not need.
+    property <length> spare: Skin.is-custom && Skin.least-results > 0px && !root.has-page
+        ? max(0px, Skin.results.height - max(Skin.least-results, root.needed)) : 0px;
+    property <length> needed: root.has-results ? Results.height + Skin.growth + root.details-height + Skin.results-end : 210px;
+    changed spare => { root.spare-changed(root.spare); }
 
     public function move-cursor-to-end() { search.move-cursor-to-end(); }
 
@@ -160,11 +170,11 @@ export component LauncherWindow inherits Window {
     changed is-dark => { root.match-widgets(); }
     property <string> shown-filter: root.has-filters && !root.form-open ? root.filter.title : "";
     changed shown-filter => { root.tell-skin(); }
-    property <bool> has-page: root.form-open || Results.is-grid || root.details-open;
+    property <bool> has-page: root.form-open || Results.is-grid || root.has-details-page;
     changed has-page => { root.content-changed(root.has-page, root.has-results); }
     property <bool> has-results: Results.items.length > 0;
     changed has-results => { root.content-changed(root.has-page, root.has-results); }
-    property <bool> has-back: root.page-title != "" || root.details-open;
+    property <bool> has-back: root.page-title != "" || root.has-details-page;
     changed has-back => { root.tell-skin(); }
     function menu-pressed() {
         if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
@@ -233,6 +243,8 @@ export component LauncherWindow inherits Window {
             has-form: root.form-open;
             opened: opened.now;
             turned: turned.now;
+            spare: root.spare;
+            details-height: root.details-height;
             menu-clicked => { root.menu-pressed(); }
             filter-clicked => { root.open-filters(); }
             filter-chosen(index) => { root.filter-chosen(index); }
@@ -269,7 +281,7 @@ export component LauncherWindow inherits Window {
                 }
                 accepted => { Results.activate(Results.selected); }
                 moved(delta, wraps) => {
-                    if (root.details-open) {
+                    if (root.has-details-page) {
                         if (abs(delta) == 1) {
                             Results.move(delta, wraps);
                         } else {
@@ -281,8 +293,8 @@ export component LauncherWindow inherits Window {
                         Results.move(delta * (Skin.is-custom && abs(delta) == 1 ? Skin.columns : 1), wraps);
                     }
                 }
-                has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open && !root.details-open;
-                has-page: root.details-open;
+                has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open && !root.has-details-page;
+                has-page: root.has-details-page;
                 moved-across(delta) => {
                     if (Results.is-grid) {
                         Results.select(Results.neighbor(Results.selected, delta, 0));
@@ -305,9 +317,9 @@ export component LauncherWindow inherits Window {
 
             if Results.items.length == 0 && !root.form-open: EmptyView {
                 x: Skin.is-custom ? Skin.empty.x : 0px;
-                y: Skin.is-custom ? Skin.empty.y : 47px;
+                y: Skin.is-custom ? Skin.empty.y + root.spare : 47px;
                 width: Skin.is-custom ? Skin.empty.width : parent.width;
-                height: Skin.is-custom ? Skin.empty.height : parent.height - 47px;
+                height: Skin.is-custom ? Skin.empty.height - root.spare : parent.height - 47px;
             }
 
             Rectangle {
@@ -321,7 +333,7 @@ export component LauncherWindow inherits Window {
                     y: (1 - entrance.progress) * 7px;
                     height: 100%;
                     opacity: 0.3 + 0.7 * entrance.progress;
-                    visible: !root.details-open;
+                    visible: !root.has-details-page;
 
                     if root.form-open: FormPage {
                         vertical-stretch: 1;
@@ -355,7 +367,7 @@ export component LauncherWindow inherits Window {
                     if !Skin.is-custom && !root.form-open && !Results.is-grid && LumosTheme.layout == LayoutKind.columns: Columns { }
                 }
 
-                if root.details-open: DetailsPage {
+                if root.has-details-page: DetailsPage {
                     y: (1 - entrance.progress) * 7px;
                     height: 100%;
                     opacity: 0.3 + 0.7 * entrance.progress;
@@ -381,11 +393,19 @@ export component LauncherWindow inherits Window {
             has-page: root.has-page;
             has-form: root.form-open;
             opened: opened.now;
+            spare: root.spare;
             menu-clicked => { root.menu-pressed(); }
             filter-clicked => { root.open-filters(); }
             filter-chosen(index) => { root.filter-chosen(index); }
             closed => { root.escape-pressed(); }
             dragged => { root.drag-window(); }
+        }
+
+        // Nothing is drawn there, so it should not feel like a part of Lumos.
+        if root.spare > 0px: TouchArea {
+            y: 0px;
+            height: root.spare;
+            clicked => { root.dismissed(); }
         }
 
         if !Skin.is-custom: TouchArea {
