@@ -601,7 +601,7 @@ fn apply_calculation(
     );
     target.set_calculation_parts(source.parts(&calculation.parts, |_| room));
     target.set_calculation_height(calculation.height);
-    target.set_lists_calculations(lists_calculations(skin));
+    target.set_lists_calculations(skin.lists_calculations());
 }
 
 /// For themes that say nothing about it.
@@ -625,13 +625,6 @@ fn usual_calculation(inset: f32) -> skin::Calculation {
             line(Content::About, 60.0, 18.0, 12.5, 400, "text-muted"),
         ],
     }
-}
-
-/// Whether a calculation takes the place of a result, for themes without a
-/// preview.
-fn lists_calculations(skin: &skin::Skin) -> bool {
-    let has_preview = skin.parts.iter().any(|part| part.show == Content::Preview);
-    skin.results.places.is_empty() && skin.results.columns <= 1 && !has_preview
 }
 
 fn preview_of(skin: &skin::Skin, window: Room) -> Option<Place> {
@@ -1000,7 +993,7 @@ mod tests {
         };
         let shown = |skin: &skin::Skin| {
             let preview = preview_of(skin, window).filter(can_hold_calculation);
-            (lists_calculations(skin), preview.is_some())
+            (skin.lists_calculations(), preview.is_some())
         };
         let with_preview = |width| skin::Skin {
             parts: vec![skin::Part {

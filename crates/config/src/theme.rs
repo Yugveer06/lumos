@@ -380,6 +380,25 @@ mod tests {
     }
 
     #[test]
+    fn calculations_in_place_of_a_result_need_a_height() {
+        let theme = |parts, calculation| {
+            Theme::parse(&format!(
+                "name = 'a'\n[skin]\nwidth = 400\nheight = 300\nparts = [{parts}]\n\
+                 [skin.results]\nrow_height = 30\n[skin.calculation]\n{calculation}"
+            ))
+        };
+        let preview = "{ show = 'preview' }";
+        assert!(theme("", "height = 80").is_ok());
+        assert!(theme(preview, "").is_ok());
+        for calculation in ["", "height = -100", "height = nan"] {
+            let error = theme("", calculation).unwrap_err();
+            assert!(error.contains("14 to 600"), "{error}");
+        }
+        let error = theme(preview, "parts = [{ color = 'red' }]").unwrap_err();
+        assert_eq!(error, "red is not a colour");
+    }
+
+    #[test]
     fn mistakes_are_explained() {
         for (text, reason) in [
             ("radius = 3", "no name"),
