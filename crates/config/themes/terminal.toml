@@ -72,6 +72,15 @@ parts = [
   { show = "state", when = "selected", x = -126, width = 110, letters = "small", weight = 700, color = "background" },
 ]
 
+[skin.calculation]
+height = 74
+parts = [
+  { show = "expression", before = "calc ", x = 33, y = 2, width = -16, height = 23, letters = "small", color = "text-muted" },
+  { when = "selected", x = 16, y = 30, width = 9, height = 30, background = "accent" },
+  { show = "answer", x = 33, y = 27, width = -16, height = 36, letters = "small", size = 28, weight = 700, color = "#d6ffd6" },
+  { show = "about", before = "# ", x = -330, y = 2, width = 314, height = 23, align = "right", letters = "small", color = "text-muted" },
+]
+
 [skin.actions]
 x = 250
 y = -37

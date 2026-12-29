@@ -122,7 +122,18 @@ export global Location {
     callback configure();
 }
 
+export struct Calculation {
+    expression: string,
+    answer: string,
+    // Such as the date that a number of days leads to. Often empty.
+    about: string,
+}
+
 export global Results {
+    in property <Calculation> calculation;
+    // Height of the calculation, if it takes the place of the first row.
+    in property <length> calculation-room;
+    out property <int> calculations: root.calculation-room > 0px ? 1 : 0;
     // Items are tiles in rows instead of a list.
     in property <bool> is-grid;
     in property <[GridRow]> grid-rows;
@@ -496,23 +507,55 @@ component Hero inherits Rectangle {
         }
     }
 
-    if root.detail.hero == HeroKind.answer: VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        padding-left: 18px;
-        padding-right: 18px;
+    if root.detail.hero == HeroKind.answer: Rectangle {
+        property <length> room: self.width - 36px;
+        measured := Text {
+            visible: false;
+            text: Results.calculation.answer;
+            font-family: LumosTheme.heading-font;
+            font-size: 36px;
+            font-weight: 600;
+        }
+        property <length> size: clamp(36px * (self.room / max(1px, measured.preferred-width)), 16px, 36px);
+        property <length> line: min(self.room, measured.preferred-width * (self.size / 36px));
 
         Text {
-            text: root.detail.text;
-            font-size: LumosTheme.small;
+            y: 20px;
+            width: parent.room;
+            text: Results.calculation.expression;
+            font-size: LumosTheme.body;
             color: LumosTheme.text-secondary;
             horizontal-alignment: center;
             overflow: elide;
         }
-        Heading {
-            text: root.detail.title;
-            font-size: root.detail.title.character-count > 18 ? 22px : 32px;
+        Text {
+            y: 38px;
+            width: parent.room + 4px;
+            height: 48px;
+            text: Results.calculation.answer;
+            font-family: LumosTheme.heading-font;
+            font-size: parent.size;
+            font-weight: 600;
+            color: LumosTheme.text;
             horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            y: 89px;
+            width: parent.line;
+            height: 2px;
+            border-radius: 1px;
+            background: LumosTheme.selection-bar ? LumosTheme.accent : LumosTheme.selection-edge;
+        }
+        Text {
+            y: 98px;
+            width: parent.room;
+            text: Results.calculation.about;
+            font-size: LumosTheme.small;
+            color: LumosTheme.text-muted;
+            horizontal-alignment: center;
+            overflow: elide;
         }
     }
 

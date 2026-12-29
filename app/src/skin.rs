@@ -84,6 +84,9 @@ fn kind(show: Content) -> PartKind {
         Content::Check => PartKind::Check,
         Content::Preview => PartKind::Preview,
         Content::Facts => PartKind::Facts,
+        Content::Expression => PartKind::Expression,
+        Content::Answer => PartKind::Answer,
+        Content::About => PartKind::About,
         Content::Menu => PartKind::Menu,
         Content::Filter => PartKind::Filter,
         Content::Filters => PartKind::Filters,
@@ -564,6 +567,7 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     });
     target.set_empty(source.part(&empty, window));
     target.set_results(place);
+    apply_calculation(target, source, skin, window, row_width);
     target.set_row_height(results.row_height);
     target.set_columns(i32::from(results.columns.max(1)));
     target.set_growth(results.growth);
@@ -572,6 +576,67 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     target.set_section(section.map_or_else(Part::default, |part| source.part(part, window)));
 
     row_width
+}
+
+fn apply_calculation(
+    target: &Skin<'_>,
+    source: &Source<'_>,
+    skin: &skin::Skin,
+    window: Room,
+    row_width: f32,
+) {
+    let calculation = skin.calculation.clone();
+    let calculation = calculation.unwrap_or_else(|| usual_calculation(skin.results.section_x));
+    let preview = preview_of(skin, window).filter(can_hold_calculation);
+    target.set_previews_calculations(preview.is_some());
+    let room = preview.map_or(
+        Room {
+            width: row_width,
+            height: calculation.height,
+        },
+        |place| Room {
+            width: place.width,
+            height: place.height,
+        },
+    );
+    target.set_calculation_parts(source.parts(&calculation.parts, |_| room));
+    target.set_calculation_height(calculation.height);
+    target.set_lists_calculations(skin.lists_calculations());
+}
+
+/// For themes that say nothing about it.
+fn usual_calculation(inset: f32) -> skin::Calculation {
+    let line = |show, y, height, size, weight, color: &str| skin::Part {
+        show,
+        x: inset,
+        y,
+        width: -inset,
+        height,
+        size,
+        weight,
+        color: color.to_string(),
+        ..skin::Part::default()
+    };
+    skin::Calculation {
+        height: 82.0,
+        parts: vec![
+            line(Content::Expression, 6.0, 20.0, 14.0, 400, "text-secondary"),
+            line(Content::Answer, 26.0, 36.0, 28.0, 600, "text"),
+            line(Content::About, 60.0, 18.0, 12.5, 400, "text-muted"),
+        ],
+    }
+}
+
+fn preview_of(skin: &skin::Skin, window: Room) -> Option<Place> {
+    let part = skin
+        .parts
+        .iter()
+        .find(|part| part.show == Content::Preview)?;
+    Some(window.place(part.x, part.y, part.width, part.height))
+}
+
+fn can_hold_calculation(preview: &Place) -> bool {
+    preview.width >= 300.0
 }
 
 /// So that nobody is lost in a theme that forgot about it.
@@ -919,6 +984,35 @@ fn outline(part: &Part, row: usize) -> Vec<CardShape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calculations_are_shown_once_and_where_they_fit() {
+        let window = Room {
+            width: 760.0,
+            height: 580.0,
+        };
+        let shown = |skin: &skin::Skin| {
+            let preview = preview_of(skin, window).filter(can_hold_calculation);
+            (skin.lists_calculations(), preview.is_some())
+        };
+        let with_preview = |width| skin::Skin {
+            parts: vec![skin::Part {
+                show: Content::Preview,
+                width,
+                ..skin::Part::default()
+            }],
+            ..skin::Skin::default()
+        };
+        let mut plain = skin::Skin::default();
+        assert_eq!(shown(&plain), (true, false));
+        assert_eq!(shown(&with_preview(354.0)), (false, true));
+        assert_eq!(shown(&with_preview(146.0)), (false, false));
+        plain.results.columns = 2;
+        assert_eq!(shown(&plain), (false, false));
+        plain.results.columns = 1;
+        plain.results.places.push(skin::Spot { x: 0.0, y: 0.0 });
+        assert_eq!(shown(&plain), (false, false));
+    }
 
     #[test]
     fn pages_leave_the_row_at_the_bottom_free() {

@@ -68,6 +68,18 @@ parts = [
   { show = "subtitle", when = "selected", x = 70, y = 46, width = 270, height = 24, slant = "italic", color = "text-secondary" },
 ]
 
+[skin.calculation]
+height = 112
+parts = [
+  { show = "about", x = 34, y = 52, width = 300, height = 44, slant = "italic", size = 15, color = "text-muted" },
+  { show = "expression", x = 34, y = 6, width = -34, height = 30, align = "right", size = 19, slant = "italic", color = "text-secondary" },
+  { x = -260, y = 40, width = -34, height = 1, background = "text" },
+  { show = "answer", x = 344, y = 44, width = -34, height = 52, align = "right", size = 40, font = "Sitka Display" },
+  # a total is underlined twice
+  { x = -260, y = 100, width = -34, height = 1, background = "text" },
+  { x = -260, y = 103, width = -34, height = 1, background = "text" },
+]
+
 [skin.actions]
 is_in_result = true
 x = 344

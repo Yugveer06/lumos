@@ -182,6 +182,11 @@ behind all of them, which then float above everything), `has_keys` (caps behind 
 `hover_background` and `hover_color`. `is_column` puts them below each other, `is_in_result`
 into the selected result.
 
+`[skin.calculation]` is how a calculation looks: its `height` (14 to 600), and `parts` that can also
+`show` `expression` (what was typed), `answer`, and `about` (such as a date, often empty). It takes the
+place of the first result. If the theme has a `preview` that is at least 300 wide, it is drawn
+in there instead, and needs no `height`.
+
 ### Menus, keys, buttons, fields and tiles
 
 `[skin.menu]` is used for actions, filters, Lumos itself, letters after Space, and the tray icon.

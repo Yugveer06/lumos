@@ -24,6 +24,7 @@ pub struct Skin {
     /// is for its title. If left out, it begins where the results do.
     pub empty: Option<Part>,
     pub actions: Actions,
+    pub calculation: Option<Calculation>,
     /// The menu of actions, filters and Lumos itself, the letters after Space,
     /// and the menu of the tray icon.
     pub menu: Option<Menu>,
@@ -170,6 +171,15 @@ pub struct Results {
     pub parts: Vec<Part>,
 }
 
+/// How a calculation and its answer are drawn: in place of the first result, or
+/// in the preview, whose size counts then.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Calculation {
+    pub height: f32,
+    pub parts: Vec<Part>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spot {
@@ -309,6 +319,10 @@ pub enum Content {
     /// The picture or text of the selected result, if it has one.
     Preview,
     Facts,
+    /// In a calculation: what was typed, what comes of it, and more about that.
+    Expression,
+    Answer,
+    About,
     /// The button that opens the menu of Lumos, or goes back.
     Menu,
     /// The chosen filter; opens the others.
@@ -473,6 +487,13 @@ pub(crate) fn complete(theme: &mut Table) {
 }
 
 impl Skin {
+    /// Whether a calculation takes the place of a result, for themes without a
+    /// preview.
+    pub fn lists_calculations(&self) -> bool {
+        let has_preview = self.parts.iter().any(|part| part.show == Content::Preview);
+        self.results.places.is_empty() && self.results.columns <= 1 && !has_preview
+    }
+
     /// What is wrong with it, if anything.
     pub fn problem(&self) -> Option<String> {
         let is_between = |value: f32, least: f32, most: f32| (least..=most).contains(&value);
@@ -503,6 +524,12 @@ impl Skin {
         {
             return Some("a menu must be 120 to 800 wide, with rows of 14 to 80".to_string());
         }
+        if let Some(calculation) = &self.calculation
+            && self.lists_calculations()
+            && !is_between(calculation.height, 14.0, 600.0)
+        {
+            return Some("a calculation must be 14 to 600 high".to_string());
+        }
         let morphs = self.results.parts.iter();
         let morphs = morphs.filter_map(|part| part.selected.as_deref());
         let singles = [&self.search, &self.actions.first, &self.actions.other];
@@ -521,6 +548,8 @@ impl Skin {
         let parts = parts.chain(styles.into_iter().flatten()).chain(of_menu);
         let parts = parts.chain(morphs).chain(&self.actions.frame);
         let parts = parts.chain(&self.results.section);
+        let of_calculation = self.calculation.iter();
+        let parts = parts.chain(of_calculation.flat_map(|calculation| &calculation.parts));
         if parts
             .clone()
             .any(|part| !is_between(part.delay, 0.0, MOST_MS))
