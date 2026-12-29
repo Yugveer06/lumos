@@ -5,7 +5,8 @@ use crate::placeholder::PlaceholderResolver;
 use crate::settings::PluginSettings;
 use crate::stored;
 use api::{
-    AfterAction, ApiError, Command, FormError, FormField, PageAction, SettingsFieldType, StorageApi,
+    AfterAction, ApiError, Command, FormError, FormField, PageAction, SettingsFieldType, Source,
+    StorageApi,
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -106,6 +107,7 @@ impl UserItems {
                 id: NEW_ITEM.to_string(),
                 title: format!("Create {}", self.kind.title),
                 subtitle: "You have none yet".to_string(),
+                source: Source::Command,
                 kind: "Command".to_string(),
                 icon: Some(self.kind.icon.to_string()),
                 ..Command::default()

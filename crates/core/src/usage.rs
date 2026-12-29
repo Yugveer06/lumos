@@ -4,7 +4,7 @@
 use crate::plugins::clipboard::day_name;
 use crate::plugins::file_search;
 use crate::stored;
-use api::{ApiError, Command, FormerUse, MetadataItem, StorageApi, Uses};
+use api::{ApiError, Command, FormerUse, MetadataItem, Source, StorageApi, Uses};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,9 @@ impl Usage {
         for used in &mut entries {
             if used.score == 0.0 {
                 used.score = f64::from(used.count);
+            }
+            if used.command.source == Source::default() {
+                used.command.source = source_before(&used.command.kind);
             }
         }
         Self {
@@ -192,6 +195,20 @@ impl Usage {
     }
 }
 
+/// Up to 0.9 only the label said what something was. Nothing on the page of a
+/// plugin is stored, and files have labels of many kinds.
+fn source_before(kind: &str) -> Source {
+    match kind {
+        "App" => Source::App,
+        "System" => Source::SystemTool,
+        "Command" => Source::Command,
+        "Setting" => Source::WindowsSetting,
+        "Quicklink" => Source::Quicklink,
+        "Snippet" => Source::Snippet,
+        _ => Source::File,
+    }
+}
+
 /// Never the one opened last, which has had no time to be used more.
 fn drop_least_used(entries: &mut Vec<Used>) {
     let now = Timestamp::now();
@@ -275,6 +292,35 @@ mod tests {
         assert_eq!(score(&usage, "old"), 30);
         assert_eq!(usage.facts("old")[0].value, "9 times");
         assert_eq!(score(&Usage::open(storage), "old"), 30);
+    }
+
+    #[test]
+    fn entries_without_a_source_get_it_from_their_old_label() {
+        let storage = Arc::new(MemoryStorage::default());
+        let labels = ["App", "System", "Command", "Setting", "PDF"];
+        let entries = labels.map(|label| {
+            let command = Command {
+                kind: label.to_string(),
+                ..Command::default()
+            };
+            let mut command = serde_json::to_value(command).unwrap();
+            command.as_object_mut().unwrap().remove("source");
+            let time = ZonedDateTime::now().to_string();
+            serde_json::json!({ "command": command, "count": 1, "last_opened": time })
+        });
+        let text = serde_json::json!(entries).to_string();
+        storage.save(STORAGE_KEY, &text).unwrap();
+        let usage = Usage::open(storage);
+        let sources = usage.recent(9, |command, _| Some(command.clone()));
+        let sources: Vec<_> = sources.into_iter().map(|command| command.source).collect();
+        let expected = [
+            Source::App,
+            Source::SystemTool,
+            Source::Command,
+            Source::WindowsSetting,
+            Source::File,
+        ];
+        assert_eq!(sources, expected);
     }
 
     fn former(path: &str, count: u32, days: i64) -> FormerUse {

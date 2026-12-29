@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::plugins::builtin_manifest;
 use crate::usage::Usage;
-use api::{ApiError, AppInfo, ApplicationsApi, Command, PluginManifest};
+use api::{ApiError, AppInfo, ApplicationsApi, Command, PluginManifest, Source};
 
 #[must_use]
 pub fn manifest() -> PluginManifest {
@@ -25,14 +25,15 @@ impl ApplicationsPlugin {
 }
 
 fn command(app: AppInfo) -> Command {
-    let kind = if app.subtitle == "System Action" {
-        "System"
+    let (source, kind) = if app.is_system_tool() {
+        (Source::SystemTool, "System")
     } else {
-        "App"
+        (Source::App, "App")
     };
     Command {
         id: app.id,
         title: app.name,
+        source,
         kind: kind.to_string(),
         icon: Some("app".to_string()),
         action: app.exec_path,

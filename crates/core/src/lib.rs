@@ -7,7 +7,7 @@ use api::{
     AfterAction, ApiError, ApplicationsApi, BrowserApi, ClipboardApi, Command, CommandManifest,
     CommandMode, CommandProvider, ComputerApi, FileSearchApi, Form, FormError, FormerUse,
     ItemDetail, MetadataItem, PageAction, PageFilter, PageStatus, PluginManifest, PluginSource,
-    SettingsApi, StorageApi, UpdatesApi, WindowsApi, WindowsSettingsApi,
+    SettingsApi, Source, StorageApi, UpdatesApi, WindowsApi, WindowsSettingsApi,
 };
 use plugins::calculator::{CalculatorPlugin, CalculatorWidget, ExchangeRates, History};
 use plugins::clipboard::{ClipboardHistory, ClipboardPlugin};
@@ -45,7 +45,7 @@ pub use plugin_registry::{PluginRegistry, RegisteredPlugin, RegisteredWidget};
 pub use settings::PluginSettings;
 pub use space_keys::SpaceKey;
 
-/// What kind of result a command is.
+/// What a command is called beside its title.
 const COMMAND: &str = "Command";
 /// In front of the words to search a page for, in the id of a result.
 const WORDS: char = '?';
@@ -400,7 +400,7 @@ impl LauncherCore {
                 return Some(command.clone());
             }
             let is_gone = used.id.starts_with("lumos.")
-                || used.kind == COMMAND
+                || used.source == Source::Command
                 || plugin_id.is_some_and(|id| !self.is_command_on(id, &used.id));
             (!is_gone).then(|| used.clone())
         });
@@ -664,6 +664,7 @@ impl LauncherCore {
                 id: format!("{page}/{WORDS}{words}"),
                 title: hint,
                 subtitle: view.title.clone(),
+                source: Source::Command,
                 kind: COMMAND.to_string(),
                 icon: Some(self.icon_of(&view)),
                 ..Command::default()
@@ -744,6 +745,7 @@ impl LauncherCore {
             let result = Command {
                 id: command.id.clone(),
                 title: command.title.clone(),
+                source: Source::Command,
                 kind: COMMAND.to_string(),
                 icon: Some(plugin.manifest.icon_name(Some(&command.id)).to_string()),
                 ..Command::default()
@@ -784,6 +786,16 @@ impl LauncherCore {
         self.root_commands()
             .find(|command| command.result.id == item_id)
             .map_or(Activation::Run, |command| command.activation)
+    }
+
+    /// Whether words have to be typed after the name of this item.
+    #[must_use]
+    pub fn waits_for_words(&self, item_id: &str) -> bool {
+        self.registry.plugins().iter().any(|plugin| {
+            let rest = item_id.strip_prefix(&plugin.manifest.id);
+            let key = rest.and_then(|rest| rest.strip_prefix('/'));
+            key.is_some_and(|key| !key.contains('/') && plugin.provider.takes_query(key))
+        })
     }
 
     /// Commands the user made with this plugin.
@@ -1970,6 +1982,8 @@ pub(crate) mod tests {
         let wiki = core.activation("lumos.quicklinks/5");
         assert_eq!(wiki, Activation::Complete("Wiki ".into()));
         let found = core.query("wiki rust", 10);
+        let ids = ["lumos.quicklinks/5", "lumos.quicklinks/4", &found[0].id];
+        assert_eq!(ids.map(|id| core.waits_for_words(id)), [true, false, false]);
         assert_eq!(core.activation(&found[0].id), Activation::Run);
         core.execute_item(&found[0].id).unwrap();
         assert_eq!(

@@ -4,7 +4,7 @@
 use crate::plugins::builtin_manifest;
 use api::{
     AfterAction, ApiError, Command, CommandProvider, NextAction, Outcome, PluginManifest, Progress,
-    RunNews, UpdateState, UpdatesApi,
+    RunNews, Source, UpdateState, UpdatesApi,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -54,6 +54,7 @@ pub fn offer(updates: &dyn UpdatesApi) -> Option<Command> {
         id: INSTALL.to_string(),
         title: format!("Update to Lumos {version}"),
         subtitle: "Restarts Lumos, which takes a few seconds".to_string(),
+        source: Source::Update,
         kind: "Update".to_string(),
         icon: Some("lumos".to_string()),
         ..Command::default()

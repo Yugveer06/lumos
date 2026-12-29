@@ -9,6 +9,9 @@ import { Heading, Caption, Line, Selectable, Keys, Button, Hint } from "Controls
 // What an action of an item is doing, or what came of it.
 export enum JobSign { none, running, done, failed }
 
+// As `Source` in `crates/api`.
+export enum ResultSource { app, system-tool, file, window, command, windows-setting, quicklink, snippet, answer, update, emoji, symbol, plugin-item }
+
 export struct ResultItem {
     id: string,
     title: string,
@@ -19,6 +22,8 @@ export struct ResultItem {
     subtitle: string,
     // Where a program or file is, if there is no subtitle.
     folder: string,
+    source: ResultSource,
+    // Only to be read.
     kind: string,
     // Path the host extracts the icon from; the key into the host icon cache.
     icon-key: string,
@@ -981,7 +986,7 @@ export component BestMatch inherits Rectangle {
         x: 17px;
         y: 0px;
         width: parent.width - 34px;
-        text: root.best.section != "" ? root.best.section : (root.best.kind == "Answer" ? "Answer" : "Best Match");
+        text: root.best.section != "" ? root.best.section : (root.best.source == ResultSource.answer ? "Answer" : "Best Match");
     }
 
     if Results.items.length > 0: Selectable {

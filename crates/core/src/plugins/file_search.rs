@@ -6,7 +6,7 @@ use std::rc::Rc;
 use crate::file_kind;
 use crate::plugins::builtin_manifest;
 use crate::usage::Usage;
-use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest};
+use api::{ApiError, Command, FileSearchApi, MetadataItem, PluginManifest, Source};
 
 pub const ID: &str = "lumos.file-search";
 
@@ -34,6 +34,7 @@ pub fn command(path: String) -> Command {
         id: path.clone(),
         title: name,
         subtitle: file_kind::shown_folder(&path),
+        source: Source::File,
         kind,
         icon: Some(icon.to_string()),
         action: path,

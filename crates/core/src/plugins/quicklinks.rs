@@ -10,7 +10,7 @@ use crate::plugins::user_items::{
 use crate::settings::PluginSettings;
 use api::{
     AfterAction, ApiError, BrowserApi, ClipboardApi, Command, CommandProvider, Form, FormError,
-    PageAction, PluginManifest, StorageApi,
+    PageAction, PluginManifest, Source, StorageApi,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -85,6 +85,7 @@ impl QuicklinksPlugin {
             id: quicklink.key(),
             title: quicklink.name.clone(),
             subtitle: hint,
+            source: Source::Quicklink,
             kind: "Quicklink".to_string(),
             icon: Some("link".to_string()),
             action: target::shown(&quicklink.text),
