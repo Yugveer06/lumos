@@ -96,7 +96,7 @@ pub fn conversion(query: &str) -> Option<String> {
 
 /// Units people meet in one place and know by another in the next, and what
 /// each is turned into when nothing else is asked for.
-const COUNTERPARTS: &[(&[&str], &str)] = &[
+pub const COUNTERPARTS: &[(&[&str], &str)] = &[
     (
         &[
             "km",

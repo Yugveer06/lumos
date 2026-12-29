@@ -521,6 +521,9 @@ fn rewrite_aliases(tokens: &mut [Token]) {
         let alias = match token.text.as_str() {
             "x" | "X" => "*",
             "kph" | "kmh" => "km/h",
+            "kms" => "km",
+            "kgs" | "kilos" => "kg",
+            "millilitre" | "millilitres" => "ml",
             "ton" => "tonne",
             "tons" => "tonnes",
             "mach" => "(340.29 m/s)",
@@ -568,7 +571,7 @@ fn rewrite_two_word_units(tokens: &mut Vec<Token>) {
     }
 }
 
-/// `in` is also inches, and `m` after hours means minutes.
+/// `in` is also inches, `kilo` alone is a weight, and `m` after hours means minutes.
 fn rewrite_shared_names(tokens: &mut [Token]) {
     for index in 0..tokens.len() {
         let previous = neighbor(tokens, index, -1);
@@ -578,6 +581,8 @@ fn rewrite_shared_names(tokens: &mut [Token]) {
             && neighbor(tokens, index, 1).is_some_and(|i| is_keyword(&tokens[i]));
         if tokens[index].is("in") && (is_target || is_amount) {
             tokens[index].text = "inches".to_string();
+        } else if tokens[index].is("kilo") && (is_target || is_amount) {
+            tokens[index].text = "kg".to_string();
         } else if tokens[index].is("m")
             && let Some(number) = previous
             && tokens[number].kind == TokenKind::Number
@@ -590,8 +595,8 @@ fn rewrite_shared_names(tokens: &mut [Token]) {
 
 fn temperature_unit(token: &Token) -> Option<&'static str> {
     match token.text.trim_start_matches('°') {
-        "c" | "C" => Some("°C"),
-        "f" | "F" => Some("°F"),
+        "c" | "C" | "celsius" | "Celsius" => Some("°C"),
+        "f" | "F" | "fahrenheit" | "Fahrenheit" => Some("°F"),
         "k" | "K" => Some("K"),
         _ => None,
     }
@@ -886,6 +891,28 @@ mod tests {
             "one note",
         ] {
             assert_eq!(widget.answer(query), None, "{query}");
+        }
+    }
+
+    #[test]
+    fn answers_every_spelling_of_a_unit() {
+        let spellings = phrases::COUNTERPARTS.iter().flat_map(|(units, _)| *units);
+        let unanswered: Vec<&str> = spellings
+            .copied()
+            .filter(|unit| {
+                let conversion = phrases::implied_conversion(&format!("20 {unit}"));
+                conversion.and_then(|query| value(&query)).is_none()
+            })
+            .collect();
+        assert_eq!(unanswered, [""; 0]);
+        for (query, expected) in [
+            ("20 celsius to fahrenheit", "68 °F"),
+            ("20 Celsius to F", "68 °F"),
+            ("2 kilos to g", "2000 g"),
+            ("5 lbs to kilo", "2.26796185 kg"),
+            ("5 kilo meters to m", "5000 m"),
+        ] {
+            assert_eq!(value(query).as_deref(), Some(expected), "{query}");
         }
     }
 
