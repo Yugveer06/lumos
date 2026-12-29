@@ -5,8 +5,8 @@ use crate::test_support::{MemorySettings, MemoryStorage, MockWindowsSettings};
 use crate::tests::services;
 use crate::{HostServices, LauncherCore, Scope};
 use api::{
-    ApiError, AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget, SettingsApi, Uses,
-    WindowInfo, WindowsApi, WindowsSetting,
+    ApiError, AppInfo, ApplicationsApi, FileInfo, FileSearchApi, SettingTarget, SettingsApi,
+    Source, Uses, WindowInfo, WindowsApi, WindowsSetting,
 };
 use search::{SearchEngine, SearchItem};
 use serde_json::json;
@@ -152,6 +152,29 @@ fn searches_that_are_still_wrong() {
 /// The title of the first result for each of the limits.
 fn first(core: &LauncherCore, text: &str) -> [String; 2] {
     LIMITS.map(|limit| core.query(text, limit).swap_remove(0).title)
+}
+
+#[test]
+fn every_result_says_what_it_is() {
+    let core = core();
+    let mut known = Vec::new();
+    for (text, _) in RIGHT {
+        for result in core.query(text, 50) {
+            assert_ne!(result.source, Source::PluginItem, "{}", result.title);
+            if !known.contains(&result.source) {
+                known.push(result.source);
+            }
+        }
+    }
+    for source in [
+        Source::App,
+        Source::File,
+        Source::Command,
+        Source::WindowsSetting,
+        Source::Quicklink,
+    ] {
+        assert!(known.contains(&source), "{source:?}");
+    }
 }
 
 #[test]

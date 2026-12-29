@@ -14,7 +14,7 @@ use crate::plugins::builtin_manifest;
 use crate::plugins::user_items::action;
 use api::{
     ActionTarget, AfterAction, ApiError, ClipboardApi, Command, CommandProvider, PageAction,
-    PluginManifest, WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider,
+    PluginManifest, Source, WidgetAction, WidgetDescriptor, WidgetLayout, WidgetProvider,
 };
 pub use currency::ExchangeRates;
 pub use history::History;
@@ -69,6 +69,7 @@ impl CommandProvider for CalculatorPlugin {
                 id: entry.expression.clone(),
                 title: shown(&entry.value, &entry.expression),
                 subtitle: entry.expression,
+                source: Source::Answer,
                 kind: "Answer".to_string(),
                 icon: Some("calculator".to_string()),
                 ..Command::default()
