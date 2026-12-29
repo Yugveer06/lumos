@@ -788,6 +788,16 @@ impl LauncherCore {
             .map_or(Activation::Run, |command| command.activation)
     }
 
+    /// Whether words have to be typed after the name of this item.
+    #[must_use]
+    pub fn waits_for_words(&self, item_id: &str) -> bool {
+        self.registry.plugins().iter().any(|plugin| {
+            let rest = item_id.strip_prefix(&plugin.manifest.id);
+            let key = rest.and_then(|rest| rest.strip_prefix('/'));
+            key.is_some_and(|key| !key.contains('/') && plugin.provider.takes_query(key))
+        })
+    }
+
     /// Commands the user made with this plugin.
     #[must_use]
     pub fn user_commands(&self, plugin_id: &str) -> Vec<Command> {
@@ -1972,6 +1982,8 @@ pub(crate) mod tests {
         let wiki = core.activation("lumos.quicklinks/5");
         assert_eq!(wiki, Activation::Complete("Wiki ".into()));
         let found = core.query("wiki rust", 10);
+        let ids = ["lumos.quicklinks/5", "lumos.quicklinks/4", &found[0].id];
+        assert_eq!(ids.map(|id| core.waits_for_words(id)), [true, false, false]);
         assert_eq!(core.activation(&found[0].id), Activation::Run);
         core.execute_item(&found[0].id).unwrap();
         assert_eq!(

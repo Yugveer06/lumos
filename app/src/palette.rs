@@ -1033,7 +1033,7 @@ fn facts(core: &LauncherCore, item: &ResultItem) -> Vec<Fact> {
     let is_path = Path::new(item.icon_key.as_str()).is_absolute();
     if !item.subtitle.is_empty() {
         let label = match item.source {
-            _ if matches!(core.activation(&item.id), Activation::Complete(_)) => "Use",
+            _ if core.waits_for_words(&item.id) => "Use",
             ResultSource::Quicklink => "Link",
             ResultSource::Snippet => "Text",
             ResultSource::Window => "App",
