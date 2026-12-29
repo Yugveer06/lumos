@@ -77,6 +77,16 @@ parts = [
   { show = "state", x = 558, width = -6 },
 ]
 
+[skin.calculation]
+height = 84
+parts = [
+  { x = 3, y = 3, width = -3, height = 78, background = "background", edge = "raised" },
+  { show = "expression", after = " =", x = 13, y = 9, width = 420, height = 18 },
+  { show = "about", x = -240, y = 9, width = -13, height = 18, align = "right", color = "text-muted" },
+  { x = 12, y = 30, width = -12, height = 42, background = "#ffffff", edge = "sunken" },
+  { show = "answer", x = 20, y = 31, width = -20, height = 40, align = "right", size = 26, font = "Lucida Console" },
+]
+
 [skin.actions]
 x = 300
 y = -39

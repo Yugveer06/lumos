@@ -7,6 +7,53 @@ import { Progress, Drawing } from "Progress.slint";
 import { Keys } from "Controls.slint";
 import { Skin, Part, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, Place, Spring, Scroller, Touched, Frost, Tip, Painted, Words } from "Paint.slint";
 
+// Part of how a calculation is drawn.
+component CalculationPart inherits Rectangle {
+    in property <Part> part;
+    pure function content() -> string {
+        return root.part.show == PartKind.expression ? Results.calculation.expression
+            : root.part.show == PartKind.answer ? Results.calculation.answer
+            : root.part.show == PartKind.about ? Results.calculation.about : root.part.text;
+    }
+    property <string> content-text: root.content();
+    property <bool> is-text: root.part.show != PartKind.box;
+    property <string> words: root.part.before + root.content-text + root.part.after;
+    property <length> room: root.part.width - 2 * root.part.padding;
+    // Nobody can use half of an answer.
+    property <length> size: max(min(12px, root.part.size), root.part.size * min(1, root.room / max(1px, measured.preferred-width)));
+    property <length> hugged: min(root.part.width, measured.preferred-width + 2 * root.part.padding);
+    measured := Words {
+        visible: false;
+        part: root.part;
+        text: root.cased(root.words);
+    }
+    pure function cased(text: string) -> string {
+        return root.part.letters < 0 ? text.to-lowercase() : root.part.letters > 0 ? text.to-uppercase() : text;
+    }
+
+    x: !root.part.hugs || root.part.align == PartAlign.left ? root.part.x
+        : root.part.align == PartAlign.right ? root.part.x + root.part.width - root.hugged : root.part.x + (root.part.width - root.hugged) / 2;
+    y: root.part.y;
+    width: root.part.hugs ? root.hugged : root.part.width;
+    height: root.part.height;
+    visible: !root.is-text || root.content-text != "";
+    opacity: root.part.opacity;
+
+    Painted {
+        width: 100%;
+        height: 100%;
+        part: root.part;
+    }
+    if root.is-text: Words {
+        x: root.part.padding;
+        width: parent.width - 2 * root.part.padding;
+        height: parent.height;
+        part: root.part;
+        font-size: root.size;
+        text: root.cased(root.words);
+    }
+}
+
 // One part, for one result.
 export component PartView inherits Rectangle {
     in property <Part> part;
@@ -158,6 +205,11 @@ export component PartView inherits Rectangle {
             text: Results.detail.text;
         }
     }
+    if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.answer: Rectangle {
+        for part in Skin.calculation-parts: Rectangle {
+            if part.when != PartWhen.not-selected && part.when != PartWhen.hovered: CalculationPart { part: part; }
+        }
+    }
     if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.image: Image {
         x: root.part.padding;
         y: root.part.padding;
@@ -200,6 +252,13 @@ export component PartView inherits Rectangle {
         source: Icons.symbol(Skin.has-back ? "arrow-left" : "lumos");
         colorize: root.part.color;
         image-fit: contain;
+    }
+}
+
+component CalculationView inherits Rectangle {
+    in property <bool> is-selected;
+    for part in Skin.calculation-parts: Rectangle {
+        if part.when == PartWhen.always || part.when == (root.is-selected ? PartWhen.selected : PartWhen.not-selected): CalculationPart { part: part; }
     }
 }
 
@@ -449,6 +508,7 @@ component SkinResults inherits Rectangle {
         viewport-height: max(self.visible-height, Results.height + Skin.growth + Skin.results-end);
 
         if Skin.glide > 0 && Results.items.length > 0: Selection {
+            visible: Results.selected >= Results.calculations;
             column-width: root.column-width;
             place: root.place(Results.selected);
         }
@@ -460,7 +520,8 @@ component SkinResults inherits Rectangle {
             property <Point> spot: root.place(index);
             property <bool> is-on-page: Skin.places.length == 0 || floor(index / Skin.places.length) == floor(Results.selected / Skin.places.length);
             // Below the selected one, which is taller.
-            property <bool> is-behind: Skin.growth > 0px && index > Results.selected;
+            property <bool> is-behind: Skin.growth > 0px && index > Results.selected && Results.selected >= Results.calculations;
+            property <bool> is-calculation: index < Results.calculations;
             changed is-behind => {
                 if (Results.moves) { down.go(self.is-behind ? 1 : 0); } else { down.jump(self.is-behind ? 1 : 0); }
             }
@@ -476,7 +537,7 @@ component SkinResults inherits Rectangle {
             x: self.spot.x;
             y: Skin.places.length > 0 ? self.spot.y : item.top + down.value * Skin.growth;
             width: root.column-width;
-            height: self.heading + Skin.row-height + chosen.value * Skin.growth;
+            height: self.is-calculation ? Results.calculation-room : self.heading + Skin.row-height + chosen.value * Skin.growth;
 
             if self.is-on-page && self.y + self.height > -list.viewport-y && self.y < list.visible-height - list.viewport-y: Rectangle {
                 property <float> amount: clamp(chosen.value, 0, 1);
@@ -496,7 +557,12 @@ component SkinResults inherits Rectangle {
                 row := Rectangle {
                     y: heading;
                     height: parent.height - self.y;
-                    for part[position] in Skin.row-parts: Stage {
+                    if is-calculation: CalculationView {
+                        y: 0px;
+                        height: Skin.calculation-height;
+                        is-selected: is-selected;
+                    }
+                    for part[position] in is-calculation ? [] : Skin.row-parts: Stage {
                         property <float> share: part.when == PartWhen.selected ? max(0, 2 * amount - 1) : part.when == PartWhen.not-selected ? max(0, 1 - 2 * amount) : 1;
                         part: part;
                         clock: clock;
@@ -527,7 +593,7 @@ component SkinResults inherits Rectangle {
                         }
                     }
                     if is-selected && Skin.actions-in-result: Buttons {
-                        room: Skin.actions;
+                        room: !is-calculation ? Skin.actions : { x: Skin.actions.x, y: Skin.calculation-height + 6px, width: Skin.actions.width, height: Skin.actions.height };
                         opacity: max(0, 2 * amount - 1);
                     }
                 }
@@ -554,7 +620,7 @@ component Drawn inherits Rectangle {
         clock: root.opened;
         property <int> index: part.place == 0 ? Results.selected : floor(Results.selected / max(1, Skin.places.length)) * Skin.places.length + part.place - 1;
         property <bool> is-of-result: part.place > 0 || part.show == PartKind.icon || part.show == PartKind.title || part.show == PartKind.subtitle || part.show == PartKind.kind || part.show == PartKind.index || part.show == PartKind.state || part.show == PartKind.progress || part.show == PartKind.preview || part.show == PartKind.facts;
-        property <bool> has-preview: Results.detail.hero != HeroKind.icon && Results.detail.hero != HeroKind.answer;
+        property <bool> has-preview: Results.detail.hero != HeroKind.icon && (Results.detail.hero != HeroKind.answer || Skin.previews-calculations);
         // While there is a preview, it takes the place of what else belongs to a result
         // and is only for when there is none.
         if part.show == PartKind.location && (Location.icon-name != "" || Location.message != "") && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list)): Rectangle {

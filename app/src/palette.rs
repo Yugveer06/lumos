@@ -11,10 +11,10 @@ use crate::plugins;
 use crate::progress;
 use crate::skin;
 use crate::{
-    Action, CORE_STATE, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX, IconRequest,
-    LARGE_ICON_SIZE, LauncherWindow, Location, LumosTheme, MenuKind, RUNTIME_STATE, ResultItem,
-    ResultSource, Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings, rediscover_applications,
-    settings_window, theme,
+    Action, CORE_STATE, Calculation, Detail, Drawing, Fact, HeroKind, ICON_CACHE, ICON_TX,
+    IconRequest, LARGE_ICON_SIZE, LauncherWindow, Location, LumosTheme, MenuKind, RUNTIME_STATE,
+    ResultItem, ResultSource, Results, SETTINGS, SMALL_ICON_SIZE, Skin, open_settings,
+    rediscover_applications, settings_window, theme,
 };
 use api::{
     ActionTarget, AfterAction, Command, PageAction, PageFilter, PageStatus, Preview, Source,
@@ -411,6 +411,7 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
             let mut commands = core.query_in(scope, query, max_results);
             if let Some(answer) = widget.as_ref().and_then(answer) {
                 commands.insert(0, answer);
+                show_calculation(window, widget.as_ref());
                 WIDGET.set(widget);
             } else {
                 WIDGET.set(None);
@@ -850,14 +851,35 @@ pub fn lay_out(window: &LauncherWindow, items: &mut [ResultItem]) {
             item.section = SharedString::default();
         }
         window.global::<Results>().set_height(0.0);
+        window.global::<Results>().set_calculation_room(0.0);
         return;
     }
-    window.global::<Results>().set_height(place_rows(
-        items,
-        row_height,
-        tokens.get_section_height(),
-        columns,
-    ));
+    let has_calculation = skin.get_is_custom()
+        && skin.get_lists_calculations()
+        && items.first().is_some_and(|item| item.id == ANSWER);
+    let calculation = if has_calculation {
+        calculation_room(&skin)
+    } else {
+        0.0
+    };
+    let (_, rows) = items.split_at_mut(usize::from(has_calculation));
+    let height = place_rows(rows, row_height, tokens.get_section_height(), columns);
+    for row in rows {
+        row.top += calculation;
+    }
+    let results = window.global::<Results>();
+    results.set_calculation_room(calculation);
+    results.set_height(calculation + height);
+}
+
+fn calculation_room(skin: &Skin<'_>) -> f32 {
+    const GAP: f32 = 8.0;
+    let actions = if skin.get_actions_in_result() {
+        skin.get_actions().height + GAP
+    } else {
+        0.0
+    };
+    skin.get_calculation_height() + actions + GAP
 }
 
 /// Returns the height of all of them.
@@ -1142,6 +1164,26 @@ fn page_detail(preview: Preview, item: &ResultItem, facts: &[Fact]) -> Detail {
         }
     }
     shown
+}
+
+fn show_calculation(window: &LauncherWindow, widget: Option<&WidgetDescriptor>) {
+    if let Some(WidgetLayout::SplitPanel {
+        left_value,
+        right_value,
+        right_label,
+        ..
+    }) = widget.map(|widget| &widget.layout)
+    {
+        window.global::<Results>().set_calculation(Calculation {
+            expression: left_value.into(),
+            answer: right_value.into(),
+            about: if right_label == "Result" {
+                SharedString::default()
+            } else {
+                right_label.into()
+            },
+        });
+    }
 }
 
 /// The row for what a widget found out.

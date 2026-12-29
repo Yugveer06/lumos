@@ -24,6 +24,7 @@ pub struct Skin {
     /// is for its title. If left out, it begins where the results do.
     pub empty: Option<Part>,
     pub actions: Actions,
+    pub calculation: Option<Calculation>,
     /// The menu of actions, filters and Lumos itself, the letters after Space,
     /// and the menu of the tray icon.
     pub menu: Option<Menu>,
@@ -170,6 +171,15 @@ pub struct Results {
     pub parts: Vec<Part>,
 }
 
+/// How a calculation and its answer are drawn: in place of the first result, or
+/// in the preview, whose size counts then.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Calculation {
+    pub height: f32,
+    pub parts: Vec<Part>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spot {
@@ -309,6 +319,10 @@ pub enum Content {
     /// The picture or text of the selected result, if it has one.
     Preview,
     Facts,
+    /// In a calculation: what was typed, what comes of it, and more about that.
+    Expression,
+    Answer,
+    About,
     /// The button that opens the menu of Lumos, or goes back.
     Menu,
     /// The chosen filter; opens the others.

@@ -74,6 +74,18 @@ parts = [
   { show = "state", x = -114, width = 100, align = "right", size = 13, color = "text-muted" },
 ]
 
+[skin.calculation]
+height = 124
+parts = [
+  { show = "expression", x = 20, y = 10, width = -20, height = 20, align = "center", size = 14, color = "text-muted" },
+  { show = "answer", x = 20, y = 32, width = -20, height = 50, align = "center", size = 42, weight = 600, spacing = -0.8 },
+  # the light comes from the middle
+  { when = "selected", x = 97, y = 88, width = 270, height = 2, background = "#ff636300", background_end = "accent", angle = 90 },
+  { when = "selected", x = 367, y = 88, width = 270, height = 2, background = "accent", background_end = "#ff636300", angle = 90 },
+  { when = "selected", x = 337, y = 88, width = 60, height = 2, background = "accent", shadow = "accent", shadow_blur = 22 },
+  { show = "about", x = 20, y = 97, width = -20, height = 18, align = "center", size = 12.5, color = "text-muted" },
+]
+
 [skin.actions]
 x = 300
 y = -50

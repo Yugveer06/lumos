@@ -80,6 +80,13 @@ parts = [
   { show = "progress", x = -110, width = 98, align = "right", size = 12, color = "text-muted" },
 ]
 
+[skin.calculation]
+parts = [
+  { show = "expression", after = " =", x = 20, y = 28, width = -20, height = 22, align = "right", size = 15, color = "text-secondary" },
+  { show = "answer", x = 20, y = 52, width = -20, height = 58, align = "right", size = 42, weight = 600, font = "Segoe UI Variable Display" },
+  { show = "about", x = 20, y = 116, width = -20, height = 20, align = "right", size = 12.5, color = "text-muted" },
+]
+
 [skin.actions]
 x = 374
 y = 344
