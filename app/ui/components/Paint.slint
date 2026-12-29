@@ -1,7 +1,7 @@
 //! What a theme can describe, and how it is drawn.
 import { LumosTheme } from "../tokens.slint";
 
-export enum PartKind { box, text, picture, icon, title, subtitle, kind, index, count, message, state, progress, keys, short, check, preview, facts, menu, filter, close, handle, location }
+export enum PartKind { box, text, picture, icon, title, subtitle, kind, index, count, message, state, progress, keys, short, check, preview, facts, menu, filter, filters, close, handle, location }
 export enum PartWhen { always, selected, not-selected, hovered, list, results, foot, page }
 export enum PartEdge { plain, raised, sunken }
 export enum PartAlign { left, center, right }
@@ -99,6 +99,7 @@ export global Skin {
     in property <[Place]> places;
     in property <length> growth;
     in property <length> section-x;
+    in property <Part> section;
     in property <[Part]> row-parts;
     in property <[Part]> chosen-row-parts;
     // Between two looks of a part.
@@ -200,6 +201,9 @@ export global Skin {
 
     in-out property <string> filter-title;
     in-out property <bool> has-filter;
+    in property <[string]> filters;
+    in property <int> filter-index;
+    in-out property <string> page-title;
     in-out property <bool> has-back;
 }
 

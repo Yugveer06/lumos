@@ -139,6 +139,7 @@ Everything is made of parts: a box, with something in it.
 | `count`, `message`, `filter` | Number of results, what Lumos has to say, the chosen filter |
 | `location` | The open page, or the plugin that the selected result is from, and how an action goes. Opens the menu of that plugin. Without one, Lumos puts it at the bottom left |
 | `menu`, `filter`, `close`, `handle` | Can be clicked; `menu` is the logo and goes back inside pages, `handle` moves the window |
+| `filters` | All filters beside each other, the chosen one in the accent colour; the name of the page where there are none |
 | `keys`, `short`, `check` | In menus: the keys as caps, or in a word such as `^K`, and a tick on what is chosen |
 
 | `when` | In a result or menu | Elsewhere |
@@ -161,6 +162,7 @@ Everything is made of parts: a box, with something in it.
 | `columns` | Results beside each other |
 | `growth` | How much taller the selected one is |
 | `section_x` | Where names of sections begin |
+| `section` | One part, for how they are written: `font`, `size`, `weight`, `color` |
 | `end` | Free space behind the last one, for what floats above |
 | `hides_scrollbar` | |
 | `places`, `row_width` | The exact spot of each result, for circles, arcs or anything else |

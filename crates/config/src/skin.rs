@@ -162,6 +162,8 @@ pub struct Results {
     pub growth: f32,
     /// Distance of the names of sections from the left.
     pub section_x: f32,
+    /// How the names of sections are written.
+    pub section: Option<Part>,
     pub hides_scrollbar: bool,
     /// Left free behind the last one, where something floats above them.
     pub end: f32,
@@ -311,6 +313,8 @@ pub enum Content {
     Menu,
     /// The chosen filter; opens the others.
     Filter,
+    /// All filters beside each other, or the open page if it has none.
+    Filters,
     Close,
     /// Moves the window.
     Handle,
