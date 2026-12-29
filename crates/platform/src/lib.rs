@@ -130,11 +130,18 @@ pub struct Foreground {
     pub is_known_game: bool,
 }
 
+/// The shades of the accent colour that Windows gives its own controls, as red,
+/// green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemAccent {
+    pub on_dark: [u8; 3],
+    pub on_light: [u8; 3],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SystemAppearance {
     pub is_dark: bool,
-    /// Red, green and blue.
-    pub accent: Option<[u8; 3]>,
+    pub accent: Option<SystemAccent>,
     /// `false` when the user asked Windows for less motion.
     pub has_motion: bool,
     pub has_transparency: bool,
