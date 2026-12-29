@@ -43,11 +43,30 @@ struct Rates {
     usd: HashMap<String, f64>,
 }
 
+/// Written after an amount, these are nothing but money.
+const CODES: &[&str] = &[
+    "aed", "aud", "brl", "btc", "cad", "chf", "cny", "czk", "dkk", "eth", "eur", "gbp", "hkd",
+    "huf", "idr", "ils", "inr", "jpy", "krw", "mxn", "myr", "nok", "nzd", "php", "pkr", "pln",
+    "sek", "sgd", "thb", "usd", "zar",
+];
+
 /// Filled by the host once rates are loaded or fetched.
 #[derive(Default)]
-pub struct ExchangeRates(RwLock<Option<Rates>>);
+pub struct ExchangeRates {
+    rates: RwLock<Option<Rates>>,
+    home: Option<String>,
+}
 
 impl ExchangeRates {
+    /// `home` is the code of the currency that amounts in others are turned into.
+    #[must_use]
+    pub fn at_home(home: Option<String>) -> Self {
+        Self {
+            rates: RwLock::default(),
+            home: home.map(|code| code.to_lowercase()),
+        }
+    }
+
     /// Replace the rates with a feed document. Returns whether it was usable.
     pub fn load(&self, feed: &str) -> bool {
         let Ok(rates) = serde_json::from_str::<Rates>(feed) else {
@@ -56,18 +75,20 @@ impl ExchangeRates {
         if rates.usd.is_empty() {
             return false;
         }
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(rates);
+        *self.rates.write().unwrap_or_else(PoisonError::into_inner) = Some(rates);
         true
     }
 }
 
 pub fn evaluate(query: &str, rates: &ExchangeRates, limit: Duration) -> Option<Answer> {
     let query = query.trim().trim_end_matches('=').to_lowercase();
+    let home = rates.home.as_deref();
+    let rates = rates.rates.read().unwrap_or_else(PoisonError::into_inner);
+    let rates = rates.as_ref()?;
     let (source, target) = [" to ", " in ", " as "]
         .iter()
-        .find_map(|keyword| query.rsplit_once(keyword))?;
-    let rates = rates.0.read().unwrap_or_else(PoisonError::into_inner);
-    let rates = rates.as_ref()?;
+        .find_map(|keyword| query.rsplit_once(keyword))
+        .or_else(|| Some((query.as_str(), counterpart(&query, home, rates)?)))?;
 
     let (target, to_rate) = rates.currency(target.trim())?;
     let source = source.trim();
@@ -97,6 +118,21 @@ pub fn evaluate(query: &str, rates: &ExchangeRates, limit: Duration) -> Option<A
         value: format!("{value} {code}"),
         label: format!("Rate from {}", rates.date),
     })
+}
+
+/// What `$100` alone is turned into.
+fn counterpart<'a>(query: &str, home: Option<&'a str>, rates: &Rates) -> Option<&'a str> {
+    let (amount, currency) = split_amount(query, rates)?;
+    let is_number = |c: char| c.is_ascii_digit() || matches!(c, '.' | ',');
+    // Without a currency, a pound is a weight.
+    let is_weight = matches!(currency, "pound" | "pounds");
+    let (source, _) = rates.currency(currency)?;
+    if !amount.trim().chars().all(is_number) || is_weight || !CODES.contains(&source) {
+        return None;
+    }
+    let home = home.filter(|home| rates.usd.contains_key(*home));
+    let choices = [home, Some("usd"), Some("eur")];
+    choices.into_iter().flatten().find(|code| *code != source)
 }
 
 impl Rates {
@@ -159,6 +195,29 @@ mod tests {
                 .map(|answer| answer.display)
                 .unwrap_or_default();
             assert_eq!(got, display, "{query}");
+        }
+    }
+
+    #[test]
+    fn an_amount_alone_becomes_the_currency_of_the_user() {
+        let shown = |query: &str, home: Option<&str>| {
+            let rates = ExchangeRates::at_home(home.map(String::from));
+            assert!(rates.load(FEED));
+            evaluate(query, &rates, Duration::from_secs(5)).map(|answer| answer.display)
+        };
+        for (query, home, expected) in [
+            ("$100", Some("INR"), "9,050.00 INR"),
+            ("100 usd", Some("INR"), "9,050.00 INR"),
+            ("₹905", Some("INR"), "10.00 USD"),
+            ("5 euros", Some("INR"), "565.62 INR"),
+            ("$100", Some("USD"), "80.00 EUR"),
+            ("€40", Some("XYZ"), "50.00 USD"),
+            ("€40", None, "50.00 USD"),
+        ] {
+            assert_eq!(shown(query, home).as_deref(), Some(expected), "{query}");
+        }
+        for query in ["2 all", "5 pounds", "usd", "$", "$100 / 3", "20% off €50"] {
+            assert_eq!(shown(query, Some("INR")), None, "{query}");
         }
     }
 

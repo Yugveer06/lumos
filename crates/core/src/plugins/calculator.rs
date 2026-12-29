@@ -134,7 +134,8 @@ impl CalculatorWidget {
 
     fn answer(&self, query: &str) -> Option<Answer> {
         let query = phrases::normalize(query);
-        let conversion = phrases::conversion(&query);
+        let conversion =
+            phrases::conversion(&query).or_else(|| phrases::implied_conversion(&query));
         let expression = conversion.as_deref().unwrap_or(&query);
         currency::evaluate(expression, &self.exchange_rates, self.time_limit)
             .or_else(|| date_time::evaluate(&query, &jiff::ZonedDateTime::now()))
@@ -292,7 +293,7 @@ fn shown(value: &str, expression: &str) -> String {
     if ["binary", "octal", "hex", "hexadecimal"].contains(&target) {
         return value.to_string();
     }
-    readable(value, is_conversion(expression))
+    readable(value, is_conversion(expression)).replace(" / ", "/")
 }
 
 fn is_conversion(expression: &str) -> bool {
@@ -839,7 +840,42 @@ mod tests {
             let answer = widget.answer(query).map(|answer| answer.value);
             assert_eq!(answer.as_deref(), Some(expected), "{query}");
         }
+        for (query, expected) in [
+            ("40km", "24.855 miles"),
+            ("5 miles", "8.0467 km"),
+            ("1,500 m", "4,921.26 feet"),
+            ("72f", "22.222 °C"),
+            ("-5c", "23 °F"),
+            ("30 °C", "86 °F"),
+            ("180 lbs", "81.647 kg"),
+            ("5 pounds", "2.268 kg"),
+            ("500g", "17.637 ounces"),
+            ("two cups", "473.18 ml"),
+            ("60 mph", "96.561 km/h"),
+            ("100 km/h", "62.137 mph"),
+            ("27\"", "68.58 cm"),
+            ("5'11\"", "180.34 cm"),
+            ("5 ft 11 in", "180.34 cm"),
+            ("6ft", "1.8288 m"),
+        ] {
+            let answer = widget.answer(query).map(|answer| answer.display);
+            assert_eq!(answer.as_deref(), Some(expected), "{query}");
+        }
         for query in [
+            "7z",
+            "5g",
+            "3d",
+            "4k",
+            "1080p",
+            "5 in",
+            "5c",
+            "-5 km",
+            "km",
+            "3 cups of tea",
+            "8 mile soundtrack",
+            "o'reilly",
+            "catch 22",
+            "5'13",
             "one to one",
             "one in a million",
             "three in a row",

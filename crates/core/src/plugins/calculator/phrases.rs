@@ -94,6 +94,112 @@ pub fn conversion(query: &str) -> Option<String> {
     (!unit.is_empty()).then(|| format!("{first} {} to {}", rest.join(" "), unit.join(" ")))
 }
 
+/// Units people meet in one place and know by another in the next, and what
+/// each is turned into when nothing else is asked for.
+const COUNTERPARTS: &[(&[&str], &str)] = &[
+    (
+        &[
+            "km",
+            "kms",
+            "kilometer",
+            "kilometers",
+            "kilometre",
+            "kilometres",
+        ],
+        "miles",
+    ),
+    (&["mi", "mile", "miles"], "km"),
+    (&["m", "meter", "meters", "metre", "metres"], "feet"),
+    (&["ft", "foot", "feet"], "m"),
+    (&["yd", "yard", "yards"], "m"),
+    (
+        &[
+            "cm",
+            "centimeter",
+            "centimeters",
+            "centimetre",
+            "centimetres",
+        ],
+        "inches",
+    ),
+    (
+        &[
+            "mm",
+            "millimeter",
+            "millimeters",
+            "millimetre",
+            "millimetres",
+        ],
+        "inches",
+    ),
+    (&["inch", "inches", "\""], "cm"),
+    (
+        &["kg", "kgs", "kilo", "kilos", "kilogram", "kilograms"],
+        "lbs",
+    ),
+    (&["lb", "lbs", "pound", "pounds"], "kg"),
+    (&["stone"], "kg"),
+    (&["g", "gram", "grams"], "ounces"),
+    (&["oz", "ounce", "ounces"], "grams"),
+    (&["l", "liter", "liters", "litre", "litres"], "gallons"),
+    (&["gal", "gallon", "gallons"], "liters"),
+    (
+        &[
+            "ml",
+            "milliliter",
+            "milliliters",
+            "millilitre",
+            "millilitres",
+        ],
+        "floz",
+    ),
+    (
+        &["cup", "cups", "tbsp", "tablespoons", "tsp", "teaspoons"],
+        "ml",
+    ),
+    (&["mph"], "km/h"),
+    (&["kmh", "kph", "km/h"], "mph"),
+    (&["c", "°c", "celsius"], "f"),
+    (&["f", "°f", "fahrenheit"], "c"),
+];
+
+/// `40km` is `40 km to miles`. Names such as `7z` and `5g` are not meant so.
+pub fn implied_conversion(query: &str) -> Option<String> {
+    let query = query.trim().to_lowercase();
+    if let Some(height) = height(&query) {
+        return Some(height);
+    }
+    let start = usize::from(query.starts_with('-'));
+    let end =
+        start + query[start..].find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',')))?;
+    let (amount, unit) = (&query[..end], query[end..].trim_start());
+    let digits = amount.chars().filter(char::is_ascii_digit).count();
+    let is_letter = unit.len() == 1 && unit != "\"";
+    if digits == 0 || is_letter && digits < 2 && start == 0 {
+        return None;
+    }
+    let (_, target) = COUNTERPARTS
+        .iter()
+        .find(|(units, _)| units.contains(&unit))?;
+    let unit = if unit == "\"" { "inches" } else { unit };
+    let is_temperature = matches!(*target, "c" | "f");
+    (start == 0 || is_temperature).then(|| format!("{amount} {unit} to {target}"))
+}
+
+/// `5'11"` and `5 ft 11 in`.
+fn height(query: &str) -> Option<String> {
+    let (feet, inches) = ["'", "ft", "feet"]
+        .iter()
+        .find_map(|mark| query.split_once(mark))?;
+    let inches = ["\"", "inches", "inch", "in"]
+        .iter()
+        .find_map(|mark| inches.strip_suffix(mark))
+        .unwrap_or(inches);
+    let feet: u8 = feet.trim().parse().ok()?;
+    let inches: u8 = inches.trim().parse().ok()?;
+    (inches < 12).then(|| format!("{} inches to cm", u32::from(feet) * 12 + u32::from(inches)))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Expression {
     pub text: String,

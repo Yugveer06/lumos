@@ -73,6 +73,7 @@ png = "0.18.1"
 roxmltree = "0.21.1"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_UI_Input",
