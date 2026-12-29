@@ -163,10 +163,10 @@ Plugins, commands, items and filters use the same names; filters also take an em
 `app`, `archive`, `arrow-down`, `arrow-left`, `arrow-right`, `arrow-up`, `audio`, `bell`, `calculator`,
 `camera`, `check`, `clipboard`, `clock`, `code`, `color`, `command`, `download`, `emoji`, `eye`, `file`,
 `file-search`, `folder`, `github`, `globe`, `heart`, `home`, `image`, `keyboard`, `link`, `lock`,
-`mail`, `map-pin`, `microphone`, `minus`, `monitor`, `moon`, `package`, `pause`, `pdf`, `play`, `plus`,
-`power`, `puzzle`, `restart`, `search`, `settings`, `sheet`, `skip-back`, `skip-forward`, `slides`,
-`snippet`, `sort`, `star`, `terminal`, `text-file`, `trash`, `upload`, `video`, `volume`, `volume-off`,
-`web`, `wifi`, `window`, `x`, `zap`
+`mail`, `map-pin`, `microphone`, `minus`, `monitor`, `moon`, `package`, `pause`, `pdf`, `pencil`, `play`,
+`plus`, `power`, `puzzle`, `restart`, `search`, `settings`, `sheet`, `shield`, `skip-back`, `skip-forward`,
+`slides`, `snippet`, `sort`, `star`, `terminal`, `text-file`, `trash`, `upload`, `video`, `volume`,
+`volume-off`, `web`, `wifi`, `window`, `x`, `zap`
 
 ### The `lumos` library
 

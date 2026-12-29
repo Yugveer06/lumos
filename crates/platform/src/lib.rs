@@ -233,6 +233,9 @@ pub trait PlatformServices: Send + Sync {
     /// The light or dark mode and accent colour chosen in Windows.
     fn appearance(&self) -> SystemAppearance;
 
+    /// Code of the currency used where the user lives, such as `EUR`.
+    fn currency(&self) -> Option<String>;
+
     /// Reveal a file in the OS file manager (e.g. Explorer's `/select,`).
     fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError>;
 
@@ -362,6 +365,9 @@ pub fn create_platform_services() -> Box<dyn PlatformServices> {
             }
             fn launch_as_administrator(&self, path: &Path) -> Result<(), PlatformError> {
                 self.launch_path(path)
+            }
+            fn currency(&self) -> Option<String> {
+                None
             }
             fn appearance(&self) -> SystemAppearance {
                 SystemAppearance {

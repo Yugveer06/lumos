@@ -16,7 +16,7 @@ Lumos updates itself. It is not signed, so Windows may warn you the first time.
 ## What it does
 
 - **Apps, files and open windows** in one search
-- **Calculator** with units, currencies, dates and time zones: `2,5 eur to usd`, `time in tokyo`
+- **Calculator** with units, currencies, dates and time zones: `2,5 eur to usd`, `40km`, `10pm ist`
 - **Clipboard history** for text, links, images, files and colors
 - **Snippets and quicklinks**, with web searches to start with
 - **Emoji and symbols**
