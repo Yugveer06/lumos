@@ -15,6 +15,8 @@ window_corners = "small"
 radius = 3
 row_height = 28
 font_size = 13
+# Marks what is selected with the accent colour: rows with a bar, tiles with a
+# tint and a frame. Otherwise `selection_edge` frames both, and tints tiles.
 selection_bar = false
 
 font = "Segoe UI Variable Text"
