@@ -91,6 +91,8 @@ icons! {
     Link => "link",
     MapPin => "map-pin",
     Lock => "lock",
+    Shield => "shield",
+    Pencil => "pencil",
     Eye => "eye",
     Heart => "heart",
     App => "app",

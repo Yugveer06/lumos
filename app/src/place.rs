@@ -98,7 +98,7 @@ fn icon_of(action: &PageAction) -> &'static str {
         (README, "text-file"),
         (SOURCE, "code"),
         (REPORT, "mail"),
-        ("run-as-administrator", "lock"),
+        ("run-as-administrator", "shield"),
     ];
     const BY_WORD: [(&str, &str); 22] = [
         ("copy", "clipboard"),
@@ -108,8 +108,8 @@ fn icon_of(action: &PageAction) -> &'static str {
         ("clear", "trash"),
         ("folder", "folder"),
         ("explorer", "folder"),
-        ("edit", "snippet"),
-        ("rename", "snippet"),
+        ("edit", "pencil"),
+        ("rename", "pencil"),
         ("new", "plus"),
         ("create", "plus"),
         ("add", "plus"),
@@ -429,7 +429,10 @@ mod tests {
         let icon = |id: &str, title: &str| icon_of(&action(id, title, ""));
         assert_eq!(icon("x", "Copy Address"), "clipboard");
         assert_eq!(icon("x", "Delete All"), "trash");
-        assert_eq!(icon("run-as-administrator", "Run as Administrator"), "lock");
+        assert_eq!(
+            icon("run-as-administrator", "Run as Administrator"),
+            "shield"
+        );
         assert_eq!(icon("x", "Address"), "arrow-right");
     }
 }
