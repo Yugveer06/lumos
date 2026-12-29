@@ -140,15 +140,23 @@ export component PartView inherits Rectangle {
         name: root.is-window ? Results.detail.icon-name : root.item.icon-name;
     }
 
-    if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.text: Words {
+    if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.text: Flickable {
         x: root.part.padding;
         y: root.part.padding;
         width: parent.width - 2 * root.part.padding;
         height: parent.height - 2 * root.part.padding;
-        part: root.part;
-        wrap: word-wrap;
-        vertical-alignment: top;
-        text: Results.detail.text;
+        viewport-height: max(self.height, preview.preferred-height);
+        property <string> text: Results.detail.text;
+        changed text => { self.viewport-y = 0px; }
+        preview := Words {
+            y: 0px;
+            width: parent.width;
+            height: self.preferred-height;
+            part: root.part;
+            wrap: word-wrap;
+            vertical-alignment: top;
+            text: Results.detail.text;
+        }
     }
     if root.part.show == PartKind.preview && Results.detail.hero == HeroKind.image: Image {
         x: root.part.padding;
@@ -163,11 +171,22 @@ export component PartView inherits Rectangle {
         background: Results.detail.color;
     }
     if root.part.show == PartKind.facts: VerticalLayout {
-        alignment: end;
-        for fact in Results.detail.facts: Words {
-            part: root.part;
-            height: root.part.size * 1.5;
-            text: root.cased(fact.label + "  " + fact.value);
+        alignment: start;
+        for fact in Results.detail.facts: HorizontalLayout {
+            height: root.part.size * 1.7;
+            spacing: 12px;
+            Words {
+                width: root.part.size * 6.5;
+                part: root.part;
+                color: LumosTheme.text-muted;
+                text: root.cased(fact.label);
+            }
+            Words {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                part: root.part;
+                text: root.cased(fact.value);
+            }
         }
     }
     if root.part.show == PartKind.check: CheckIcon { stroke: root.part.color; }
@@ -181,6 +200,60 @@ export component PartView inherits Rectangle {
         source: Icons.symbol(Skin.has-back ? "arrow-left" : "lumos");
         colorize: root.part.color;
         image-fit: contain;
+    }
+}
+
+// The filters beside each other. With a page that has none, it stands there alone.
+component Chips inherits Flickable {
+    in property <Part> part;
+    in property <bool> has-form;
+    callback chosen(int);
+    property <bool> has-filters: Skin.has-filter && !root.has-form;
+    viewport-width: max(self.width, row.preferred-width);
+    viewport-height: self.height;
+
+    row := HorizontalLayout {
+        x: 0px;
+        width: self.preferred-width;
+        height: root.height;
+        spacing: 5px;
+        for title[index] in root.has-filters ? Skin.filters : [Skin.page-title]: Rectangle {
+            property <bool> is-chosen: !root.has-filters || index == Skin.filter-index;
+            function show() {
+                if (self.is-chosen && root.has-filters) {
+                    root.viewport-x = clamp(root.viewport-x, root.width - self.x - self.width, -self.x);
+                }
+            }
+            changed is-chosen => { self.show(); }
+            width: words.preferred-width + 2 * root.part.padding;
+            Painted {
+                width: 100%;
+                height: 100%;
+                part: root.part;
+            }
+            if is-chosen: Rectangle {
+                border-radius: root.part.radius;
+                background: LumosTheme.accent-fill;
+            }
+            words := Words {
+                part: root.part;
+                horizontal-alignment: center;
+                color: is-chosen ? LumosTheme.on-accent : root.part.color;
+                text: title;
+            }
+            Touched {
+                border-radius: root.part.radius;
+                pressed: touch.pressed;
+                hovered: touch.has-hover && !is-chosen;
+            }
+            touch := TouchArea {
+                clicked => {
+                    if (!is-chosen && Results.interactive) {
+                        root.chosen(index);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -410,10 +483,14 @@ component SkinResults inherits Rectangle {
                 if item.section != "": Text {
                     x: Skin.section-x;
                     y: 0px;
+                    width: parent.width - self.x;
+                    overflow: elide;
                     height: LumosTheme.section-height;
                     text: item.section;
-                    font-size: LumosTheme.small;
-                    color: LumosTheme.text-muted;
+                    font-family: Skin.section.is-set ? Skin.section.font : LumosTheme.font;
+                    font-size: Skin.section.is-set ? Skin.section.size : LumosTheme.small;
+                    font-weight: Skin.section.is-set ? Skin.section.weight : 400;
+                    color: Skin.section.is-set ? Skin.section.color : LumosTheme.text-muted;
                     vertical-alignment: center;
                 }
                 row := Rectangle {
@@ -467,6 +544,7 @@ component Drawn inherits Rectangle {
     in property <float> opened;
     callback menu-clicked();
     callback filter-clicked();
+    callback filter-chosen(int);
     callback closed();
     callback dragged();
     property <bool> has-current: !root.has-page && Results.items.length > 0;
@@ -479,6 +557,7 @@ component Drawn inherits Rectangle {
         property <bool> has-preview: Results.detail.hero != HeroKind.icon && Results.detail.hero != HeroKind.answer;
         // While there is a preview, it takes the place of what else belongs to a result
         // and is only for when there is none.
+        property <bool> is-now: part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list) || (part.when == PartWhen.results && root.has-current) || (part.when == PartWhen.foot && (root.has-form || Results.items.length > 0)) || part.when == ((part.place > 0 ? self.index == Results.selected : root.has-current && self.has-preview) ? PartWhen.selected : PartWhen.not-selected);
         if part.show == PartKind.location && (Location.icon-name != "" || Location.message != "") && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list)): Rectangle {
             x: part.align == PartAlign.right ? part.x + part.width - self.width : part.x;
             y: part.y;
@@ -494,8 +573,16 @@ component Drawn inherits Rectangle {
                 part: part;
             }
         }
-        if part.show != PartKind.location && (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter)
-            && (part.when == PartWhen.always || part.when == (root.has-page ? PartWhen.page : PartWhen.list) || (part.when == PartWhen.results && root.has-current) || (part.when == PartWhen.foot && (root.has-form || Results.items.length > 0)) || part.when == ((part.place > 0 ? self.index == Results.selected : root.has-current && self.has-preview) ? PartWhen.selected : PartWhen.not-selected)): PartView {
+        if part.show == PartKind.filters && self.is-now && (Skin.has-filter || Skin.page-title != ""): Chips {
+            x: part.x;
+            y: part.y;
+            width: part.width;
+            height: part.height;
+            part: part;
+            has-form: root.has-form;
+            chosen(index) => { root.filter-chosen(index); }
+        }
+        if part.show != PartKind.location && part.show != PartKind.filters && (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter) && self.is-now: PartView {
             part: part;
             clock: root.opened;
             item: root.has-page ? { title: Results.detail.title } : Results.items[index];
@@ -542,12 +629,22 @@ export component SkinAbove inherits Rectangle {
     in property <bool> has-page;
     in property <bool> has-form;
     in property <float> opened;
+    callback menu-clicked();
+    callback filter-clicked();
+    callback filter-chosen(int);
+    callback closed();
+    callback dragged();
 
     Drawn {
         parts: Skin.above-parts;
         has-form: root.has-form;
         has-page: root.has-page;
         opened: root.opened;
+        menu-clicked => { root.menu-clicked(); }
+        filter-clicked => { root.filter-clicked(); }
+        filter-chosen(index) => { root.filter-chosen(index); }
+        closed => { root.closed(); }
+        dragged => { root.dragged(); }
     }
     if Skin.actions-frame.is-set && !root.has-form && Results.items.length > 0: Rectangle {
         x: Skin.actions.x;
@@ -587,6 +684,7 @@ export component SkinView inherits Rectangle {
     in property <float> turned;
     callback menu-clicked();
     callback filter-clicked();
+    callback filter-chosen(int);
     callback closed();
     callback dragged();
     property <bool> has-current: !root.has-page && Results.items.length > 0;
@@ -605,6 +703,7 @@ export component SkinView inherits Rectangle {
         opened: root.opened;
         menu-clicked => { root.menu-clicked(); }
         filter-clicked => { root.filter-clicked(); }
+        filter-chosen(index) => { root.filter-chosen(index); }
         closed => { root.closed(); }
         dragged => { root.dragged(); }
     }

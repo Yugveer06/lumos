@@ -173,7 +173,7 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
         let _ = window;
     }));
     window.on_details_pressed(on(Palette::toggle_details));
-    window.on_open_filters(on(|palette, window| open_filters(window, &palette.core)));
+    connect_filters(window, palette);
     let on_space = palette.clone();
     window.on_space_pressed(move || {
         let window = on_space.window.upgrade();
@@ -271,6 +271,37 @@ fn shown_filter((index, filter): (usize, &PageFilter)) -> Action {
         glyph: glyph.into(),
         ..Action::default()
     }
+}
+
+fn connect_filters(window: &LauncherWindow, palette: &Palette) {
+    let on_open = palette.clone();
+    window.on_open_filters(move || {
+        if let Some(window) = on_open.window.upgrade() {
+            open_filters(&window, &on_open.core);
+        }
+    });
+    let on_choose = palette.clone();
+    window.on_filter_chosen(move |index| {
+        if let Some(window) = on_choose.window.upgrade() {
+            choose_filter(&window, &on_choose.core, index as usize);
+        }
+    });
+}
+
+/// Leaves the list as it is while it says the same, as this follows every key.
+fn show_filters(window: &LauncherWindow, filters: &[PageFilter]) {
+    let skin = window.global::<Skin>();
+    let shown = skin.get_filters();
+    let is_same = shown.row_count() == filters.len()
+        && shown
+            .iter()
+            .zip(filters)
+            .all(|(shown, filter)| shown == filter.title.as_str());
+    if !is_same {
+        let titles = filters.iter().map(|filter| filter.title.as_str().into());
+        skin.set_filters(ModelRc::new(VecModel::from(titles.collect::<Vec<_>>())));
+    }
+    skin.set_filter_index(current_filter() as i32);
 }
 
 fn open_filters(window: &LauncherWindow, core: &Core) {
@@ -387,6 +418,7 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
             (commands, filters(&core))
         }
     };
+    show_filters(window, &filters);
     window.set_has_filters(!filters.is_empty());
     if let Some(chosen) = filters.get(filter) {
         window.set_filter(shown_filter((filter, chosen)));

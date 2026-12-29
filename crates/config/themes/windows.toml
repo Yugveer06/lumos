@@ -2,34 +2,139 @@ name = "Windows"
 progress = "circle"
 window_corners = "round"
 radius = 4
-row_height = 34
+row_height = 36
 font_size = 14
 selection_bar = true
 font = "Segoe UI Variable Text"
 heading_font = "Segoe UI Variable Display"
 [dark]
 accent = "system"
-background = "#202020e8"
-layer = "#ffffff09"
+background = "#2020201c"
+layer = "#ffffff0c"
 raised = "#ffffff12"
 line = "#ffffff14"
 text = "#ffffff"
 text_secondary = "#cfcfcf"
 text_muted = "#a0a0a0"
-selection = "#ffffff12"
+selection = "#ffffff17"
 selection_edge = ["#ffffff00"]
 menu = "#2c2c2c"
 error = "#ff99a4"
 [light]
 accent = "system"
-background = "#f3f3f3ee"
+background = "#f3f3f3a8"
 layer = "#ffffff8c"
 raised = "#ffffffd0"
 line = "#00000014"
 text = "#1b1b1b"
 text_secondary = "#4f4f4f"
 text_muted = "#666666"
-selection = "#0000000d"
+selection = "#0000000f"
 selection_edge = ["#00000000"]
 menu = "#fbfbfb"
 error = "#c42b1c"
+
+[skin]
+width = 760
+height = 580
+page = { x = 12, y = 102, width = -12, height = -54 }
+parts = [
+  { background = "background" },
+  { show = "handle", height = 14 },
+  { x = 14, y = 14, width = -14, height = 38, radius = 19, background = "#00000018", border = "line", thickness = 1 },
+  { show = "menu", x = 28, y = 24, width = 18, height = 18, color = "text-secondary" },
+  { show = "filters", x = 14, y = 62, width = -14, height = 30, padding = 13, radius = 15, background = "layer", border = "line", thickness = 1, size = 13 },
+  # what is selected
+  { when = "results", x = 356, y = 104, width = -14, height = -14, radius = 8, background = "layer" },
+  { show = "title", x = 374, y = 120, width = -32, height = 24, size = 16, weight = 600 },
+  { show = "kind", x = 374, y = 143, width = -32, height = 18, size = 12.5, color = "text-secondary" },
+  { when = "results", x = 374, y = 174, width = -32, height = 156, radius = 8, background = "layer", border = "line", thickness = 1 },
+  { show = "icon", when = "not-selected", x = 527, y = 224, width = 56, height = 56 },
+  { show = "preview", when = "selected", x = 374, y = 174, width = -32, height = 156, padding = 12, radius = 8, size = 12.5 },
+  { show = "facts", x = 374, y = 394, width = -32, height = -26, size = 13 },
+  { show = "location", when = "list", x = 14, y = -44, width = 330, height = 30, padding = 10, radius = 4, size = 13 },
+]
+
+[skin.search]
+x = 58
+y = 15
+width = -34
+height = 36
+size = 15
+
+[skin.results]
+x = 14
+y = 104
+width = 334
+height = -50
+row_height = 52
+section_x = 8
+section = { size = 13, weight = 600 }
+parts = [
+  { when = "hovered", y = 1, height = -1, radius = 4, background = "layer" },
+  { when = "selected", y = 1, height = -1, radius = 4, background = "selection" },
+  { when = "selected", y = 18, width = 3, height = 16, radius = 1.5, background = "accent" },
+  { show = "icon", x = 14, y = 10, width = 32, height = 32 },
+  { show = "title", x = 60, y = 6, width = -74, height = 20, size = 14 },
+  { show = "kind", x = 60, y = 27, width = -74, height = 17, size = 12, color = "text-muted" },
+  { show = "progress", x = -110, width = 98, align = "right", size = 12, color = "text-muted" },
+]
+
+[skin.actions]
+x = 374
+y = 344
+width = -32
+height = 32
+gap = 6
+most = 1
+text = "{title}"
+first = { height = 32, padding = 26, radius = 4, align = "center", background = "raised", border = "line", thickness = 1, size = 13.5 }
+other = { height = 32, padding = 26, radius = 4, align = "center", background = "raised", border = "line", thickness = 1, size = 13.5 }
+
+[skin.motion]
+glide = 150
+stretch = 0.35
+
+[skin.menu]
+width = 300
+row_height = 36
+head = 42
+padding = 4
+frame = { radius = 8, background = "menu", border = "line", thickness = 1, shadow = "#00000059", shadow_y = 8, shadow_blur = 24, enter = "rise" }
+search = { x = 14, y = 4, width = -14, height = 36, size = 14 }
+parts = [
+  { when = "selected", y = 1, height = -1, radius = 4, background = "selection" },
+  { when = "selected", y = 10, width = 3, height = 16, radius = 1.5, background = "accent" },
+  { show = "icon", is_symbol = true, x = 12, y = 9, width = 18, height = 18, color = "text-secondary" },
+  { show = "title", x = 40, width = -110, size = 14 },
+  { show = "keys", x = -110, width = 98, align = "right" },
+  { show = "check", x = -30, width = 18, color = "accent" },
+]
+
+[skin.button]
+height = 32
+padding = 14
+radius = 4
+background = "raised"
+border = "line"
+thickness = 1
+
+[skin.first_button]
+height = 32
+padding = 14
+radius = 4
+background = "accent"
+color = "on-accent"
+weight = 600
+
+[skin.field]
+radius = 4
+background = "layer"
+border = "line"
+thickness = 1
+
+[skin.focused_field]
+radius = 4
+background = "layer"
+border = "accent"
+thickness = 1

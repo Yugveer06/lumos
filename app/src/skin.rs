@@ -86,6 +86,7 @@ fn kind(show: Content) -> PartKind {
         Content::Facts => PartKind::Facts,
         Content::Menu => PartKind::Menu,
         Content::Filter => PartKind::Filter,
+        Content::Filters => PartKind::Filters,
         Content::Close => PartKind::Close,
         Content::Handle => PartKind::Handle,
         Content::Location => PartKind::Location,
@@ -501,7 +502,12 @@ fn apply_parts(
         )
     };
     target.set_menu_button(place_of(Content::Menu));
-    target.set_filter_button(place_of(Content::Filter));
+    let has_chips = skin.parts.iter().any(|part| part.show == Content::Filters);
+    target.set_filter_button(place_of(if has_chips {
+        Content::Filters
+    } else {
+        Content::Filter
+    }));
     target.set_location(place_of(Content::Location));
     target.set_parts(source.parts(&own, |_| window));
     target.set_above_parts(source.parts(&above, |_| window));
@@ -562,6 +568,8 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     target.set_columns(i32::from(results.columns.max(1)));
     target.set_growth(results.growth);
     target.set_section_x(results.section_x);
+    let section = results.section.as_ref();
+    target.set_section(section.map_or_else(Part::default, |part| source.part(part, window)));
 
     row_width
 }

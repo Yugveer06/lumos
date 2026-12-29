@@ -162,6 +162,8 @@ pub struct Results {
     pub growth: f32,
     /// Distance of the names of sections from the left.
     pub section_x: f32,
+    /// How the names of sections are written.
+    pub section: Option<Part>,
     pub hides_scrollbar: bool,
     /// Left free behind the last one, where something floats above them.
     pub end: f32,
@@ -311,6 +313,8 @@ pub enum Content {
     Menu,
     /// The chosen filter; opens the others.
     Filter,
+    /// All filters beside each other, or the open page if it has none.
+    Filters,
     Close,
     /// Moves the window.
     Handle,
@@ -516,6 +520,7 @@ impl Skin {
         let parts = self.parts.iter().chain(&self.results.parts).chain(singles);
         let parts = parts.chain(styles.into_iter().flatten()).chain(of_menu);
         let parts = parts.chain(morphs).chain(&self.actions.frame);
+        let parts = parts.chain(&self.results.section);
         if parts
             .clone()
             .any(|part| !is_between(part.delay, 0.0, MOST_MS))

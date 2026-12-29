@@ -388,6 +388,11 @@ mod tests {
             ("name = 'a'\nlayout = 'grid'", "grid"),
             ("name = 'a'\nprogress = 'bar'", "bar"),
             ("name = 'a'\nrow_height = 5", "row_height"),
+            (
+                "name = 'a'\n[skin]\nwidth = 400\nheight = 300\n[skin.results]\nrow_height = 30\n\
+                 section = { color = 'red' }",
+                "red is not a colour",
+            ),
         ] {
             let error = Theme::parse(text).unwrap_err();
             assert!(error.contains(reason), "{error}");

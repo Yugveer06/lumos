@@ -100,6 +100,7 @@ export component LauncherWindow inherits Window {
     callback escape-pressed();
     callback leave-page();
     callback open-filters();
+    callback filter-chosen(int);
     callback details-pressed();
     callback space-pressed() -> bool;
     callback letter-pressed(string) -> bool;
@@ -116,6 +117,7 @@ export component LauncherWindow inherits Window {
     callback menu-chosen(string);
 
     property <bool> has-menu: root.menu != MenuKind.closed;
+    property <bool> is-search-low: Skin.is-custom && Skin.search.y > root.height / 2;
     // Also while it leaves.
     property <MenuKind> shown-menu;
     changed menu => {
@@ -135,7 +137,10 @@ export component LauncherWindow inherits Window {
         turned.play();
     }
 
-    changed page-title => { root.turn-page(); }
+    changed page-title => {
+        root.tell-skin();
+        root.turn-page();
+    }
     changed details-open => { entrance.play(); }
 
     public function move-cursor-to-end() { search.move-cursor-to-end(); }
@@ -161,10 +166,15 @@ export component LauncherWindow inherits Window {
     changed has-results => { root.content-changed(root.has-page, root.has-results); }
     property <bool> has-back: root.page-title != "" || root.details-open;
     changed has-back => { root.tell-skin(); }
+    function menu-pressed() {
+        if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
+    }
+
     function tell-skin() {
         Skin.filter-title = root.shown-filter;
         Skin.has-filter = root.shown-filter != "";
         Skin.has-back = root.has-back;
+        Skin.page-title = root.page-title;
     }
 
     init => {
@@ -223,10 +233,9 @@ export component LauncherWindow inherits Window {
             has-form: root.form-open;
             opened: opened.now;
             turned: turned.now;
-            menu-clicked => {
-                if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
-            }
+            menu-clicked => { root.menu-pressed(); }
             filter-clicked => { root.open-filters(); }
+            filter-chosen(index) => { root.filter-chosen(index); }
             closed => { root.escape-pressed(); }
             dragged => { root.drag-window(); }
         }
@@ -284,7 +293,7 @@ export component LauncherWindow inherits Window {
                 escaped => { root.escape-pressed(); }
                 backspace-on-empty => { root.leave-page(); }
                 mark-clicked => {
-                    if (root.has-back) { root.leave-page(); } else { root.open-lumos-menu(); }
+                    root.menu-pressed();
                 }
                 filters-clicked => { root.open-filters(); }
                 space-pressed => { root.space-pressed() }
@@ -372,6 +381,11 @@ export component LauncherWindow inherits Window {
             has-page: root.has-page;
             has-form: root.form-open;
             opened: opened.now;
+            menu-clicked => { root.menu-pressed(); }
+            filter-clicked => { root.open-filters(); }
+            filter-chosen(index) => { root.filter-chosen(index); }
+            closed => { root.escape-pressed(); }
+            dragged => { root.drag-window(); }
         }
 
         if !Skin.is-custom: TouchArea {
@@ -407,12 +421,13 @@ export component LauncherWindow inherits Window {
                 strength: letters.strength;
             }
             letters := SpaceKeys {
-            is-from-top: true;
+            is-from-top: !root.is-search-low;
             is-from-left: true;
             is-leaving: letters-stay.is-leaving;
             x: Skin.menu-least-height > 0px ? Skin.menu-place.x : Skin.is-custom ? clamp(Skin.menu-button.x - 8px, 8px, max(8px, parent.width - self.width - 8px)) : 8px;
-            y: self.lift + (Skin.is-custom ? Skin.search.y + Skin.search.height + 8px : 44px);
-            room: parent.height - self.y - 8px;
+            property <length> below-search: Skin.is-custom ? Skin.search.y + Skin.search.height + 8px : 44px;
+            y: self.lift + (self.is-from-top ? self.below-search : Skin.search.y - 8px - self.height);
+            room: self.is-from-top ? parent.height - self.below-search - 8px : Skin.search.y - 16px;
             targets: root.space-keys;
             chosen(id) => { root.space-key-chosen(id); }
         }
@@ -435,10 +450,12 @@ export component LauncherWindow inherits Window {
             property <Place> location: Skin.is-custom ? Skin.location : { x: 6px, y: root.height - 34px, width: 200px, height: 34px };
             property <bool> is-location-low: self.location.y > root.height / 2;
             property <bool> is-covering: Skin.menu-least-height > 0px;
+            property <bool> is-of-search: root.shown-menu == MenuKind.lumos || root.shown-menu == MenuKind.filters;
             property <length> bottom: root.shown-menu == MenuKind.place ? self.location.y - 6px
+                : self.is-of-search ? Skin.search.y - 8px
                 : Skin.menu-is-placed ? Skin.menu-place.y
                 : root.height - (Skin.is-custom ? 46px : Results.is-grid ? 40px : LumosTheme.layout == LayoutKind.side-view ? 8px : (LumosTheme.layout == LayoutKind.best-match ? 40px : 78px));
-            is-at-bottom: root.shown-menu == MenuKind.place ? self.is-location-low : root.shown-menu == MenuKind.actions && (!self.is-own || !Skin.menu-is-placed || Skin.menu-goes-up);
+            is-at-bottom: root.shown-menu == MenuKind.place ? self.is-location-low : self.is-of-search ? root.is-search-low : root.shown-menu == MenuKind.actions && (!self.is-own || !Skin.menu-is-placed || Skin.menu-goes-up);
             is-from-top: !self.is-at-bottom;
             is-from-left: root.shown-menu == MenuKind.place || root.shown-menu == MenuKind.lumos;
             has-symbols: root.menu != MenuKind.filters;
