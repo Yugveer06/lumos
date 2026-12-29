@@ -4,7 +4,7 @@ use crate::palette;
 use crate::skin;
 use crate::{LauncherWindow, LayoutKind, LumosTheme, ProgressSign, SettingsWindow};
 use api::SettingsApi;
-use platform::{Corners, PlatformServices};
+use platform::{Corners, PlatformServices, SystemAccent};
 use raw_window_handle::HasWindowHandle;
 use runtime::skin::Skin;
 use runtime::theme::{
@@ -53,7 +53,7 @@ pub struct Look {
     pub is_dark: bool,
     pub has_motion: bool,
     pub has_transparency: bool,
-    system_accent: Option<[u8; 3]>,
+    system_accent: Option<SystemAccent>,
 }
 
 thread_local! {
@@ -297,15 +297,23 @@ impl Look {
         match self.palette_of(theme).accent {
             Accent::Fixed(color) => color,
             Accent::System => {
-                let [red, green, blue] = self.system_accent.unwrap_or([0x5B, 0x6B, 0xE8]);
+                let is_dark = self.is_dark_in(theme);
+                let shade = self.system_accent.map(|accent| {
+                    if is_dark {
+                        accent.on_dark
+                    } else {
+                        accent.on_light
+                    }
+                });
+                let [red, green, blue] = shade.unwrap_or([0x5B, 0x6B, 0xE8]);
                 let accent = Rgba {
                     red,
                     green,
                     blue,
                     alpha: 0xFF,
                 };
-                // Windows accents are often too pale to stand out on white.
-                if self.is_dark {
+                // Even the darker shade can be too pale to stand out on white.
+                if is_dark {
                     accent
                 } else {
                     readable(accent, WHITE, false)
@@ -449,6 +457,26 @@ mod tests {
         let message = missing_among("Ember", &themes).unwrap();
         assert!(message.contains("Ember") && message.contains(DEFAULT_THEME));
         assert_eq!(missing_among("Glass", &themes), None);
+    }
+
+    #[test]
+    fn the_accent_of_windows_suits_the_mode_of_the_theme() {
+        let look = |is_dark| Look {
+            theme: Theme::parse("name = 'Mine'").unwrap(),
+            progress: ProgressSign::Circle,
+            is_dark,
+            has_motion: true,
+            has_transparency: true,
+            system_accent: Some(SystemAccent {
+                on_dark: [0xF2, 0x88, 0x80],
+                on_light: [0xC9, 0x1E, 0x23],
+            }),
+        };
+        let both = Theme::parse("name = 'Mine'").unwrap();
+        let only_dark = Theme::parse("name = 'Mine'\n[dark]\naccent = 'system'").unwrap();
+        assert_eq!(look(true).accent_of(&both), rgb(0x00F2_8880));
+        assert_eq!(look(false).accent_of(&both), rgb(0x00C9_1E23));
+        assert_eq!(look(false).accent_of(&only_dark), rgb(0x00F2_8880));
     }
 
     #[test]

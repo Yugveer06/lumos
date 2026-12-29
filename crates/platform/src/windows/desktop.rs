@@ -2,15 +2,15 @@
 
 use super::icon_extractor::ComGuard;
 use super::wide;
-use crate::{BACKGROUND_ARGUMENT, PlatformError, SystemAppearance};
+use crate::{BACKGROUND_ARGUMENT, PlatformError, SystemAccent, SystemAppearance};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
-    RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
@@ -81,16 +81,52 @@ pub(super) fn set_number(key: &str, name: &str, value: u32) -> Result<(), Platfo
 
 pub fn appearance() -> SystemAppearance {
     const PERSONALIZE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-    let accent = number("Software\\Microsoft\\Windows\\DWM", "AccentColor");
     SystemAppearance {
         is_dark: number(PERSONALIZE, "AppsUseLightTheme") == Some(0),
-        accent: accent.map(|abgr| {
-            let [red, green, blue, _] = abgr.to_le_bytes();
-            [red, green, blue]
-        }),
+        accent: accent_palette().map(shades).or_else(window_accent),
         has_motion: has_motion(),
         has_transparency: number(PERSONALIZE, "EnableTransparency") != Some(0),
     }
+}
+
+/// Red, green, blue and an unused byte for each shade: three lighter ones from
+/// the lightest, the chosen colour, three darker ones, and an unrelated colour.
+type AccentPalette = [[u8; 4]; 8];
+
+fn accent_palette() -> Option<AccentPalette> {
+    let mut stored = AccentPalette::default();
+    let mut size = size_of_val(&stored) as u32;
+    // SAFETY: The size passed matches the buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent").as_ptr(),
+            wide("AccentPalette").as_ptr(),
+            RRF_RT_REG_BINARY,
+            std::ptr::null_mut(),
+            stored.as_mut_ptr().cast(),
+            &raw mut size,
+        )
+    };
+    (status == ERROR_SUCCESS && size as usize == size_of_val(&stored)).then_some(stored)
+}
+
+fn shades(palette: AccentPalette) -> SystemAccent {
+    let [_, [r, g, b, _], _, _, [dark_r, dark_g, dark_b, _], ..] = palette;
+    SystemAccent {
+        on_dark: [r, g, b],
+        on_light: [dark_r, dark_g, dark_b],
+    }
+}
+
+/// The colour of window frames, which can differ from that of controls.
+fn window_accent() -> Option<SystemAccent> {
+    let abgr = number("Software\\Microsoft\\Windows\\DWM", "AccentColor")?;
+    let [red, green, blue, _] = abgr.to_le_bytes();
+    Some(SystemAccent {
+        on_dark: [red, green, blue],
+        on_light: [red, green, blue],
+    })
 }
 
 fn has_motion() -> bool {
@@ -175,4 +211,26 @@ pub fn pick_folder(title: &str) -> Option<PathBuf> {
     }
     let length = path.iter().position(|unit| *unit == 0)?;
     Some(PathBuf::from(OsString::from_wide(&path[..length])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controls_get_the_shades_windows_gives_its_own() {
+        let palette = [
+            0xF9AB_9E00_u32,
+            0xF288_8000,
+            0xE54A_4B00,
+            0xE032_3700,
+            0xC91E_2300,
+            0x9917_1A00,
+            0x6709_0A00,
+            0x8817_9800,
+        ];
+        let accent = shades(palette.map(u32::to_be_bytes));
+        assert_eq!(accent.on_dark, [0xF2, 0x88, 0x80]);
+        assert_eq!(accent.on_light, [0xC9, 0x1E, 0x23]);
+    }
 }
