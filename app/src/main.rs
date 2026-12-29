@@ -116,7 +116,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let runtime = Rc::new(LumosRuntime::new());
     let storage = Arc::new(FileStorage::open_default());
-    let rates = Arc::new(ExchangeRates::default());
+    let rates = Arc::new(ExchangeRates::at_home(
+        runtime.platform_services().currency(),
+    ));
     let settings: Arc<dyn SettingsApi> =
         Arc::new(SettingsFile::open(&data_folder().join("settings.toml")));
     let clipboard_history = open_clipboard_history(&runtime, storage.clone(), &settings);

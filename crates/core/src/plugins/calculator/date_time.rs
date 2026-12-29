@@ -161,7 +161,13 @@ fn time_in_place(words: &[&str], now: &ZonedDateTime) -> Option<Answer> {
     {
         let day = now.with_time_zone(zone.clone()).date();
         let there = day.to_datetime(time).to_zoned_datetime(zone).ok()?;
-        return Some(shown(&there.with_time_zone(now.time_zone().clone())));
+        let here = there.with_time_zone(now.time_zone().clone());
+        let label = if here.date() == now.date() {
+            "Your time".to_string()
+        } else {
+            format!("Your time, {}", named_day(here.date(), now.date()))
+        };
+        return Some(answer(here.strftime("%H:%M").to_string(), label));
     }
     let Some(keyword) = words.iter().rposition(|word| matches!(*word, "in" | "to")) else {
         return (is_time && is_clear(words)).then(|| convert(now, words))?;
@@ -1131,8 +1137,10 @@ mod tests {
             ("time in gmt+5", "14:30", "Today, 24 Dec, GMT+5"),
             ("time in UTC-3:30", "06:00", "Today, 24 Dec, GMT-3:30"),
             ("5pm to tokyo time", "01:00", "Tomorrow, 25 Dec, GMT+9"),
-            ("5pm est", "23:00", "Today, 24 Dec, GMT+1"),
-            ("9 am tokyo time", "01:00", "Today, 24 Dec, GMT+1"),
+            ("5pm est", "23:00", "Your time"),
+            ("10pm ist", "17:30", "Your time"),
+            ("8pm est", "02:00", "Your time, Tomorrow, 25 Dec"),
+            ("9 am tokyo time", "01:00", "Your time"),
             ("now in india", "15:00", "Today, 24 Dec, GMT+5:30"),
             ("now in london", "09:30", "Today, 24 Dec, GMT+0"),
             ("now in delaware", "04:30", "Today, 24 Dec, GMT-5"),
