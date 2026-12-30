@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.10.0 - 2026-12-30
+
+- Added the Fluent theme, which looks like the new search of Windows ([#62](https://github.com/Yugveer06/lumos/pull/62))
+- Added conversions without a target: type `40km`, `10pm ist` or `$100` to see it in miles, your time or your currency ([#59](https://github.com/Yugveer06/lumos/pull/59))
+- Added scrollbars that match each theme, which your own themes can describe as well ([#63](https://github.com/Yugveer06/lumos/pull/63))
+- Added Reset Ranking for files ([#54](https://github.com/Yugveer06/lumos/pull/54))
+- Added the icons `shield` and `pencil` for plugins ([#58](https://github.com/Yugveer06/lumos/pull/58))
+- Improved the Windows theme: it looks like Windows Search, with filters beside each other, a card for the selected result and a more see-through background ([#60](https://github.com/Yugveer06/lumos/pull/60))
+- Improved the calculator: almost every theme shows the answer in its own style ([#61](https://github.com/Yugveer06/lumos/pull/61))
+- Improved the icons: they all come from one set and are easier to recognize ([#58](https://github.com/Yugveer06/lumos/pull/58))
+- Improved long searches: more of the text is visible, and the mouse wheel moves along it ([#62](https://github.com/Yugveer06/lumos/pull/62))
+- Improved long calculations, which are shown on several lines in some themes ([#62](https://github.com/Yugveer06/lumos/pull/62))
+- Improved the ranking of applications: those you use most stay first after Lumos restarts ([#54](https://github.com/Yugveer06/lumos/pull/54))
+- Improved the ranking of what you no longer use: it moves down over time ([#54](https://github.com/Yugveer06/lumos/pull/54))
+- Improved Recent: files opened from the Search Files page appear there too ([#54](https://github.com/Yugveer06/lumos/pull/54))
+- Improved the Windows and Glass themes: the main action is calmer, and the selected emoji is easy to see ([#56](https://github.com/Yugveer06/lumos/pull/56))
+- Changed the mouse wheel to move by whole rows in the 2000 and Terminal themes ([#63](https://github.com/Yugveer06/lumos/pull/63))
+- Fixed the accent colour being stronger than in Windows itself ([#57](https://github.com/Yugveer06/lumos/pull/57))
+- Fixed menus being cut off in themes that have the search box at the bottom ([#60](https://github.com/Yugveer06/lumos/pull/60))
+- Fixed the calculator not answering `days from 18 oct` and similar questions without an end date ([#50](https://github.com/Yugveer06/lumos/pull/50))
+- Fixed the calculator being a week off for questions like `hours until thursday 5pm` on a Thursday ([#51](https://github.com/Yugveer06/lumos/pull/51))
+- Fixed the calculator ignoring the time in dates like `2026-12-24T09:00` ([#51](https://github.com/Yugveer06/lumos/pull/51))
+- Fixed the calculator not answering `days until 29 feb` outside leap years ([#51](https://github.com/Yugveer06/lumos/pull/51))
+- Fixed the calculator giving a negative number for ranges like `days between monday and today` ([#52](https://github.com/Yugveer06/lumos/pull/52))
+
 ## 0.9.0 - 2026-12-27
 
 - Added Keep History: the clipboard history now stays for 7 days after Lumos closes, encrypted for your Windows account. Choose how long in Settings, or Until Lumos Closes as before ([#48](https://github.com/Yugveer06/lumos/pull/48))
