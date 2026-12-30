@@ -226,6 +226,8 @@ export component Popover inherits MenuSurface {
                 selected: index == root.selected && !root.is-own;
 
                 for part in root.is-own ? Skin.menu-parts : []: Rectangle {
+                    // The scrollbar must not cover the keys.
+                    x: part.x > parent.width / 2 ? -list.covered : 0px;
                     width: 100%;
                     height: 100%;
                     if !(Skin.glide > 0 && part.show == PartKind.box && part.when == PartWhen.selected) && (part.when == PartWhen.always || (part.when == PartWhen.selected) == (index == root.selected)): PartView {
