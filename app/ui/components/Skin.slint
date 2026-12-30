@@ -20,9 +20,15 @@ component CalculationPart inherits Rectangle {
     property <string> words: root.part.before + root.content-text + root.part.after;
     property <length> room: root.part.width - 2 * root.part.padding;
     // Nobody can use half of an answer, so it gets smaller, and then more lines.
+    // What was typed gets those sooner, if there is room for them.
     property <length> fitting: root.part.size * min(1, root.room / max(1px, measured.preferred-width));
     property <length> smallest: min(12px, root.part.size);
-    property <length> size: max(root.smallest, root.fitting);
+    property <bool> is-answer: root.part.show == PartKind.answer;
+    property <bool> has-lines: root.is-answer ? root.fitting < root.smallest
+        : root.part.show == PartKind.expression && root.part.height > 2.7 * root.smallest && root.fitting < 0.75 * root.part.size;
+    // About as large as fills the part.
+    property <length> filling: sqrt(root.part.height / 1px * (root.room / 1px) * (root.part.size / max(1px, measured.preferred-width)) / 2.1) * 1px;
+    property <length> size: root.has-lines && !root.is-answer ? clamp(root.filling, root.smallest, root.part.size) : max(root.smallest, root.fitting);
     property <length> hugged: min(root.part.width, measured.preferred-width + 2 * root.part.padding);
     measured := Words {
         visible: false;
@@ -46,15 +52,21 @@ component CalculationPart inherits Rectangle {
         height: 100%;
         part: root.part;
     }
-    if root.is-text: Words {
+    if root.is-text: Flickable {
         x: root.part.padding;
         width: parent.width - 2 * root.part.padding;
         height: parent.height;
-        part: root.part;
-        font-size: root.size;
-        letter-spacing: root.part.spacing * (root.size / max(1px, root.part.size));
-        wrap: root.part.show == PartKind.answer && root.fitting < root.smallest ? char-wrap : root.part.wraps ? word-wrap : no-wrap;
-        text: root.cased(root.words);
+        viewport-width: self.width;
+        viewport-height: root.has-lines ? max(self.height, text.preferred-height) : self.height;
+        text := Words {
+            width: parent.width;
+            height: parent.viewport-height;
+            part: root.part;
+            font-size: root.size;
+            letter-spacing: root.part.spacing * (root.size / max(1px, root.part.size));
+            wrap: root.has-lines ? (root.is-answer ? char-wrap : word-wrap) : root.part.wraps ? word-wrap : no-wrap;
+            text: root.cased(root.words);
+        }
     }
 }
 

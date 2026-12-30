@@ -11,7 +11,7 @@ import { Drawing } from "components/Progress.slint";
 export { Drawing }
 import { FormPage, FormInput } from "components/FormPage.slint";
 import { SkinView, SkinAbove } from "components/Skin.slint";
-import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase, Clock, Frost, Lingering, Tips } from "components/Paint.slint";
+import { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase, Clock, Frost, Lingering, Tips, Words } from "components/Paint.slint";
 export { Skin, Part, Place, PartKind, PartWhen, PartEdge, PartAlign, PartEnter, PartLoop, MotionEase }
 import { Popover } from "components/Popover.slint";
 import { Icons } from "components/Icons.slint";
@@ -253,10 +253,19 @@ export component LauncherWindow inherits Window {
         }
 
         Rectangle {
+            filter-words := Words {
+                visible: false;
+                part: Skin.filter-beside-search;
+                text: self.part.before + Skin.filter-title + self.part.after;
+            }
+            property <length> filter-start: Skin.filter-beside-search.x + Skin.filter-beside-search.width
+                - min(Skin.filter-beside-search.width, filter-words.preferred-width + 2 * Skin.filter-beside-search.padding);
+            property <length> search-width: Skin.filter-beside-search.is-set && Skin.has-filter
+                ? max(Skin.search.width, self.filter-start - 8px - Skin.search.x) : Skin.search.width;
             search := SearchBar {
                 x: Skin.is-custom ? Skin.search.x : 0px;
                 y: Skin.is-custom ? Skin.search.y : 0px;
-                width: Skin.is-custom ? Skin.search.width : parent.width;
+                width: Skin.is-custom ? parent.search-width : parent.width;
                 height: Skin.is-custom ? Skin.search.height : 46px;
                 is-bare: Skin.is-custom;
                 font: Skin.is-custom ? Skin.search.font : LumosTheme.heading-font;
