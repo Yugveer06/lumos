@@ -161,10 +161,12 @@ pub struct Results {
     pub places: Vec<Spot>,
     /// How much taller the selected one is.
     pub growth: f32,
-    /// How much taller it gets for its details, which are a page if left out.
+    /// How much taller it gets for its details at most, which are a page if left
+    /// out.
     pub details_height: f32,
     /// With few of them, they take less room, but no less than this. What begins
-    /// above them moves down, and nothing moves if left out.
+    /// above them moves down, and nothing moves if left out. Only for a search
+    /// below them, and without `places`.
     pub least_height: f32,
     /// Distance of the names of sections from the left.
     pub section_x: f32,
@@ -328,6 +330,9 @@ pub enum Content {
     /// The picture or text of the selected result, if it has one.
     Preview,
     Facts,
+    /// Everything about the selected result, as on its page. For parts in results
+    /// with `when` as `details`.
+    Details,
     /// In a calculation: what was typed, what comes of it, and more about that.
     Expression,
     Answer,

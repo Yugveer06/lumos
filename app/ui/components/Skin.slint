@@ -1,7 +1,7 @@
 //! Draws the launcher the way a theme describes it. See `crates/config/src/skin.rs`.
 import { ScrollView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
-import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton } from "Results.slint";
+import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton, DetailsPage } from "Results.slint";
 import { Icons, CheckIcon } from "Icons.slint";
 import { Progress, Drawing } from "Progress.slint";
 import { Keys } from "Controls.slint";
@@ -123,7 +123,7 @@ export component PartView inherits Rectangle {
 
     property <string> words: root.content();
     property <bool> is-text: root.part.show != PartKind.box && root.part.show != PartKind.picture && root.part.show != PartKind.icon
-        && root.part.show != PartKind.preview && root.part.show != PartKind.facts && root.part.show != PartKind.keys && root.part.show != PartKind.check && root.part.show != PartKind.handle && root.part.show != PartKind.menu;
+        && root.part.show != PartKind.preview && root.part.show != PartKind.facts && root.part.show != PartKind.details && root.part.show != PartKind.keys && root.part.show != PartKind.check && root.part.show != PartKind.handle && root.part.show != PartKind.menu;
     property <bool> reports: root.part.show == PartKind.state || root.part.show == PartKind.progress;
     property <bool> is-running: root.reports && root.item.sign == JobSign.running;
     property <bool> is-shown: root.part.show == PartKind.check ? root.is-chosen : root.words != "" || !root.is-text || root.is-running;
@@ -260,6 +260,13 @@ export component PartView inherits Rectangle {
                 text: root.cased(fact.value);
             }
         }
+    }
+    if root.part.show == PartKind.details: DetailsPage {
+        width: 100%;
+        height: 100%;
+        clip: true;
+        is-inside: true;
+        most: root.part.height;
     }
     if root.part.show == PartKind.check: CheckIcon { stroke: root.part.color; }
     if root.part.show == PartKind.keys: HorizontalLayout {
@@ -589,14 +596,14 @@ component SkinResults inherits Rectangle {
                         is-selected: is-selected;
                     }
                     for part[position] in is-calculation ? [] : Skin.row-parts: Stage {
-                        property <float> share: part.when == PartWhen.details ? amount * root.details-height / max(1px, Skin.details-height) : part.when == PartWhen.selected ? max(0, 2 * amount - 1) : part.when == PartWhen.not-selected ? max(0, 1 - 2 * amount) : 1;
+                        property <float> share: part.when == PartWhen.details ? amount * min(1, root.details-height / max(1px, Skin.details-height - Results.details-spare)) : part.when == PartWhen.selected ? max(0, 2 * amount - 1) : part.when == PartWhen.not-selected ? max(0, 1 - 2 * amount) : 1;
                         part: part;
                         clock: clock;
                         opacity: self.share;
                         if !(Skin.glide > 0 && part.show == PartKind.box && part.when == PartWhen.selected) && self.share > 0 && (part.when != PartWhen.hovered || (!is-selected && touch.has-hover)): PartView {
                             part: !part.morphs || amount <= 0 ? part : amount >= 1 ? Skin.chosen-row-parts[position] : Skin.mixed(part, Skin.chosen-row-parts[position], amount);
                             clock: clock;
-                            extra: part.when == PartWhen.selected && part.reaches-end ? root.details-height : 0px;
+                            extra: !part.reaches-end ? 0px : part.when == PartWhen.selected ? root.details-height : part.when == PartWhen.details ? root.details-height - Skin.details-height : 0px;
                             item: item;
                             index: index;
                         }

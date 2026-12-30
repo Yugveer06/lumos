@@ -438,7 +438,7 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
 
     let query = query.trim().to_lowercase();
     let page = current_page();
-    let used = if page.is_none() {
+    let used = if page.is_none() && window.global::<Skin>().get_shows_use() {
         core.borrow().last_used(&commands)
     } else {
         Vec::new()

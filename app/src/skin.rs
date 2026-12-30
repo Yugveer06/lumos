@@ -85,6 +85,7 @@ fn kind(show: Content) -> PartKind {
         Content::Check => PartKind::Check,
         Content::Preview => PartKind::Preview,
         Content::Facts => PartKind::Facts,
+        Content::Details => PartKind::Details,
         Content::Expression => PartKind::Expression,
         Content::Answer => PartKind::Answer,
         Content::About => PartKind::About,
@@ -293,7 +294,7 @@ pub fn glass(look: &Look) -> (Vec<GlassPane>, GlassMotion) {
         let place = window.place(part.x, part.y, part.width, part.height);
         let results = window.place(0.0, skin.results.y, 0.0, 0.0).y;
         GlassPane {
-            can_shrink: skin.results.least_height > 0.0
+            can_shrink: shrinks(skin, window)
                 && place.y <= results
                 && place.y + place.height > results,
             x: place.x,
@@ -344,6 +345,7 @@ pub fn apply(target: &Skin<'_>, look: &Look, folder: &Path, has_glass: bool) {
         target.set_growth(0.0);
         target.set_details_height(0.0);
         target.set_least_results(0.0);
+        target.set_shows_use(false);
         target.set_hides_scrollbar(false);
         let none = skin::Skin::default();
         apply_controls(
@@ -546,6 +548,14 @@ fn filter_beside_search(skin: &skin::Skin, window: Room) -> Option<&skin::Part> 
         .then_some(filter)
 }
 
+/// What begins above the results moves down with them, which the search cannot.
+fn shrinks(skin: &skin::Skin, window: Room) -> bool {
+    let top = |y| window.place(0.0, y, 0.0, 0.0).y;
+    skin.results.least_height > 0.0
+        && skin.results.places.is_empty()
+        && top(skin.search.y) > top(skin.results.y)
+}
+
 /// Returns the width of a result.
 fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, window: Room) -> f32 {
     let results = &skin.results;
@@ -607,7 +617,13 @@ fn apply_results(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, wind
     target.set_columns(i32::from(results.columns.max(1)));
     target.set_growth(results.growth);
     target.set_details_height(results.details_height);
-    target.set_least_results(results.least_height);
+    target.set_least_results(if shrinks(skin, window) {
+        results.least_height
+    } else {
+        0.0
+    });
+    let mut parts = results.parts.iter();
+    target.set_shows_use(parts.any(|part| part.show == Content::Used));
     target.set_section_x(results.section_x);
     let section = results.section.as_ref();
     target.set_section(section.map_or_else(Part::default, |part| source.part(part, window)));
@@ -1086,6 +1102,32 @@ mod tests {
         assert_eq!(foot_of(&skin(vec![frame]), window), Some(406.0));
         let on_top = skin(vec![part(Content::Location, 10.0, 26.0)]);
         assert_eq!(foot_of(&on_top, window), None);
+    }
+
+    #[test]
+    fn only_results_above_the_search_shrink() {
+        let window = Room {
+            width: 700.0,
+            height: 440.0,
+        };
+        let skin = |search, least_height, places| skin::Skin {
+            search: skin::Part {
+                y: search,
+                ..skin::Part::default()
+            },
+            results: skin::Results {
+                y: 60.0,
+                least_height,
+                places,
+                ..skin::Results::default()
+            },
+            ..skin::Skin::default()
+        };
+        let spot = vec![skin::Spot { x: 0.0, y: 0.0 }];
+        assert!(shrinks(&skin(-40.0, 100.0, Vec::new()), window));
+        assert!(!shrinks(&skin(12.0, 100.0, Vec::new()), window));
+        assert!(!shrinks(&skin(-40.0, 100.0, spot), window));
+        assert!(!shrinks(&skin(-40.0, 0.0, Vec::new()), window));
     }
 
     #[test]

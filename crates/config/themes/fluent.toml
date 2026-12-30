@@ -62,7 +62,7 @@ y = 10
 width = -8
 height = -106
 row_height = 58
-details_height = 120
+details_height = 300
 least_height = 116
 section_x = 14
 section = { size = 12.5, weight = 600, color = "text-secondary" }
@@ -74,9 +74,7 @@ parts = [
   { show = "title", x = 60, y = 9, width = -130, height = 20, size = 14 },
   { show = "used", x = 60, y = 30, width = -130, height = 17, size = 12.5, color = "text-secondary" },
   { show = "progress", x = -124, width = 110, align = "right", size = 12, color = "text-muted" },
-  { when = "details", x = 16, y = 60, width = -16, height = -12, radius = 6, background = "layer" },
-  { show = "facts", when = "details", x = 28, y = 70, width = 340, height = -20, size = 13 },
-  { show = "preview", when = "details", x = 376, y = 60, width = -16, height = -12, padding = 10, radius = 6, size = 12.5 },
+  { show = "details", when = "details", x = 16, y = 60, width = -16, height = -12, radius = 6, background = "layer" },
 ]
 
 [skin.calculation]

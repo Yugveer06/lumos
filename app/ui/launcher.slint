@@ -145,7 +145,12 @@ export component LauncherWindow inherits Window {
     }
     property <bool> has-details-page: root.details-open && (Skin.details-height <= 0px || Results.is-grid);
     changed has-details-page => { entrance.play(); }
-    property <length> details-height: root.details-open && !root.has-details-page ? Skin.details-height : 0px;
+    changed details-open => {
+        if (!root.details-open) {
+            Results.details-spare = 0px;
+        }
+    }
+    property <length> details-height: root.details-open && !root.has-details-page ? Skin.details-height - Results.details-spare : 0px;
     animate details-height { duration: Skin.glide * 1ms; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     // Room above the results that they do not need.
     property <length> spare: Skin.is-custom && Skin.least-results > 0px && !root.has-page
@@ -258,10 +263,11 @@ export component LauncherWindow inherits Window {
                 part: Skin.filter-beside-search;
                 text: self.part.before + Skin.filter-title + self.part.after;
             }
+            // Both ways: a long name takes room from the search as well.
             property <length> filter-start: Skin.filter-beside-search.x + Skin.filter-beside-search.width
                 - min(Skin.filter-beside-search.width, filter-words.preferred-width + 2 * Skin.filter-beside-search.padding);
             property <length> search-width: Skin.filter-beside-search.is-set && Skin.has-filter
-                ? max(Skin.search.width, self.filter-start - 8px - Skin.search.x) : Skin.search.width;
+                ? max(80px, self.filter-start - 8px - Skin.search.x) : Skin.search.width;
             search := SearchBar {
                 x: Skin.is-custom ? Skin.search.x : 0px;
                 y: Skin.is-custom ? Skin.search.y : 0px;
@@ -290,7 +296,7 @@ export component LauncherWindow inherits Window {
                 }
                 accepted => { Results.activate(Results.selected); }
                 moved(delta, wraps) => {
-                    if (root.has-details-page) {
+                    if (root.details-open) {
                         if (abs(delta) == 1) {
                             Results.move(delta, wraps);
                         } else {
@@ -303,7 +309,7 @@ export component LauncherWindow inherits Window {
                     }
                 }
                 has-tiles: (Results.is-grid || (Skin.is-custom && (Skin.columns > 1 || Skin.places.length > 0))) && !root.form-open && !root.has-details-page;
-                has-page: root.has-details-page;
+                has-page: root.details-open;
                 moved-across(delta) => {
                     if (Results.is-grid) {
                         Results.select(Results.neighbor(Results.selected, delta, 0));

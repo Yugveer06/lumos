@@ -159,6 +159,8 @@ export global Results {
     in-out property <bool> interactive: true;
     // Pages turned in the details, all told. They scroll by what is added.
     in-out property <float> turned;
+    // What details inside of a result leave free of their room.
+    in-out property <length> details-spare;
 
     callback activate(int);
     callback run-action(string);
@@ -1213,21 +1215,40 @@ component Whole inherits Text {
 
 // Everything about the selected item. Nothing is cut off, however long it is.
 export component DetailsPage inherits Rectangle {
+    // Inside of a result, which has the icon and actions already.
+    in property <bool> is-inside;
+    // How high it is there at most.
+    in property <length> most;
+    property <length> left-free: root.is-inside ? max(0px, root.most - content.preferred-height) : 0px;
+    changed left-free => { Results.details-spare = root.left-free; }
+
     property <Detail> detail: Results.detail;
-    property <bool> has-own-bar: !Skin.actions-frame.is-set && !Skin.has-foot;
-    property <length> end: root.has-own-bar ? 0px : Skin.results-end;
+    property <bool> has-own-bar: !root.is-inside && !Skin.actions-frame.is-set && !Skin.has-foot;
+    property <length> end: root.has-own-bar || root.is-inside ? 0px : Skin.results-end;
     property <length> room: list.visible-width - 2 * content.padding;
     property <int> selected: Results.selected;
     changed selected => { list.viewport-y = 0px; }
 
     property <float> seen;
     property <float> turned: Results.turned;
-    init => { root.seen = Results.turned; }
+    init => {
+        root.seen = Results.turned;
+        Results.details-spare = root.left-free;
+    }
     changed turned => {
         let by = (root.turned - root.seen) * (list.visible-height - 40px);
         root.seen = root.turned;
         list.viewport-y = clamp(list.viewport-y - by, list.visible-height - list.viewport-height, 0px);
     }
+
+    // The result says its own title, but only as much as fits in one line.
+    property <bool> has-title: !root.is-inside || whole-title.preferred-width > root.room - 130px;
+    whole-title := Text {
+        visible: false;
+        text: root.detail.title;
+        font-size: LumosTheme.body;
+    }
+    property <length> sign-size: root.is-inside && root.detail.hero != HeroKind.color ? 0px : 38px;
 
     // What is below must not react.
     TouchArea { }
@@ -1244,19 +1265,20 @@ export component DetailsPage inherits Rectangle {
             y: 0px;
             width: list.visible-width;
             height: self.preferred-height;
-            padding: 20px;
-            spacing: 16px;
+            padding: root.is-inside ? 14px : 20px;
+            padding-top: self.padding - (heading.height == 0px ? self.spacing : 0px);
+            spacing: root.is-inside ? 12px : 16px;
 
-            Rectangle {
-                height: max(38px, words.y + words.height);
+            heading := Rectangle {
+                height: max(root.sign-size, words.y + words.height);
 
-                if root.detail.hero != HeroKind.color: ItemIcon {
+                if root.detail.hero != HeroKind.color && !root.is-inside: ItemIcon {
                     x: 0px;
                     y: 0px;
                     has-image: root.detail.has-image && root.detail.hero != HeroKind.image;
                     image: root.detail.image;
                     name: root.detail.icon-name;
-                    size: 38px;
+                    size: root.sign-size;
                 }
                 if root.detail.hero == HeroKind.color: Rectangle {
                     x: 0px;
@@ -1269,10 +1291,10 @@ export component DetailsPage inherits Rectangle {
                     background: root.detail.color;
                 }
                 words := Rectangle {
-                    x: 51px;
-                    y: max(0px, (38px - self.height) / 2);
+                    x: root.sign-size > 0px ? 51px : 0px;
+                    y: max(0px, (root.sign-size - self.height) / 2);
                     width: root.room - self.x;
-                    height: above.height + title.preferred-height + below.height;
+                    height: above.height + title.height + below.height;
 
                     above := Whole {
                         y: 0px;
@@ -1283,8 +1305,8 @@ export component DetailsPage inherits Rectangle {
                         x: 0px;
                         y: above.height;
                         width: parent.width;
-                        height: self.preferred-height;
-                        text: root.detail.title;
+                        height: root.has-title ? self.preferred-height : 0px;
+                        text: root.has-title ? root.detail.title : "";
                         wrap: word-wrap;
                         overflow: clip;
                     }
