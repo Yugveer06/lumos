@@ -1,6 +1,6 @@
 name = "Fluent"
 progress = "circle"
-window_corners = "round"
+window_corners = "square"
 radius = 4
 row_height = 36
 font_size = 14
