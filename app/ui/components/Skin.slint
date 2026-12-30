@@ -1,5 +1,5 @@
 //! Draws the launcher the way a theme describes it. See `crates/config/src/skin.rs`.
-import { ScrollView } from "std-widgets.slint";
+import { ScrollArea } from "Scroll.slint";
 import { LumosTheme } from "../tokens.slint";
 import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton, DetailsPage } from "Results.slint";
 import { Icons, CheckIcon } from "Icons.slint";
@@ -531,11 +531,11 @@ component SkinResults inherits Rectangle {
         }
     }
 
-    list := ScrollView {
+    list := ScrollArea {
         width: 100%;
         height: 100%;
         enabled: Results.interactive;
-        vertical-scrollbar-policy: Skin.hides-scrollbar ? always-off : as-needed;
+        has-bar: !Skin.hides-scrollbar;
         viewport-width: self.visible-width;
         viewport-height: max(self.visible-height, Results.height + root.growth + Skin.results-end);
 

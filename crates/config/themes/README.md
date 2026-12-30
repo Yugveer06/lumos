@@ -169,7 +169,7 @@ Everything is made of parts: a box, with something in it.
 | `section_x` | Where names of sections begin |
 | `section` | One part, for how they are written: `font`, `size`, `weight`, `color` |
 | `end` | Free space behind the last one, for what floats above |
-| `hides_scrollbar` | |
+| `hides_scrollbar` | No scrollbar beside the results |
 | `places`, `row_width` | The exact spot of each result, for circles, arcs or anything else |
 
 With `places = [{ x = 10, y = 20 }, …]`, further results are on more pages. Arrow keys go
@@ -210,6 +210,21 @@ in there instead, and needs no `height`.
 These are single parts, and each is optional:
 `[skin.key]` (its `x` is the space between two), `[skin.button]`, `[skin.first_button]`,
 `[skin.field]`, `[skin.focused_field]`, `[skin.tile]`, `[skin.selected_tile]`.
+
+### Scrollbar
+
+`[skin.scrollbar]` is at the right edge of lists, pages and menus. Without it, there is a plain one.
+
+| | |
+| --- | --- |
+| `width` | 4 to 40; where it reacts to the pointer |
+| `thumb` | A part that shows where you are. `selected = { width = 6 }` changes it while the pointer is on the bar |
+| `track` | A part below the thumb. A `text`, such as `░`, is repeated from top to bottom |
+| `button` | A part, for one at each end, with an arrow in its `color`. Its `height` counts |
+| `fades` | It is only there while something moves, or the pointer is on it |
+
+`x` counts from the left edge of the bar. With `when = "selected"`, `track` and `button` are only there
+while the pointer is on the bar.
 
 ### Motion
 

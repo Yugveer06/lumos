@@ -38,8 +38,27 @@ pub struct Skin {
     /// Emoji and other grids.
     pub tile: Option<Part>,
     pub selected_tile: Option<Part>,
+    pub scrollbar: Option<Scrollbar>,
     pub motion: Motion,
     pub parts: Vec<Part>,
+}
+
+/// At the right edge of lists, pages and menus. Parts begin at its left; how
+/// high they are and where depends on what scrolls.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Scrollbar {
+    /// Where it reacts to the pointer.
+    pub width: f32,
+    /// `selected` is for while the pointer is on the bar.
+    pub thumb: Part,
+    /// Below the thumb. A `text` is repeated from top to bottom. With `when`
+    /// as `selected`, it is only there while the pointer is on the bar.
+    pub track: Option<Part>,
+    /// Two of them, at the ends, with an arrow in its `color`.
+    pub button: Option<Part>,
+    /// Only there while something moves, or the pointer is on it.
+    pub fades: bool,
 }
 
 /// Times are in milliseconds. Nothing moves when Windows or the user turned
@@ -482,21 +501,30 @@ impl Default for Part {
     }
 }
 
-/// Completes what results change when they are selected with what they are before.
+/// Completes what parts change when they are selected with what they are before.
 pub(crate) fn complete(theme: &mut Table) {
-    let parts = theme
-        .get_mut("skin")
-        .and_then(|skin| skin.get_mut("results"));
-    let parts = parts.and_then(|results| results.get_mut("parts"));
-    let Some(parts) = parts.and_then(Value::as_array_mut) else {
+    let Some(skin) = theme.get_mut("skin") else {
         return;
     };
-    for part in parts.iter_mut().filter_map(Value::as_table_mut) {
-        if let Some(Value::Table(changes)) = part.remove("selected") {
-            let mut selected = part.clone();
-            selected.extend(changes);
-            part.insert("selected".to_string(), Value::Table(selected));
-        }
+    let parts = skin
+        .get_mut("results")
+        .and_then(|results| results.get_mut("parts"));
+    let parts = parts.and_then(Value::as_array_mut).into_iter().flatten();
+    parts.for_each(complete_part);
+    let thumb = skin
+        .get_mut("scrollbar")
+        .and_then(|scrollbar| scrollbar.get_mut("thumb"));
+    thumb.into_iter().for_each(complete_part);
+}
+
+fn complete_part(part: &mut Value) {
+    let Some(part) = part.as_table_mut() else {
+        return;
+    };
+    if let Some(Value::Table(changes)) = part.remove("selected") {
+        let mut selected = part.clone();
+        selected.extend(changes);
+        part.insert("selected".to_string(), Value::Table(selected));
     }
 }
 
@@ -550,7 +578,13 @@ impl Skin {
         {
             return Some("a calculation must be 14 to 600 high".to_string());
         }
+        if let Some(scrollbar) = &self.scrollbar
+            && !is_between(scrollbar.width, 4.0, 40.0)
+        {
+            return Some("a scrollbar must be 4 to 40 wide".to_string());
+        }
         let morphs = self.results.parts.iter();
+        let morphs = morphs.chain(self.scrollbar.iter().map(|scrollbar| &scrollbar.thumb));
         let morphs = morphs.filter_map(|part| part.selected.as_deref());
         let singles = [&self.search, &self.actions.first, &self.actions.other];
         let styles = [
@@ -568,6 +602,11 @@ impl Skin {
         let parts = parts.chain(styles.into_iter().flatten()).chain(of_menu);
         let parts = parts.chain(morphs).chain(&self.actions.frame);
         let parts = parts.chain(&self.results.section);
+        let of_scrollbar = self.scrollbar.iter().flat_map(|scrollbar| {
+            let optional = scrollbar.track.iter().chain(&scrollbar.button);
+            optional.chain([&scrollbar.thumb])
+        });
+        let parts = parts.chain(of_scrollbar);
         let of_calculation = self.calculation.iter();
         let parts = parts.chain(of_calculation.flat_map(|calculation| &calculation.parts));
         if parts

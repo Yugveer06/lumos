@@ -59,7 +59,6 @@ y = 52
 height = -44
 row_height = 23
 section_x = 33
-hides_scrollbar = true
 parts = [
   { when = "hovered", x = 10, width = -10, background = "layer" },
   { when = "selected", x = 10, width = -10, background = "accent" },
@@ -80,6 +79,11 @@ parts = [
   { show = "answer", x = 33, y = 27, width = -16, height = 36, letters = "small", size = 28, weight = 700, color = "#d6ffd6" },
   { show = "about", before = "# ", x = -330, y = 2, width = 314, height = 23, align = "right", letters = "small", color = "text-muted" },
 ]
+
+[skin.scrollbar]
+width = 14
+thumb = { x = 3, width = 8, background = "text-muted", selected = { background = "accent" } }
+track = { show = "text", text = "░", x = 3, width = 8, size = 13, color = "line" }
 
 [skin.actions]
 x = 250

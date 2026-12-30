@@ -58,7 +58,6 @@ height = -42
 row_height = 37
 growth = 42
 section_x = 34
-hides_scrollbar = true
 parts = [
   { x = 34, width = -34, height = 1, background = "line" },
   { show = "index", x = 34, y = 1, width = 30, height = 36, size = 13, color = "text-muted", selected = { y = 9, height = 40, color = "accent" } },
@@ -79,6 +78,10 @@ parts = [
   { x = -260, y = 100, width = -34, height = 1, background = "text" },
   { x = -260, y = 103, width = -34, height = 1, background = "text" },
 ]
+
+[skin.scrollbar]
+width = 14
+thumb = { x = 9, width = 1, background = "text", selected = { x = 8, width = 3 } }
 
 [skin.actions]
 is_in_result = true

@@ -1,5 +1,5 @@
 //! What the launcher shows, and the parts its layouts arrange.
-import { ScrollView } from "std-widgets.slint";
+import { ScrollArea } from "Scroll.slint";
 import { LumosTheme, ProgressSign } from "../tokens.slint";
 import { Icons, KindIcon, CheckIcon } from "Icons.slint";
 import { Progress, ProgressOutline } from "Progress.slint";
@@ -377,7 +377,7 @@ export component ResultList inherits Rectangle {
         list.viewport-y = max(list.viewport-y, -hidden);
     }
 
-    list := ScrollView {
+    list := ScrollArea {
         width: 100%;
         height: 100%;
         enabled: Results.interactive;
@@ -904,10 +904,11 @@ export component Grid inherits Rectangle {
 
     scroller := Scroller { viewport <=> list.viewport-y; }
 
-    list := ScrollView {
+    list := ScrollArea {
         x: 12px;
         y: 0px;
-        width: parent.width - 24px;
+        width: parent.width - 12px - self.overhang;
+        overhang: max(12px, Skin.scrollbar-width);
         height: parent.height - (Skin.actions-frame.is-set || Skin.has-foot ? 0px : 34px);
         enabled: Results.interactive;
         viewport-width: self.width;
@@ -1253,7 +1254,7 @@ export component DetailsPage inherits Rectangle {
     // What is below must not react.
     TouchArea { }
 
-    list := ScrollView {
+    list := ScrollArea {
         y: 0px;
         width: 100%;
         height: parent.height - (root.has-own-bar ? 34px : 0px);

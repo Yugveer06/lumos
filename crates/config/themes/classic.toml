@@ -87,6 +87,12 @@ parts = [
   { show = "answer", x = 20, y = 31, width = -20, height = 40, align = "right", size = 26, font = "Lucida Console" },
 ]
 
+[skin.scrollbar]
+width = 16
+thumb = { width = 16, background = "background", edge = "raised" }
+track = { width = 16, background = "#eae7e2" }
+button = { width = 16, height = 16, color = "#000000", background = "background", edge = "raised" }
+
 [skin.actions]
 x = 300
 y = -39

@@ -400,6 +400,33 @@ mod tests {
     }
 
     #[test]
+    fn a_scrollbar_is_checked_and_completed() {
+        let theme = |scrollbar| {
+            Theme::parse(&format!(
+                "name = 'a'\n[skin]\nwidth = 400\nheight = 300\n[skin.results]\nrow_height = 30\n\
+                 [skin.scrollbar]\n{scrollbar}"
+            ))
+        };
+        let good = theme("width = 14\nthumb = { x = 9, width = 2, selected = { width = 6 } }");
+        let thumb = good.unwrap().skin.unwrap().scrollbar.unwrap().thumb;
+        let selected = thumb.selected.unwrap();
+        assert_eq!((selected.x as i32, selected.width as i32), (9, 6));
+        for (scrollbar, reason) in [
+            ("width = 2", "4 to 40"),
+            ("width = 14\nthumb = { background = 'red' }", "red"),
+            (
+                "width = 14\nthumb = { selected = { color = 'red' } }",
+                "red",
+            ),
+            ("width = 14\ntrack = { color = 'red' }", "red"),
+            ("width = 14\nbutton = { color = 'red' }", "red"),
+        ] {
+            let error = theme(scrollbar).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+    }
+
+    #[test]
     fn mistakes_are_explained() {
         for (text, reason) in [
             ("radius = 3", "no name"),
