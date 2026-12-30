@@ -134,8 +134,10 @@ Everything is made of parts: a box, with something in it.
 | --- | --- |
 | `text`, `picture` | Your own `text` or `file` |
 | `icon`, `title`, `subtitle`, `kind`, `index` | Of the result it is in, elsewhere of the selected one |
+| `used` | When a result was last used, and its kind: `4 days ago • App` |
 | `state`, `progress` | How an action is doing; until then `state` is the kind, `progress` nothing |
 | `preview`, `facts` | More about the selected result |
+| `details` | Everything about it, scrolled if there is too much. In results, with `when = "details"` |
 | `count`, `message`, `filter` | Number of results, what Lumos has to say, the chosen filter |
 | `location` | The open page, or the plugin that the selected result is from, and how an action goes. Opens the menu of that plugin. Without one, Lumos puts it at the bottom left |
 | `menu`, `filter`, `close`, `handle` | Can be clicked; `menu` is the logo and goes back inside pages, `handle` moves the window |
@@ -147,6 +149,7 @@ Everything is made of parts: a box, with something in it.
 | `selected` | It is selected | The selected result has a preview |
 | `not-selected` | It is not | It has none |
 | `hovered` | The pointer is on it | |
+| `details` | Its details are open inside of it, see `details_height` | |
 | `list`, `results` | | No grid or form is open; for `results`, something was found as well |
 | `page` | | A grid or form is open |
 
@@ -161,6 +164,8 @@ Everything is made of parts: a box, with something in it.
 | `row_height` | 14 to 300 |
 | `columns` | Results beside each other |
 | `growth` | How much taller the selected one is |
+| `details_height` | How much taller it gets for its details at most, which open inside of it then instead of as a page |
+| `least_height` | With few results, the launcher gets lower, but leaves them this much. What begins above them moves down. Only if the search is below them, and without `places` |
 | `section_x` | Where names of sections begin |
 | `section` | One part, for how they are written: `font`, `size`, `weight`, `color` |
 | `end` | Free space behind the last one, for what floats above |

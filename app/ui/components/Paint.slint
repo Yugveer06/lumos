@@ -1,8 +1,8 @@
 //! What a theme can describe, and how it is drawn.
 import { LumosTheme } from "../tokens.slint";
 
-export enum PartKind { box, text, picture, icon, title, subtitle, kind, index, count, message, state, progress, keys, short, check, preview, facts, expression, answer, about, menu, filter, filters, close, handle, location }
-export enum PartWhen { always, selected, not-selected, hovered, list, results, foot, page }
+export enum PartKind { box, text, picture, icon, title, subtitle, kind, used, index, count, message, state, progress, keys, short, check, preview, facts, details, expression, answer, about, menu, filter, filters, close, handle, location }
+export enum PartWhen { always, selected, not-selected, hovered, details, list, results, foot, page }
 export enum PartEdge { plain, raised, sunken }
 export enum PartAlign { left, center, right }
 
@@ -18,6 +18,8 @@ export struct Part {
     y: length,
     width: length,
     height: length,
+    // As far down as there is room, however much that is.
+    reaches-end: bool,
     align: PartAlign,
     text: string,
     before: string,
@@ -98,6 +100,12 @@ export global Skin {
     // Of each result. More of them than places are on further pages.
     in property <[Place]> places;
     in property <length> growth;
+    // Details open inside of a result, with no more room than this; 0 if they are a page.
+    in property <length> details-height;
+    // Whether results say when they were last used.
+    in property <bool> shows-use;
+    // What results take at least when there are few; 0 if they always take all.
+    in property <length> least-results;
     in property <length> section-x;
     in property <Part> section;
     // How a calculation is drawn: in place of the first result, or in the preview.
@@ -160,6 +168,8 @@ export global Skin {
     // What opens the menu of Lumos, and that of filters.
     in property <Place> menu-button;
     in property <Place> filter-button;
+    // Only if the search can have the room that this does not need.
+    in property <Part> filter-beside-search;
     in property <Part> menu-frame;
     in property <Part> menu-search;
     in property <[Part]> menu-parts;

@@ -149,6 +149,12 @@ export component SearchBar inherits Rectangle {
                 overflow: elide;
             }
 
+            TouchArea {
+                scroll-event(event) => {
+                    input.scroll(abs(event.delta-x) > abs(event.delta-y) ? event.delta-x : event.delta-y) ? accept : reject
+                }
+            }
+
             input := LineInput {
                 room: parent.width;
                 height: 100%;

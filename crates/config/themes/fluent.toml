@@ -1,0 +1,152 @@
+name = "Fluent"
+progress = "circle"
+window_corners = "square"
+radius = 4
+row_height = 36
+font_size = 14
+selection_bar = true
+font = "Segoe UI Variable Text"
+heading_font = "Segoe UI Variable Display"
+[dark]
+accent = "system"
+background = "#202020bc"
+layer = "#ffffff0c"
+raised = "#ffffff12"
+line = "#ffffff14"
+text = "#ffffff"
+text_secondary = "#cfcfcf"
+text_muted = "#a0a0a0"
+selection = "#ffffff17"
+selection_edge = ["#ffffff00"]
+menu = "#2c2c2c"
+error = "#ff99a4"
+[light]
+accent = "system"
+background = "#f3f3f3cc"
+layer = "#ffffff8c"
+raised = "#ffffffd0"
+line = "#00000014"
+text = "#1b1b1b"
+text_secondary = "#4f4f4f"
+text_muted = "#666666"
+selection = "#0000000f"
+selection_edge = ["#00000000"]
+menu = "#fbfbfb"
+error = "#c42b1c"
+
+[skin]
+width = 640
+height = 600
+is_clear = true
+page = { x = 8, y = 12, width = -8, height = -106 }
+empty = { x = 8, y = 10, width = -8, height = -106, align = "center", size = 17, weight = 600 }
+parts = [
+  { radius = 12, behind = "blurred", background = "background", border = "line", thickness = 1 },
+  { show = "handle", height = 10 },
+  { x = 8, y = -100, width = -8, height = 92, radius = 10, background = "menu 80%", border = "line", thickness = 1 },
+  { show = "menu", x = 24, y = -82, width = 18, height = 18, color = "text-secondary" },
+  { show = "filter", hugs = true, padding = 12, x = -218, y = -87, width = 200, height = 28, radius = 6, align = "right", size = 13, color = "text-secondary" },
+  { show = "location", when = "list", x = 14, y = -48, width = 280, height = 30, padding = 10, radius = 6, size = 13, color = "text-secondary" },
+]
+
+[skin.search]
+x = 54
+y = -91
+width = -160
+height = 36
+size = 15
+
+[skin.results]
+x = 8
+y = 10
+width = -8
+height = -106
+row_height = 58
+details_height = 300
+least_height = 116
+section_x = 14
+section = { size = 12.5, weight = 600, color = "text-secondary" }
+parts = [
+  { when = "hovered", y = 1, height = -1, radius = 8, background = "layer" },
+  { when = "selected", y = 1, height = -1, radius = 8, background = "selection" },
+  { when = "selected", y = 21, width = 3, height = 16, radius = 1.5, background = "accent" },
+  { show = "icon", x = 16, y = 15, width = 28, height = 28 },
+  { show = "title", x = 60, y = 9, width = -130, height = 20, size = 14 },
+  { show = "used", x = 60, y = 30, width = -130, height = 17, size = 12.5, color = "text-secondary" },
+  { show = "progress", x = -124, width = 110, align = "right", size = 12, color = "text-muted" },
+  { show = "details", when = "details", x = 16, y = 60, width = -16, height = -12, radius = 6, background = "layer" },
+]
+
+[skin.calculation]
+height = 104
+parts = [
+  { when = "selected", radius = 8, height = 96, background = "selection" },
+  { x = 8, y = 8, width = 300, height = 80, radius = 6, background = "layer" },
+  { x = 316, y = 8, width = -8, height = 80, radius = 6, background = "raised", border = "line", thickness = 1 },
+  { show = "expression", x = 20, y = 14, width = 270, height = 68, align = "center", size = 20 },
+  { show = "answer", x = 334, y = 8, width = -20, height = 80, align = "center", size = 26, weight = 600 },
+  { show = "about", x = 334, y = 67, width = -20, height = 18, align = "center", size = 12, color = "text-muted" },
+  { show = "text", text = "=", x = 300, y = 36, width = 24, height = 24, radius = 12, background = "menu", border = "line", thickness = 1, align = "center", size = 14, weight = 600 },
+]
+
+[skin.actions]
+x = 300
+y = -48
+width = -18
+height = 32
+align = "right"
+gap = 6
+most = 1
+text = "{title}"
+first = { height = 32, padding = 18, radius = 8, background = "accent", color = "on-accent", size = 13.5 }
+other = { height = 32, padding = 14, radius = 8, background = "raised", size = 13.5 }
+
+[skin.motion]
+glide = 150
+stretch = 0.35
+
+[skin.menu]
+x = 326
+y = -58
+width = 300
+row_height = 36
+head = 42
+padding = 4
+frame = { radius = 8, background = "menu", border = "line", thickness = 1, shadow = "#00000059", shadow_y = 8, shadow_blur = 24, enter = "rise" }
+search = { x = 14, y = 4, width = -14, height = 36, size = 14 }
+parts = [
+  { when = "selected", y = 1, height = -1, radius = 4, background = "selection" },
+  { when = "selected", y = 10, width = 3, height = 16, radius = 1.5, background = "accent" },
+  { show = "icon", is_symbol = true, x = 12, y = 9, width = 18, height = 18, color = "text-secondary" },
+  { show = "title", x = 40, width = -110, size = 14 },
+  { show = "keys", x = -110, width = 98, align = "right" },
+  { show = "check", x = -30, width = 18, color = "accent" },
+]
+
+[skin.button]
+height = 32
+padding = 14
+radius = 4
+background = "raised"
+border = "line"
+thickness = 1
+
+[skin.first_button]
+height = 32
+padding = 14
+radius = 4
+background = "accent"
+color = "on-accent"
+weight = 600
+
+[skin.field]
+radius = 4
+background = "layer"
+border = "line"
+thickness = 1
+
+[skin.focused_field]
+radius = 4
+background = "layer"
+border = "accent"
+thickness = 1

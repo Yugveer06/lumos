@@ -484,6 +484,12 @@ impl LauncherCore {
         self.usage.facts(id)
     }
 
+    /// How long ago each of them was last used, if it was.
+    #[must_use]
+    pub fn last_used(&self, commands: &[Command]) -> Vec<Option<String>> {
+        self.usage.last_used(commands)
+    }
+
     /// The page of the plugin that made a user command, and its id there,
     /// with the words typed after its name.
     #[must_use]

@@ -161,6 +161,13 @@ pub struct Results {
     pub places: Vec<Spot>,
     /// How much taller the selected one is.
     pub growth: f32,
+    /// How much taller it gets for its details at most, which are a page if left
+    /// out.
+    pub details_height: f32,
+    /// With few of them, they take less room, but no less than this. What begins
+    /// above them moves down, and nothing moves if left out. Only for a search
+    /// below them, and without `places`.
+    pub least_height: f32,
     /// Distance of the names of sections from the left.
     pub section_x: f32,
     /// How the names of sections are written.
@@ -229,6 +236,8 @@ pub enum When {
     Selected,
     NotSelected,
     Hovered,
+    /// In a result: while its details are open inside of it.
+    Details,
     /// While no grid or form is open, also without results.
     List,
     /// The same, but only with results.
@@ -300,6 +309,8 @@ pub enum Content {
     /// What is said about it, or the folder it is in.
     Subtitle,
     Kind,
+    /// When it was last used, if it was, and its kind.
+    Used,
     /// Position of the result, from 1.
     Index,
     /// How many results there are.
@@ -319,6 +330,9 @@ pub enum Content {
     /// The picture or text of the selected result, if it has one.
     Preview,
     Facts,
+    /// Everything about the selected result, as on its page. For parts in results
+    /// with `when` as `details`.
+    Details,
     /// In a calculation: what was typed, what comes of it, and more about that.
     Expression,
     Answer,
@@ -502,6 +516,12 @@ impl Skin {
         }
         if !is_between(self.results.row_height, 14.0, 300.0) {
             return Some("row_height of the results must be 14 to 300".to_string());
+        }
+        let results = &self.results;
+        if !is_between(results.details_height, 0.0, 600.0)
+            || !is_between(results.least_height, 0.0, 1200.0)
+        {
+            return Some("details_height must be 0 to 600, least_height 0 to 1200".to_string());
         }
         if self.results.places.len() > 64
             || (!self.results.places.is_empty() && self.results.row_width <= 0.0)

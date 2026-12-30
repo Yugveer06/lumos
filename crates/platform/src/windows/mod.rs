@@ -240,6 +240,10 @@ impl PlatformServices for WindowsPlatformServices {
         glass::show(content);
     }
 
+    fn shrink_glass(&self, by: f32) {
+        glass::shrink(by);
+    }
+
     fn apply_window_vibrancy(
         &self,
         handle: RawWindowHandle,

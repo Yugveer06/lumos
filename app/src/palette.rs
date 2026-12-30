@@ -143,11 +143,11 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
     results.on_open_actions(on(Palette::open_actions_menu));
     results.on_neighbor(grid::neighbor);
     results.on_page(grid::page);
-    let platform = palette.platform.clone();
     window
         .global::<Skin>()
         .on_mixed(|from, to, amount| skin::mixed(&from, &to, amount));
-    window.on_content_changed(move |page, found| platform.show_glass_of(content(page, found)));
+    connect_glass(window, palette);
+    window.on_dismissed(on(Palette::hide));
     place::connect(window, palette);
     window.on_open_lumos_menu(on(|_, window| place::open_lumos_menu(window)));
     window.on_selection_changed(on(Palette::follow_selection));
@@ -212,6 +212,13 @@ pub fn setup_callbacks(window: &LauncherWindow, palette: &Palette) {
             on_menu.choose_from_menu(&window, &id);
         }
     });
+}
+
+fn connect_glass(window: &LauncherWindow, palette: &Palette) {
+    let platform = palette.platform.clone();
+    window.on_content_changed(move |page, found| platform.show_glass_of(content(page, found)));
+    let platform = palette.platform.clone();
+    window.on_spare_changed(move |spare| platform.shrink_glass(spare));
 }
 
 /// What the home row moves in.
@@ -431,9 +438,16 @@ fn found(window: &LauncherWindow, core: &Core, query: &str) -> Vec<ResultItem> {
 
     let query = query.trim().to_lowercase();
     let page = current_page();
+    let used = if page.is_none() && window.global::<Skin>().get_shows_use() {
+        core.borrow().last_used(&commands)
+    } else {
+        Vec::new()
+    };
+    let mut used = used.into_iter();
     let items = commands.into_iter().map(|command| {
         let plugin = plugin_beside(&core.borrow(), &command);
         let mut item = result_item(command, page.as_ref(), plugin, &query);
+        item.used = used.next().flatten().unwrap_or_default().into();
         progress::mark(core, &mut item);
         item
     });
@@ -939,7 +953,7 @@ pub fn refresh_selected(window: &LauncherWindow, core: &Core) {
         results.set_detail(detail(&core, &item));
     }
     let has_details = results.get_detail().has_more;
-    if !allows_details(&core, &item) {
+    if !allows_details(&core, &item) || shows_all_of(window, &item) {
         leave_details(window);
     }
     let part = {
@@ -1025,6 +1039,16 @@ fn page_of(core: &LauncherCore, item: &ResultItem) -> Option<(ListView, String)>
 /// Whether the plugin of an item lets its details open as a page.
 fn allows_details(core: &LauncherCore, item: &ResultItem) -> bool {
     page_of(core, item).is_none_or(|(view, _)| core.shows_details(&view))
+}
+
+/// An answer has no room for details inside of it, but tells everything anyway.
+fn shows_all_of(window: &LauncherWindow, item: &ResultItem) -> bool {
+    item.id == ANSWER && unfolds_details(window)
+}
+
+/// Whether details open inside of a result instead of as a page.
+fn unfolds_details(window: &LauncherWindow) -> bool {
+    window.global::<Skin>().get_details_height() > 0.0 && !is_grid_open()
 }
 
 fn detail(core: &LauncherCore, item: &ResultItem) -> Detail {
@@ -1382,11 +1406,13 @@ impl Palette {
         let Some(item) = selected_item(window) else {
             return;
         };
-        window.set_details_open(self.offers_details(&item));
+        window.set_details_open(self.offers_details(window, &item));
     }
 
-    fn offers_details(&self, item: &ResultItem) -> bool {
-        !progress::is_asked(&item.about) && detail(&self.core.borrow(), item).has_more
+    fn offers_details(&self, window: &LauncherWindow, item: &ResultItem) -> bool {
+        !progress::is_asked(&item.about)
+            && !shows_all_of(window, item)
+            && detail(&self.core.borrow(), item).has_more
     }
 
     fn activate_row(&self, window: &LauncherWindow, row: i32) {
@@ -1855,7 +1881,8 @@ impl Palette {
         let digit = if shift { None } else { held_digit(text) };
         if let Some(number @ 1..=9) = digit {
             // The rows with these numbers cannot be seen behind the details.
-            if !window.get_details_open() && number as usize <= results.get_items().row_count() {
+            let are_hidden = window.get_details_open() && !unfolds_details(window);
+            if !are_hidden && number as usize <= results.get_items().row_count() {
                 results.invoke_activate(number - 1);
             }
             return true;
@@ -1880,7 +1907,7 @@ impl Palette {
     fn open_actions_menu(&self, window: &LauncherWindow) {
         if let Some(item) = selected_item(window) {
             let mut groups = action_groups(&self.core.borrow(), &item);
-            if self.offers_details(&item) {
+            if self.offers_details(window, &item) {
                 let title = if window.get_details_open() {
                     "Hide Details"
                 } else {

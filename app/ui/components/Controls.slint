@@ -78,6 +78,15 @@ export component LineInput inherits TextInput {
             root.shift = root.room - root.text-cursor-width - cursor.x;
         }
     }
+
+    // Whether there was anything to see further on.
+    public function scroll(by: length) -> bool {
+        if (root.last-shift >= 0px) {
+            return false;
+        }
+        root.shift = clamp(root.x + by, root.last-shift, 0px);
+        return true;
+    }
 }
 
 export component Heading inherits Text {

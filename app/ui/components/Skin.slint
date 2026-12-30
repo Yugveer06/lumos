@@ -1,7 +1,7 @@
 //! Draws the launcher the way a theme describes it. See `crates/config/src/skin.rs`.
 import { ScrollView } from "std-widgets.slint";
 import { LumosTheme } from "../tokens.slint";
-import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton } from "Results.slint";
+import { Results, Location, ResultItem, JobSign, ItemIcon, HeroKind, Action, LocationButton, DetailsPage } from "Results.slint";
 import { Icons, CheckIcon } from "Icons.slint";
 import { Progress, Drawing } from "Progress.slint";
 import { Keys } from "Controls.slint";
@@ -20,9 +20,15 @@ component CalculationPart inherits Rectangle {
     property <string> words: root.part.before + root.content-text + root.part.after;
     property <length> room: root.part.width - 2 * root.part.padding;
     // Nobody can use half of an answer, so it gets smaller, and then more lines.
+    // What was typed gets those sooner, if there is room for them.
     property <length> fitting: root.part.size * min(1, root.room / max(1px, measured.preferred-width));
     property <length> smallest: min(12px, root.part.size);
-    property <length> size: max(root.smallest, root.fitting);
+    property <bool> is-answer: root.part.show == PartKind.answer;
+    property <bool> has-lines: root.is-answer ? root.fitting < root.smallest
+        : root.part.show == PartKind.expression && root.part.height > 2.7 * root.smallest && root.fitting < 0.75 * root.part.size;
+    // About as large as fills the part.
+    property <length> filling: sqrt(root.part.height / 1px * (root.room / 1px) * (root.part.size / max(1px, measured.preferred-width)) / 2.1) * 1px;
+    property <length> size: root.has-lines && !root.is-answer ? clamp(root.filling, root.smallest, root.part.size) : max(root.smallest, root.fitting);
     property <length> hugged: min(root.part.width, measured.preferred-width + 2 * root.part.padding);
     measured := Words {
         visible: false;
@@ -46,15 +52,21 @@ component CalculationPart inherits Rectangle {
         height: 100%;
         part: root.part;
     }
-    if root.is-text: Words {
+    if root.is-text: Flickable {
         x: root.part.padding;
         width: parent.width - 2 * root.part.padding;
         height: parent.height;
-        part: root.part;
-        font-size: root.size;
-        letter-spacing: root.part.spacing * (root.size / max(1px, root.part.size));
-        wrap: root.part.show == PartKind.answer && root.fitting < root.smallest ? char-wrap : root.part.wraps ? word-wrap : no-wrap;
-        text: root.cased(root.words);
+        viewport-width: self.width;
+        viewport-height: root.has-lines ? max(self.height, text.preferred-height) : self.height;
+        text := Words {
+            width: parent.width;
+            height: parent.viewport-height;
+            part: root.part;
+            font-size: root.size;
+            letter-spacing: root.part.spacing * (root.size / max(1px, root.part.size));
+            wrap: root.has-lines ? (root.is-answer ? char-wrap : word-wrap) : root.part.wraps ? word-wrap : no-wrap;
+            text: root.cased(root.words);
+        }
     }
 }
 
@@ -72,6 +84,8 @@ export component PartView inherits Rectangle {
     in property <string> glyph;
     // Milliseconds since it could be seen.
     in property <float> clock: 1000000;
+    // Added to its height.
+    in property <length> extra;
 
     property <float> shown: root.part.enter == PartEnter.none ? 1 : Skin.eased(root.clock - root.part.delay, Skin.motion-time);
     property <length> away: (1 - root.shown) * Skin.motion-distance;
@@ -84,6 +98,8 @@ export component PartView inherits Rectangle {
             return root.item.subtitle != "" ? root.item.subtitle : root.item.folder != "" ? root.item.folder : root.part.follows ? "" : root.item.kind;
         } else if (root.part.show == PartKind.kind) {
             return root.item.kind;
+        } else if (root.part.show == PartKind.used) {
+            return root.item.used == "" ? root.item.kind : root.item.used + " • " + root.item.kind;
         } else if (root.part.show == PartKind.index) {
             return root.index + 1;
         } else if (root.part.show == PartKind.count) {
@@ -107,7 +123,7 @@ export component PartView inherits Rectangle {
 
     property <string> words: root.content();
     property <bool> is-text: root.part.show != PartKind.box && root.part.show != PartKind.picture && root.part.show != PartKind.icon
-        && root.part.show != PartKind.preview && root.part.show != PartKind.facts && root.part.show != PartKind.keys && root.part.show != PartKind.check && root.part.show != PartKind.handle && root.part.show != PartKind.menu;
+        && root.part.show != PartKind.preview && root.part.show != PartKind.facts && root.part.show != PartKind.details && root.part.show != PartKind.keys && root.part.show != PartKind.check && root.part.show != PartKind.handle && root.part.show != PartKind.menu;
     property <bool> reports: root.part.show == PartKind.state || root.part.show == PartKind.progress;
     property <bool> is-running: root.reports && root.item.sign == JobSign.running;
     property <bool> is-shown: root.part.show == PartKind.check ? root.is-chosen : root.words != "" || !root.is-text || root.is-running;
@@ -129,7 +145,7 @@ export component PartView inherits Rectangle {
     x: root.place + (root.part.enter == PartEnter.left ? -root.away : root.part.enter == PartEnter.right ? root.away : 0px);
     y: root.part.y + (root.part.enter == PartEnter.rise ? root.away : root.part.enter == PartEnter.fall ? -root.away : 0px);
     width: root.part.hugs ? root.hugged : root.part.width - root.lead;
-    height: root.part.height;
+    height: root.part.height + root.extra;
     visible: root.is-shown;
     opacity: root.part.opacity * (root.part.enter == PartEnter.wipe ? 1 : clamp(root.shown, 0, 1))
         * (root.part.loop == PartLoop.blink ? (root.turn < 0.5 ? 1 : 0) : root.part.loop == PartLoop.pulse ? 0.7 + 0.3 * cos(root.turn * 360deg) : 1);
@@ -244,6 +260,13 @@ export component PartView inherits Rectangle {
                 text: root.cased(fact.value);
             }
         }
+    }
+    if root.part.show == PartKind.details: DetailsPage {
+        width: 100%;
+        height: 100%;
+        clip: true;
+        is-inside: true;
+        most: root.part.height;
     }
     if root.part.show == PartKind.check: CheckIcon { stroke: root.part.color; }
     if root.part.show == PartKind.keys: HorizontalLayout {
@@ -421,6 +444,7 @@ component Stage inherits Rectangle {
 component Selection inherits Rectangle {
     in property <length> column-width;
     in property <Point> place;
+    in property <length> details-height;
     property <length> nominal: Skin.row-height + Skin.growth;
     x: across.value * 1px;
     y: upper.value * 1px;
@@ -456,7 +480,7 @@ component Selection inherits Rectangle {
             x: part.x;
             y: part.y;
             width: part.width;
-            height: max(part.radius, part.height + root.height - root.nominal);
+            height: max(part.radius, part.height + root.height - root.nominal) + (part.reaches-end ? root.details-height : 0px);
             opacity: part.opacity;
             part: part;
         }
@@ -465,6 +489,10 @@ component Selection inherits Rectangle {
 
 component SkinResults inherits Rectangle {
     in property <float> clock;
+    // Of the selected one, as far as they are open.
+    in property <length> details-height;
+    property <length> growth: Skin.growth + root.details-height;
+    changed growth => { root.show-selected(); }
     property <int> selected: Results.selected;
     property <[ResultItem]> items: Results.items;
     changed selected => { root.show-selected(); }
@@ -489,13 +517,13 @@ component SkinResults inherits Rectangle {
 
     function show-selected() {
         let index = Results.selected;
-        let hidden = Results.height + Skin.growth + Skin.results-end - list.visible-height;
+        let hidden = Results.height + root.growth + Skin.results-end - list.visible-height;
         if (index <= 0 || index >= Results.items.length || hidden <= 0px) {
             root.scroll-to(0px);
             return;
         }
         let item = Results.items[index];
-        let bottom = item.top + (item.section == "" ? 0px : LumosTheme.section-height) + Skin.row-height + Skin.growth + Skin.results-end;
+        let bottom = item.top + (item.section == "" ? 0px : LumosTheme.section-height) + Skin.row-height + root.growth + Skin.results-end;
         if (item.top < -list.viewport-y) {
             root.scroll-to(max(-item.top, -hidden));
         } else if (bottom > list.visible-height - list.viewport-y) {
@@ -509,12 +537,13 @@ component SkinResults inherits Rectangle {
         enabled: Results.interactive;
         vertical-scrollbar-policy: Skin.hides-scrollbar ? always-off : as-needed;
         viewport-width: self.visible-width;
-        viewport-height: max(self.visible-height, Results.height + Skin.growth + Skin.results-end);
+        viewport-height: max(self.visible-height, Results.height + root.growth + Skin.results-end);
 
         if Skin.glide > 0 && Results.items.length > 0: Selection {
             visible: Results.selected >= Results.calculations;
             column-width: root.column-width;
             place: root.place(Results.selected);
+            details-height: root.details-height;
         }
 
         for item[index] in Results.items: Rectangle {
@@ -524,7 +553,7 @@ component SkinResults inherits Rectangle {
             property <Point> spot: root.place(index);
             property <bool> is-on-page: Skin.places.length == 0 || floor(index / Skin.places.length) == floor(Results.selected / Skin.places.length);
             // Below the selected one, which is taller.
-            property <bool> is-behind: Skin.growth > 0px && index > Results.selected && Results.selected >= Results.calculations;
+            property <bool> is-behind: (Skin.growth > 0px || Skin.details-height > 0px) && index > Results.selected && Results.selected >= Results.calculations;
             property <bool> is-calculation: index < Results.calculations;
             changed is-behind => {
                 if (Results.moves) { down.go(self.is-behind ? 1 : 0); } else { down.jump(self.is-behind ? 1 : 0); }
@@ -539,9 +568,9 @@ component SkinResults inherits Rectangle {
             down := Spring { }
             chosen := Spring { }
             x: self.spot.x;
-            y: Skin.places.length > 0 ? self.spot.y : item.top + down.value * Skin.growth;
+            y: Skin.places.length > 0 ? self.spot.y : item.top + down.value * root.growth;
             width: root.column-width;
-            height: self.is-calculation ? Results.calculation-room : self.heading + Skin.row-height + chosen.value * Skin.growth;
+            height: self.is-calculation ? Results.calculation-room : self.heading + Skin.row-height + chosen.value * root.growth;
 
             if self.is-on-page && self.y + self.height > -list.viewport-y && self.y < list.visible-height - list.viewport-y: Rectangle {
                 property <float> amount: clamp(chosen.value, 0, 1);
@@ -567,13 +596,14 @@ component SkinResults inherits Rectangle {
                         is-selected: is-selected;
                     }
                     for part[position] in is-calculation ? [] : Skin.row-parts: Stage {
-                        property <float> share: part.when == PartWhen.selected ? max(0, 2 * amount - 1) : part.when == PartWhen.not-selected ? max(0, 1 - 2 * amount) : 1;
+                        property <float> share: part.when == PartWhen.details ? amount * min(1, root.details-height / max(1px, Skin.details-height - Results.details-spare)) : part.when == PartWhen.selected ? max(0, 2 * amount - 1) : part.when == PartWhen.not-selected ? max(0, 1 - 2 * amount) : 1;
                         part: part;
                         clock: clock;
                         opacity: self.share;
                         if !(Skin.glide > 0 && part.show == PartKind.box && part.when == PartWhen.selected) && self.share > 0 && (part.when != PartWhen.hovered || (!is-selected && touch.has-hover)): PartView {
                             part: !part.morphs || amount <= 0 ? part : amount >= 1 ? Skin.chosen-row-parts[position] : Skin.mixed(part, Skin.chosen-row-parts[position], amount);
                             clock: clock;
+                            extra: !part.reaches-end ? 0px : part.when == PartWhen.selected ? root.details-height : part.when == PartWhen.details ? root.details-height - Skin.details-height : 0px;
                             item: item;
                             index: index;
                         }
@@ -612,6 +642,7 @@ component Drawn inherits Rectangle {
     in property <bool> has-page;
     in property <bool> has-form;
     in property <float> opened;
+    in property <length> spare;
     callback menu-clicked();
     callback filter-clicked();
     callback filter-chosen(int);
@@ -622,6 +653,9 @@ component Drawn inherits Rectangle {
     for part in root.parts: Stage {
         part: part;
         clock: root.opened;
+        // Few results leave room above them, which is given up.
+        property <bool> is-atop: root.spare > 0px && part.y <= Skin.results.y;
+        y: self.is-atop ? root.spare : 0px;
         property <int> index: part.place == 0 ? Results.selected : floor(Results.selected / max(1, Skin.places.length)) * Skin.places.length + part.place - 1;
         property <bool> is-of-result: part.place > 0 || part.show == PartKind.icon || part.show == PartKind.title || part.show == PartKind.subtitle || part.show == PartKind.kind || part.show == PartKind.index || part.show == PartKind.state || part.show == PartKind.progress || part.show == PartKind.preview || part.show == PartKind.facts;
         property <bool> has-preview: Results.detail.hero != HeroKind.icon && (Results.detail.hero != HeroKind.answer || Skin.previews-calculations);
@@ -655,6 +689,7 @@ component Drawn inherits Rectangle {
         if part.show != PartKind.location && part.show != PartKind.filters && (!self.is-of-result || (root.has-current && self.index < Results.items.length) || (root.has-page && Results.is-grid && Results.items.length > 0 && part.when == PartWhen.page)) && (part.show != PartKind.filter || Skin.has-filter) && self.is-now: PartView {
             part: part;
             clock: root.opened;
+            extra: is-atop && part.y + part.height > Skin.results.y ? -root.spare : 0px;
             item: root.has-page ? { title: Results.detail.title } : Results.items[index];
             index: index;
             is-window: part.place == 0;
@@ -699,6 +734,7 @@ export component SkinAbove inherits Rectangle {
     in property <bool> has-page;
     in property <bool> has-form;
     in property <float> opened;
+    in property <length> spare;
     callback menu-clicked();
     callback filter-clicked();
     callback filter-chosen(int);
@@ -710,6 +746,7 @@ export component SkinAbove inherits Rectangle {
         has-form: root.has-form;
         has-page: root.has-page;
         opened: root.opened;
+        spare: root.spare;
         menu-clicked => { root.menu-clicked(); }
         filter-clicked => { root.filter-clicked(); }
         filter-chosen(index) => { root.filter-chosen(index); }
@@ -752,6 +789,9 @@ export component SkinView inherits Rectangle {
     // Since the window opened, and since this page did.
     in property <float> opened;
     in property <float> turned;
+    // Room that the results do not need, above them.
+    in property <length> spare;
+    in property <length> details-height;
     callback menu-clicked();
     callback filter-clicked();
     callback filter-chosen(int);
@@ -771,6 +811,7 @@ export component SkinView inherits Rectangle {
         has-form: root.has-form;
         has-page: root.has-page;
         opened: root.opened;
+        spare: root.spare;
         menu-clicked => { root.menu-clicked(); }
         filter-clicked => { root.filter-clicked(); }
         filter-chosen(index) => { root.filter-chosen(index); }
@@ -783,9 +824,10 @@ export component SkinView inherits Rectangle {
         visible: !root.has-page;
         clock: root.turned;
         x: Skin.results.x;
-        y: Skin.results.y;
+        y: Skin.results.y + root.spare;
         width: Skin.results.width;
-        height: Skin.results.height;
+        height: Skin.results.height - root.spare;
+        details-height: root.details-height;
     }
     if root.has-page && !root.has-form && Skin.has-foot && Results.items.length > 0: Buttons {
         room: Skin.foot;
