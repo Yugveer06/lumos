@@ -100,6 +100,7 @@ other = { height = 24, letters = "small", hover_color = "#d6ffd6" }
 time = 130
 ease = "steps"
 cascade = 14
+scrolls_in_rows = true
 
 [skin.menu]
 x = 16

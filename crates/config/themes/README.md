@@ -236,6 +236,7 @@ while the pointer is on the bar.
 | `glide` | How fast the spring is that takes the selection to another result |
 | `damping` | 1 stops without swinging, 0.3 swings a lot |
 | `stretch` | How far the selection is drawn out on its way |
+| `scrolls_in_rows` | The mouse wheel moves lists by whole rows at once instead of gliding |
 
 `enter` is `fade`, `rise`, `fall`, `left`, `right`, `grow` or `wipe`; `delay` starts it later.
 `loop` never ends: `blink`, `pulse` or `spin`, each taking `loop_time` (2000 if left out). It

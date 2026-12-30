@@ -196,6 +196,26 @@ export component ScrollArea inherits Rectangle {
         interactive: false;
         width: root.width;
         height: root.height;
+
+        // Below what scrolls, which leaves the wheel to it. The pane itself
+        // would glide.
+        if Skin.scrolls-in-rows: TouchArea {
+            property <length> turned;
+            width: pane.viewport-width;
+            height: pane.viewport-height;
+            scroll-event(event) => {
+                let hidden = pane.viewport-height - pane.height;
+                if (hidden <= 0px || event.delta-y == 0px) {
+                    return reject;
+                }
+                self.turned += event.delta-y;
+                // A wheel turns by 60px at a time, a touchpad by less.
+                let rows = self.turned >= 0px ? floor(self.turned / 20px) : ceil(self.turned / 20px);
+                self.turned -= rows * 20px;
+                pane.viewport-y = clamp(pane.viewport-y + rows * Skin.row-height, -hidden, 0px);
+                accept
+            }
+        }
         @children
     }
 

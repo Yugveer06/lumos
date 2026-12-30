@@ -80,6 +80,8 @@ pub struct Motion {
     /// How much longer the end of the selection takes than its front, so that it
     /// is drawn out on the way.
     pub stretch: f32,
+    /// The mouse wheel moves lists by whole rows at once instead of gliding.
+    pub scrolls_in_rows: bool,
 }
 
 impl Default for Motion {
@@ -92,6 +94,7 @@ impl Default for Motion {
             glide: 0.0,
             damping: 1.0,
             stretch: 0.0,
+            scrolls_in_rows: false,
         }
     }
 }

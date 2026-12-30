@@ -346,6 +346,7 @@ pub fn apply(target: &Skin<'_>, look: &Look, folder: &Path, has_glass: bool) {
         target.set_details_height(0.0);
         target.set_least_results(0.0);
         target.set_shows_use(false);
+        target.set_scrolls_in_rows(false);
         target.set_hides_scrollbar(false);
         let none = skin::Skin::default();
         apply_controls(
@@ -759,6 +760,7 @@ fn apply_motion(target: &Skin<'_>, skin: &skin::Skin, has_motion: bool) {
     target.set_glide(motion.glide);
     target.set_damping(motion.damping);
     target.set_stretch(motion.stretch);
+    target.set_scrolls_in_rows(skin.motion.scrolls_in_rows);
 }
 
 fn apply_scrollbar(target: &Skin<'_>, source: &Source<'_>, scrollbar: Option<&skin::Scrollbar>) {
