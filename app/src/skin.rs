@@ -346,6 +346,7 @@ pub fn apply(target: &Skin<'_>, look: &Look, folder: &Path, has_glass: bool) {
         target.set_details_height(0.0);
         target.set_least_results(0.0);
         target.set_shows_use(false);
+        target.set_scrolls_in_rows(false);
         target.set_hides_scrollbar(false);
         let none = skin::Skin::default();
         apply_controls(
@@ -759,6 +760,26 @@ fn apply_motion(target: &Skin<'_>, skin: &skin::Skin, has_motion: bool) {
     target.set_glide(motion.glide);
     target.set_damping(motion.damping);
     target.set_stretch(motion.stretch);
+    target.set_scrolls_in_rows(skin.motion.scrolls_in_rows);
+}
+
+fn apply_scrollbar(target: &Skin<'_>, source: &Source<'_>, scrollbar: Option<&skin::Scrollbar>) {
+    let style = |part: Option<&skin::Part>| {
+        let room = |part: &skin::Part| Room {
+            width: scrollbar.map_or(0.0, |scrollbar| scrollbar.width),
+            height: part.height,
+        };
+        part.map_or_else(Part::default, |part| source.part(part, room(part)))
+    };
+    let thumb = scrollbar.map(|scrollbar| &scrollbar.thumb);
+    target.set_scrollbar_thumb(style(thumb));
+    target.set_scrollbar_pointed_thumb(style(
+        thumb.map(|thumb| thumb.selected.as_deref().unwrap_or(thumb)),
+    ));
+    target.set_scrollbar_track(style(scrollbar.and_then(|bar| bar.track.as_ref())));
+    target.set_scrollbar_button(style(scrollbar.and_then(|bar| bar.button.as_ref())));
+    target.set_scrollbar_width(scrollbar.map_or(0.0, |scrollbar| scrollbar.width));
+    target.set_scrollbar_fades(scrollbar.is_some_and(|scrollbar| scrollbar.fades));
 }
 
 fn apply_controls(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, window: Room) {
@@ -790,6 +811,7 @@ fn apply_controls(target: &Skin<'_>, source: &Source<'_>, skin: &skin::Skin, win
     } else {
         &skin.tile
     }));
+    apply_scrollbar(target, source, skin.scrollbar.as_ref());
     let Some(menu) = &skin.menu else {
         target.set_menu_row_height(0.0);
         target.set_menu_least_height(0.0);

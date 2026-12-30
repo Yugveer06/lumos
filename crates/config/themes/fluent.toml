@@ -89,6 +89,12 @@ parts = [
   { show = "text", text = "=", x = 300, y = 36, width = 24, height = 24, radius = 12, background = "menu", border = "line", thickness = 1, align = "center", size = 14, weight = 600 },
 ]
 
+[skin.scrollbar]
+width = 14
+thumb = { x = 9, width = 2, radius = 1, background = "text-muted 70%", selected = { x = 4, width = 6, radius = 3 } }
+track = { when = "selected", x = 1, width = 12, radius = 6, background = "layer" }
+button = { when = "selected", height = 14, color = "text-muted" }
+
 [skin.actions]
 x = 300
 y = -48

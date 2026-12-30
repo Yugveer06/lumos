@@ -1,0 +1,261 @@
+//! A list or page that scrolls, with a bar that themes can describe.
+import { LumosTheme } from "../tokens.slint";
+import { Skin, Part, PartKind, PartWhen, Painted, Words } from "Paint.slint";
+
+component Arrow inherits Rectangle {
+    in property <Part> part;
+    in property <bool> points-down;
+    in property <bool> is-pressed;
+
+    Painted {
+        width: 100%;
+        height: 100%;
+        opacity: root.is-pressed ? 0.7 : 1;
+        part: root.part;
+    }
+    Path {
+        width: 7px;
+        height: 4px;
+        viewbox-width: 7;
+        viewbox-height: 4;
+        fill: root.part.color;
+        commands: root.points-down ? "M0 0 L7 0 L3.5 4 Z" : "M0 4 L7 4 L3.5 0 Z";
+    }
+}
+
+component Bar inherits Rectangle {
+    in property <bool> enabled;
+    in property <length> content;
+    in property <length> shown;
+    in property <length> scrolled;
+    // Beside what scrolls, where that does not notice the wheel.
+    in property <bool> is-beside;
+    callback go-to(length);
+    callback wheel-turned(length);
+
+    property <bool> is-styled: Skin.scrollbar-thumb.is-set;
+    // Without `mixed`, which only the launcher has.
+    property <color> usual-color: LumosTheme.text-muted.with-alpha(0.55 + 0.2 * root.pointed);
+    property <Part> usual: {
+        show: PartKind.box, opacity: 1,
+        x: 8px - 3px * root.pointed, width: 2px + 4px * root.pointed, radius: 1px + 2px * root.pointed,
+        background: root.usual-color, background-end: root.usual-color,
+    };
+    property <Part> thumb: !root.is-styled ? root.usual
+        : Skin.mixed(Skin.scrollbar-thumb, Skin.scrollbar-pointed-thumb, root.pointed);
+    property <Part> button: Skin.scrollbar-button;
+
+    property <length> edge: root.button.is-set ? root.button.height : 0px;
+    property <length> room: max(1px, root.height - 2 * root.edge);
+    property <length> hidden: max(1px, root.content - root.shown);
+    // A bar made of letters moves by whole ones.
+    property <bool> is-text: Skin.scrollbar-track.show == PartKind.text;
+    property <length> cell: root.is-text ? max(4px, letter.preferred-height) : 1px;
+    property <length> length: clamp(round(root.room * root.shown / max(1px, root.content) / root.cell) * root.cell, max(20px, root.cell), root.room);
+    property <length> start: root.edge + round((root.room - root.length) * clamp(root.scrolled / root.hidden, 0, 1) / root.cell) * root.cell;
+
+    property <float> pointed: touch.has-hover || touch.is-dragging ? 1 : 0;
+    animate pointed { duration: LumosTheme.calm; easing: ease-out; }
+    property <bool> is-awake: true;
+    changed scrolled => {
+        root.is-awake = true;
+        rest.restart();
+    }
+    rest := Timer {
+        interval: 900ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.is-awake = false;
+        }
+    }
+
+    width: root.is-styled ? Skin.scrollbar-width : 14px;
+    opacity: !Skin.scrollbar-fades || root.is-awake ? 1 : root.pointed;
+    animate opacity { duration: LumosTheme.calm; }
+
+    function step(direction: int, by: length) {
+        root.go-to(clamp(root.scrolled + direction * by, 0px, root.hidden));
+    }
+
+    letter := Words {
+        visible: false;
+        part: Skin.scrollbar-track;
+        text: Skin.scrollbar-track.text;
+    }
+    if Skin.scrollbar-track.is-set: Rectangle {
+        y: root.edge;
+        height: root.room;
+        opacity: Skin.scrollbar-track.when == PartWhen.selected ? root.pointed : 1;
+        Painted {
+            x: Skin.scrollbar-track.x;
+            width: Skin.scrollbar-track.width;
+            height: 100%;
+            part: Skin.scrollbar-track;
+        }
+        for index in root.is-text ? floor(root.room / root.cell) : 0: Words {
+            x: Skin.scrollbar-track.x;
+            y: index * root.cell;
+            width: Skin.scrollbar-track.width;
+            height: root.cell;
+            part: Skin.scrollbar-track;
+            text: Skin.scrollbar-track.text;
+        }
+    }
+    Painted {
+        x: root.thumb.x;
+        y: root.start;
+        width: root.thumb.width;
+        height: root.length;
+        opacity: root.thumb.opacity;
+        part: root.thumb;
+    }
+    if root.button.is-set: Rectangle {
+        opacity: root.button.when == PartWhen.selected ? root.pointed : 1;
+        Arrow {
+            x: root.button.x;
+            y: 0px;
+            width: root.button.width;
+            height: root.edge;
+            part: root.button;
+            is-pressed: touch.held < 0;
+        }
+        Arrow {
+            x: root.button.x;
+            y: parent.height - self.height;
+            width: root.button.width;
+            height: root.edge;
+            part: root.button;
+            points-down: true;
+            is-pressed: touch.held > 0;
+        }
+    }
+
+    touch := TouchArea {
+        // Which of the buttons is pressed: the upper one below zero.
+        property <int> held;
+        property <bool> is-dragging;
+        property <length> grabbed;
+        property <length> before;
+        enabled: root.enabled;
+
+        changed enabled => { self.let-go(); }
+        function let-go() {
+            self.held = 0;
+            self.is-dragging = false;
+        }
+        scroll-event(event) => {
+            if (!root.is-beside) {
+                return reject;
+            }
+            root.wheel-turned(event.delta-y);
+            accept
+        }
+        pointer-event(event) => {
+            // This comes without a button.
+            if (event.kind == PointerEventKind.cancel) {
+                self.let-go();
+            }
+            if (event.button != PointerEventButton.left) {
+                return;
+            }
+            if (event.kind == PointerEventKind.up) {
+                self.let-go();
+            }
+            if (event.kind != PointerEventKind.down) {
+                return;
+            }
+            if (self.mouse-y < root.edge || self.mouse-y > root.height - root.edge) {
+                self.held = self.mouse-y < root.edge ? -1 : 1;
+                root.step(self.held, 40px);
+            } else if (self.mouse-y < root.start) {
+                root.step(-1, root.shown * 0.9);
+            } else if (self.mouse-y > root.start + root.length) {
+                root.step(1, root.shown * 0.9);
+            } else {
+                self.is-dragging = true;
+                self.grabbed = self.mouse-y;
+                self.before = root.scrolled;
+            }
+        }
+        moved => {
+            if (self.is-dragging) {
+                root.go-to(clamp(self.before + (self.mouse-y - self.grabbed) * (root.hidden / max(1px, root.room - root.length)), 0px, root.hidden));
+            }
+        }
+    }
+    Timer {
+        interval: 80ms;
+        running: touch.held != 0;
+        triggered => { root.step(touch.held, 40px); }
+    }
+}
+
+export component ScrollArea inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> has-bar: true;
+    // How far the bar is outside, where there is room beside what scrolls.
+    in property <length> overhang;
+    out property <length> visible-width <=> pane.width;
+    out property <length> visible-height <=> pane.height;
+    in-out property <length> viewport-width <=> pane.viewport-width;
+    in-out property <length> viewport-height <=> pane.viewport-height;
+    in-out property <length> viewport-y <=> pane.viewport-y;
+    property <bool> shows-bar: root.has-bar && pane.viewport-height > pane.height + 0.5px;
+    // What a bar covers that is not see-through.
+    out property <length> covered: root.shows-bar && root.overhang == 0px && Skin.scrollbar-track.is-set && Skin.scrollbar-track.when != PartWhen.selected ? Skin.scrollbar-width : 0px;
+
+    property <length> turned;
+    function turn(by: length) {
+        let hidden = max(0px, pane.viewport-height - pane.height);
+        if (!Skin.scrolls-in-rows) {
+            pane.viewport-y = clamp(pane.viewport-y + by, -hidden, 0px);
+            return;
+        }
+        root.turned += by;
+        // A wheel turns by 60px at a time, a touchpad by less.
+        let rows = root.turned >= 0px ? floor(root.turned / 20px) : ceil(root.turned / 20px);
+        root.turned -= rows * 20px;
+        pane.viewport-y = clamp(pane.viewport-y + rows * Skin.row-height, -hidden, 0px);
+    }
+
+    min-width: 50px;
+    min-height: 50px;
+    preferred-width: 100%;
+    preferred-height: 100%;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+
+    pane := Flickable {
+        interactive: false;
+        width: root.width;
+        height: root.height;
+
+        // Below what scrolls, which leaves the wheel to it. The pane itself
+        // would glide.
+        if Skin.scrolls-in-rows: TouchArea {
+            width: pane.viewport-width;
+            height: pane.viewport-height;
+            scroll-event(event) => {
+                if (pane.viewport-height <= pane.height || event.delta-y == 0px) {
+                    return reject;
+                }
+                root.turn(event.delta-y);
+                accept
+            }
+        }
+        @children
+    }
+
+    if root.shows-bar: Bar {
+        x: root.width + root.overhang - self.width;
+        height: root.height;
+        enabled: root.enabled;
+        content: pane.viewport-height;
+        shown: pane.height;
+        scrolled: -pane.viewport-y;
+        is-beside: root.overhang > 0px;
+        go-to(place) => { pane.viewport-y = -place; }
+        wheel-turned(by) => { root.turn(by); }
+    }
+}

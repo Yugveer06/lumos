@@ -71,7 +71,6 @@ y = 214
 width = 694
 height = 213
 row_height = 53
-hides_scrollbar = true
 columns = 2
 parts = [
   { when = "hovered", background = "layer" },
@@ -82,6 +81,11 @@ parts = [
   { y = -3, height = 3, background = "text" },
   { x = -3, width = 3, background = "text" },
 ]
+
+[skin.scrollbar]
+width = 16
+thumb = { width = 16, background = "selection", border = "text", thickness = 3, selected = { background = "text" } }
+track = { width = 16, background = "background", border = "text", thickness = 3 }
 
 [skin.actions]
 x = 170

@@ -178,6 +178,16 @@ export global Skin {
     in property <length> narrow-menu-width: 264px;
 
     in property <bool> hides-scrollbar;
+    // Empty parts for what the theme leaves as it is; see `is-set`.
+    in property <length> scrollbar-width;
+    in property <Part> scrollbar-thumb;
+    in property <Part> scrollbar-pointed-thumb;
+    in property <Part> scrollbar-track;
+    in property <Part> scrollbar-button;
+    // It is only there while something moves, or the pointer is on it.
+    in property <bool> scrollbar-fades;
+    // The wheel moves lists by whole rows at once.
+    in property <bool> scrolls-in-rows;
     // Some part never stops, and time goes on for it while the launcher is open.
     in property <bool> has-loops;
     in-out property <float> time;

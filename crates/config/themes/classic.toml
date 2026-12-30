@@ -87,6 +87,12 @@ parts = [
   { show = "answer", x = 20, y = 31, width = -20, height = 40, align = "right", size = 26, font = "Lucida Console" },
 ]
 
+[skin.scrollbar]
+width = 16
+thumb = { width = 16, background = "background", edge = "raised" }
+track = { width = 16, background = "#eae7e2" }
+button = { width = 16, height = 16, color = "#000000", background = "background", edge = "raised" }
+
 [skin.actions]
 x = 300
 y = -39
@@ -97,6 +103,9 @@ gap = 7
 text = "{title}"
 first = { height = 25, padding = 18, align = "center", background = "background", edge = "raised", border = "#000000", thickness = 1 }
 other = { height = 25, padding = 18, align = "center", background = "background", edge = "raised" }
+
+[skin.motion]
+scrolls_in_rows = true
 
 [skin.menu]
 width = 250
